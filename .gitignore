@@ -1,0 +1,30 @@
+# Secrets
+.env
+.env.*
+*.key
+*.pem
+secrets.toml
+.streamlit/secrets.toml
+
+# Databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
+*.sqlite
+*.sqlite3
+*.db
+
+# Caches / build
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments / editors / OS
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store

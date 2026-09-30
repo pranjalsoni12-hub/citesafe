@@ -1,0 +1,236 @@
+"""SQLite storage layer: precedent cache, human overrides, eval metrics."""
+import hashlib
+import os
+import re
+import sqlite3
+from pathlib import Path
+from typing import Optional
+
+from src.types import EvalRunReport
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "citesafe.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS precedent_cache (
+    cache_key TEXT PRIMARY KEY,
+    case_name TEXT NOT NULL,
+    reporter TEXT,
+    canonical_title TEXT,
+    canonical_url TEXT,
+    holding_summary TEXT,
+    is_good_law BOOLEAN DEFAULT 1,
+    hit_count INTEGER DEFAULT 1,
+    last_verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS human_overrides (
+    id TEXT PRIMARY KEY,
+    cache_key TEXT NOT NULL,
+    original_status TEXT NOT NULL,
+    overridden_status TEXT NOT NULL,
+    advocate_notes TEXT,
+    order_doc_url TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(cache_key) REFERENCES precedent_cache(cache_key)
+);
+
+CREATE TABLE IF NOT EXISTS eval_metrics (
+    run_id TEXT PRIMARY KEY,
+    total_samples INTEGER NOT NULL,
+    retrieval_recall_at_1 REAL NOT NULL,
+    query_relaxation_rate REAL NOT NULL,
+    hallucination_precision REAL NOT NULL,
+    hallucination_recall REAL NOT NULL,
+    critical_false_negative_rate REAL NOT NULL,
+    faithfulness_score REAL NOT NULL,
+    ratio_misalignment_f1 REAL NOT NULL,
+    cache_hit_ratio REAL NOT NULL,
+    avg_latency_ms REAL NOT NULL,
+    executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS inquiries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+def _resolve_path(db_path=None) -> Path:
+    return Path(db_path or os.environ.get("CITESAFE_DB_PATH") or DEFAULT_DB_PATH)
+
+
+def get_connection(db_path=None) -> sqlite3.Connection:
+    path = _resolve_path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db(db_path=None) -> None:
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.executescript(SCHEMA)
+    finally:
+        conn.close()
+
+
+def normalize_text(text: Optional[str]) -> str:
+    """Lowercase, drop punctuation, collapse whitespace."""
+    if not text:
+        return ""
+    text = re.sub(r"[^\w\s]", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def make_cache_key(case_name: str, reporter: Optional[str]) -> str:
+    """SHA256(case_name_normalized + reporter_normalized), per ARCHITECTURE.md."""
+    payload = normalize_text(case_name) + normalize_text(reporter)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def insert_precedent(
+    case_name: str,
+    reporter: Optional[str],
+    canonical_title: Optional[str] = None,
+    canonical_url: Optional[str] = None,
+    holding_summary: Optional[str] = None,
+    is_good_law: bool = True,
+    db_path=None,
+) -> str:
+    """Insert a precedent, or refresh it and bump hit_count if it exists."""
+    key = make_cache_key(case_name, reporter)
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO precedent_cache
+                    (cache_key, case_name, reporter, canonical_title, canonical_url,
+                     holding_summary, is_good_law)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    canonical_title = excluded.canonical_title,
+                    canonical_url = excluded.canonical_url,
+                    holding_summary = excluded.holding_summary,
+                    is_good_law = excluded.is_good_law,
+                    hit_count = hit_count + 1,
+                    last_verified_at = CURRENT_TIMESTAMP
+                """,
+                (key, case_name, reporter, canonical_title, canonical_url,
+                 holding_summary, int(is_good_law)),
+            )
+    finally:
+        conn.close()
+    return key
+
+
+def get_precedent(cache_key: str, db_path=None) -> Optional[dict]:
+    """Return the cached row (as dict) and increment its hit_count; None on miss."""
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                """
+                UPDATE precedent_cache
+                SET hit_count = hit_count + 1, last_verified_at = CURRENT_TIMESTAMP
+                WHERE cache_key = ?
+                """,
+                (cache_key,),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM precedent_cache WHERE cache_key = ?", (cache_key,)
+            ).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def insert_human_override(
+    override_id: str,
+    cache_key: str,
+    original_status: str,
+    overridden_status: str,
+    advocate_notes: Optional[str] = None,
+    order_doc_url: Optional[str] = None,
+    db_path=None,
+) -> None:
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO human_overrides
+                    (id, cache_key, original_status, overridden_status,
+                     advocate_notes, order_doc_url)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (override_id, cache_key, original_status, overridden_status,
+                 advocate_notes, order_doc_url),
+            )
+    finally:
+        conn.close()
+
+
+def insert_eval_report(report: EvalRunReport, db_path=None) -> None:
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO eval_metrics
+                    (run_id, total_samples, retrieval_recall_at_1, query_relaxation_rate,
+                     hallucination_precision, hallucination_recall,
+                     critical_false_negative_rate, faithfulness_score,
+                     ratio_misalignment_f1, cache_hit_ratio, avg_latency_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (report["run_id"], report["total_samples"],
+                 report["retrieval_recall_at_1"], report["query_relaxation_rate"],
+                 report["hallucination_precision"], report["hallucination_recall"],
+                 report["critical_false_negative_rate"], report["faithfulness_score"],
+                 report["ratio_misalignment_f1"], report["cache_hit_ratio"],
+                 report["avg_latency_ms"]),
+            )
+    finally:
+        conn.close()
+
+
+def list_eval_reports(db_path=None) -> list:
+    """All stored eval runs, newest first (each a dict incl. executed_at)."""
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT * FROM eval_metrics ORDER BY executed_at DESC, rowid DESC"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def insert_inquiry(name: str, email: str, message: str, db_path=None) -> None:
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("INSERT INTO inquiries (name, email, message) VALUES (?, ?, ?)",
+                         (name, email, message))
+    finally:
+        conn.close()
+
+
+def list_inquiries(db_path=None) -> list:
+    """Contact-form inquiries, newest first."""
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute("SELECT * FROM inquiries ORDER BY id DESC").fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]

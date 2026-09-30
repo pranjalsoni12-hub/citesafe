@@ -1,0 +1,65 @@
+from typing import TypedDict, List, Optional, Literal, Dict
+
+CitationStatus = Literal[
+    "VERIFIED_GOOD_LAW",
+    "MISQUOTED_JUDGMENT",
+    "FABRICATED_PRECEDENT",
+]
+
+
+class RawCitation(TypedDict):
+    id: str
+    raw_text: str
+    case_name: str
+    reporter: Optional[str]
+    year: Optional[int]
+    court: Optional[str]
+    claimed_holding: str
+
+
+class VerificationResult(TypedDict):
+    citation_id: str
+    status: CitationStatus
+    confidence: float
+    canonical_title: Optional[str]
+    canonical_url: Optional[str]
+    retrieved_text: Optional[str]
+    discrepancy_notes: Optional[str]
+    evidence_quote: Optional[str]
+    actual_holding: Optional[str]
+    source: Literal["CACHE", "LIVE_SCRAPE"]
+
+
+class RetrievalResult(TypedDict):
+    found: bool
+    canonical_url: Optional[str]
+    canonical_title: Optional[str]
+    snippet: Optional[str]
+    docsource: Optional[str]
+    query_used: str
+    relaxed: bool
+    hit_count: int
+
+
+class AuditState(TypedDict):
+    document_text: str
+    extracted: List[RawCitation]
+    verified: List[VerificationResult]
+    unresolved: List[str]
+    retry_counts: dict
+    audit_score: float
+    retrievals: Dict[str, RetrievalResult]
+
+
+class EvalRunReport(TypedDict):
+    run_id: str
+    total_samples: int
+    retrieval_recall_at_1: float
+    query_relaxation_rate: float
+    hallucination_precision: float
+    hallucination_recall: float
+    critical_false_negative_rate: float
+    faithfulness_score: float
+    ratio_misalignment_f1: float
+    cache_hit_ratio: float
+    avg_latency_ms: float

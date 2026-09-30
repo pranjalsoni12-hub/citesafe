@@ -1,0 +1,224 @@
+# CiteSafe: Ground-Truth Legal Citation Integrity Engine
+System Architecture, Data Specifications & Design System
+
+## 1. System Pipeline & Topology
+
+[User Legal Brief / Petition]
+             │
+             ▼
+[Node: citation_extractor]
+  ├─> Primary: High-speed regex parsing (SCC, AIR, SCR, DHC, Del HC, Neutral Cites)
+  └─> Fallback: Gemini Flash structured JSON extraction for narrative styles
+             │
+             ▼
+[Node: cache_resolver]
+  ├─> Key: SHA256(case_name_normalized + reporter_normalized)
+  ├─> Query SQLite `precedent_cache`
+  │     ├─> HIT: Pull canonical metadata and verified ratio (0ms latency, $0.00 cost)
+  │     └─> MISS: Route to live retrieval
+             │
+             ▼
+[Node: canonical_retriever] (Cache misses only)
+  ├─> Target: `site:indiankanoon.org OR site:main.sci.gov.in`
+  ├─> Step 1: Strict search with party names and full citation reporter
+  ├─> Step 2: On zero hits, relax query to party names and bench only (Max retries: 1)
+  └─> Output: Canonical URL (`/doc//`), official case title, and judgment extract
+             │
+             ▼
+[Zero-hit rule] (no separate node)
+  ├─> Target found (title gate passed): Route to `semantic_verifier`
+  └─> Zero hits remaining after query relaxation: `FABRICATED_PRECEDENT` (Red)
+             │
+             ▼
+[Node: semantic_verifier] (For retrieved matches)
+  ├─> Gemini Flash (temperature=0.0), 3 attempts with 2s/4s backoff on 429 / timeout / invalid output
+  ├─> Checks: does the retrieved judgment text support the claimed proposition?
+  ├─> Supported: `VERIFIED_GOOD_LAW` (Green); contradicted or unsupported: `MISQUOTED_JUDGMENT` (Orange)
+  └─> Gemini still failing after retries: NO verdict - citation goes to `unresolved` (UI: "API connection interrupted; click to retry")
+             │
+             ▼
+[Node: report_compiler]
+  ├─> Commit newly validated precedents to SQLite cache
+  ├─> Calculate document Citation Integrity Score
+  └─> Emit structured JSON payload to Streamlit UI
+
+## 2. Typed Data Contracts (`src/types.py`)
+
+from typing import TypedDict, List, Optional, Literal
+
+CitationStatus = Literal[
+    "VERIFIED_GOOD_LAW",
+    "MISQUOTED_JUDGMENT",
+    "FABRICATED_PRECEDENT"
+]
+
+class RawCitation(TypedDict):
+    id: str
+    raw_text: str
+    case_name: str
+    reporter: Optional[str]
+    year: Optional[int]
+    court: Optional[str]
+    claimed_holding: str
+
+class VerificationResult(TypedDict):
+    citation_id: str
+    status: CitationStatus
+    confidence: float
+    canonical_title: Optional[str]
+    canonical_url: Optional[str]
+    retrieved_text: Optional[str]
+    discrepancy_notes: Optional[str]
+    source: Literal["CACHE", "LIVE_SCRAPE"]
+
+class AuditState(TypedDict):
+    document_text: str
+    extracted: List[RawCitation]
+    verified: List[VerificationResult]
+    unresolved: List[str]
+    retry_counts: dict
+    audit_score: float
+
+class EvalRunReport(TypedDict):
+    run_id: str
+    total_samples: int
+    retrieval_recall_at_1: float
+    query_relaxation_rate: float
+    hallucination_precision: float
+    hallucination_recall: float
+    critical_false_negative_rate: float
+    faithfulness_score: float
+    ratio_misalignment_f1: float
+    cache_hit_ratio: float
+    avg_latency_ms: float
+
+## 3. Database Schema (`data/citesafe.db`)
+
+CREATE TABLE IF NOT EXISTS precedent_cache (
+    cache_key TEXT PRIMARY KEY,
+    case_name TEXT NOT NULL,
+    reporter TEXT,
+    canonical_title TEXT,
+    canonical_url TEXT,
+    holding_summary TEXT,
+    is_good_law BOOLEAN DEFAULT 1,
+    hit_count INTEGER DEFAULT 1,
+    last_verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS human_overrides (
+    id TEXT PRIMARY KEY,
+    cache_key TEXT NOT NULL,
+    original_status TEXT NOT NULL,
+    overridden_status TEXT NOT NULL,
+    advocate_notes TEXT,
+    order_doc_url TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(cache_key) REFERENCES precedent_cache(cache_key)
+);
+
+CREATE TABLE IF NOT EXISTS eval_metrics (
+    run_id TEXT PRIMARY KEY,
+    total_samples INTEGER NOT NULL,
+    retrieval_recall_at_1 REAL NOT NULL,
+    query_relaxation_rate REAL NOT NULL,
+    hallucination_precision REAL NOT NULL,
+    hallucination_recall REAL NOT NULL,
+    critical_false_negative_rate REAL NOT NULL,
+    faithfulness_score REAL NOT NULL,
+    ratio_misalignment_f1 REAL NOT NULL,
+    cache_hit_ratio REAL NOT NULL,
+    avg_latency_ms REAL NOT NULL,
+    executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS inquiries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+## 4. IndianKanoon Search Contract (`src/retriever.py`)
+- Engine: DuckDuckGo search wrapper targeted via domain parameters.
+- Primary Query String: `site:indiankanoon.org "" ""`
+- Relaxed Query String: `site:indiankanoon.org "Party A" "Party B"` (party names quoted separately; IndianKanoon titles use "vs", so a quoted "A v. B" phrase never matches)
+- Extraction Target: Canonical document URL matching `/doc//`, document title, and extract snippet.
+
+## 5. UI/UX Specification & Design System (`app.py`)
+
+### Visual Palette (White / Grey / Blue - Michael Page Corporate Style)
+- Canvas Background: `#F8FAFC` (Slate 50)
+- Surface Cards: `#FFFFFF` (Pure White) with border `1px solid #E2E8F0` and subtle shadow `0 1px 3px rgba(15, 23, 42, 0.05)`
+- Brand Navy (Logo & Primary Headers): `#0F1A57` (Blue Zodiac)
+- Brand Blue (Buttons & Interactive Links): `#0055A1` (Endeavour Blue)
+- Text Colors: `#0F172A` (Slate 900 for titles), `#475569` (Slate 600 for body/captions)
+- Status Badges:
+  - Green (Verified Good Law): Background `#ECFDF5`, Border `#A7F3D0`, Text `#065F46`
+  - Red (Fabricated Precedent): Background `#FEF2F2`, Border `#FECACA`, Text `#991B1B`
+  - Orange (Misquoted Judgment): Background `#FFFBEB`, Border `#FDE68A`, Text `#92400E`
+
+### Component & Layout Requirements
+- Top Navigation Bar: Minimalist executive header.
+  - Left: "Cite**Safe**" text/SVG logo (`assets/logo.svg`).
+  - Subtitle: "Legal Citation Integrity & Precedent Verification".
+  - Right: Quick-load sample selector dropdown (`Commercial Appeal`, `Fake Citation Demo`, `Overruled Tax Matter`).
+- Split Workbench (2 Columns):
+  - Left Column (Input): Styled text area on pure white card, word counter, and `Audit Brief` button styled in `#0055A1`.
+  - Right Column (Audit Dashboard): Displays document-level Citation Integrity Score gauge, followed by expandable diagnostic cards styled using the color taxonomy.
+- Locked Citation Component (temporary user-testing limit: cards 6+ are locked, first 5 free):
+  - Cards 6+ for free users render with an off-white background, dashed slate border, lock icon, and a prominent `#0055A1` unlock button.
+- 4 Navigation Tabs:
+  1. Document Audit (Workbench)
+  2. Eval Benchmark Suite (Tracking all 8 multi-layer metrics against 50 test cases)
+  3. Cost & Token Economics (Naive RAG vs CiteSafe router savings)
+  4. System Architecture & Fallback Specs
+### Phase 2 notes (implemented in `src/extractor.py`, `src/retriever.py`)
+- Section 4 queries: strict = `site:indiankanoon.org "<case_name>" "<reporter>"`; relaxed = `site:indiankanoon.org "<case_name>"`; canonical URL = `https://indiankanoon.org/doc/<id>/`.
+- `RetrievalResult` (`src/types.py`): `found, canonical_url, canonical_title, snippet, query_used, relaxed, hit_count`.
+- `classify_zero_hit(citation)`: subordinate court keyword in `court` -> `UNINDEXED_SUBORDINATE`; else formal reporter/neutral format -> `FABRICATED_HALLUCINATION`; else `UNINDEXED_SUBORDINATE`.
+
+### Phase 3 notes (implemented in `src/verifier.py`, `src/graph.py`, `src/llm.py`)
+- `AuditState` gains scratch field `retrievals: Dict[str, RetrievalResult]` (retriever -> verifier hand-off).
+- Title gate (`verifier.title_matches`): each cited party needs >=50% of its significant tokens (fuzzy, ratio >= 0.85) in the retrieved title; a mismatch is treated as a zero-hit and triaged Red/Gray. Unnamed citations skip the gate and are capped at confidence 0.6.
+- Gemini judges only retrieved text (temperature 0). Precedence: overruled/reversed > proposition mismatch > verified. Gemini failure fails closed (`PROPOSITION_MISMATCH`, confidence 0.0 -> HITL).
+- Cache stores case identity + retrieved snippet + `is_good_law`, not the verdict. A hit skips DDG; good-law hits are still checked against the claimed proposition; `is_good_law=0` hits resolve to `OVERRULED_BAD_LAW` without an LLM call. Fabricated/unindexed/pending-review results are never cached.
+- `confidence_router`: confidence <= 0.75 (incl. fail-closed 0.0) -> `hitl` node (marks `pending_review`; non-blocking until the UI phase).
+- `audit_score` = mean of status weights x 100 (VERIFIED 1.0, UNINDEXED 0.5, MISMATCH 0.25, OVERRULED 0, FABRICATED 0); no citations -> 100.
+
+### Phase 4 notes (implemented in `src/evals.py`, `app.py`, `src/ui_helpers.py`, `data/eval_gold_standard.json`)
+- `VerificationResult.evidence_quote: Optional[str]` - verbatim excerpt the LLM says drove its answer; Faithfulness = share of quotes that are exact (whitespace-normalised) substrings of `retrieved_text`.
+- Failure semantics: `retriever.SearchUnavailable` (search backend error) is never a fabrication verdict; the citation fails closed (`PROPOSITION_MISMATCH`, confidence 0.0, flagged for review). Router flags confidence <= 0.75 (including 0.0).
+- Gold set: 50 records (20 VERIFIED / 10 FABRICATED / 10 OVERRULED / 10 MISMATCH); `alt_canonical_urls` lists extra IndianKanoon documents for the same case; Recall@1 accepts any of them. `reporter_verified=false` marks reporter strings not independently confirmed.
+- Metrics (`evals.compute_metrics`): Recall@1 over records with an expected URL; relaxation rate; one-vs-rest precision/recall on FABRICATED; Critical FNR = fabricated predicted VERIFIED / fabricated; mismatch F1; cache hit ratio; avg per-record latency. Zero denominators return 0.0.
+- UI: cards are ordered severity-first (Fabricated, Overruled, Mismatch, Unindexed, Verified); first 2 unlocked, 3+ locked preview. `db.list_eval_reports` feeds the run-history selector (aggregates only).
+
+### Phase 5 notes (IndianKanoon API routing, `src/retriever.py`)
+- `default_search(query)`: if `INDIANKANOON_API_TOKEN` is set (st.secrets, then env) -> `GET https://api.indiankanoon.org/search/?formInput=<query without site:>&pagenum=0` with `Authorization: Token <token>` (POST retry on HTTP 405); results are mapped to the DuckDuckGo shape (`href=/doc/<tid>/`, `title`, `body`=headline, `docsource`). No token, or any API error -> existing DuckDuckGo path. An empty `docs` list is a valid answer (no fallback). 401/402/403 disable the API for 10 minutes.
+- `RetrievalResult.docsource: Optional[str]` (e.g. "Supreme Court of India"); `None` for cache-served results.
+- The IndianKanoon API is a commercial service: it is opt-in and DuckDuckGo remains the $0 default (CLAUDE.md cost boundary). The token is never logged or displayed; the sidebar shows connection state only.
+
+### Phase 6 notes (judgment text + Gemini resilience)
+- `retriever.fetch_doc_text(url)`: `GET https://api.indiankanoon.org/doc/{tid}/` (same token/User-Agent/SSL as search); the JSON `doc` HTML is converted to text (first 120k + last 30k chars kept). Called in `retriever_node` for the accepted hit; on any failure the search snippet is kept. `RetrievalResult.snippet` is therefore "best available judgment text".
+- `excerpts.select_excerpt(text, claim, 12_000)`: deterministic head + tail + claim-keyword-relevant passages (verbatim, `[...]` markers). The verifier sends this excerpt to Gemini and records it as `VerificationResult.retrieved_text` (so `evidence_quote` remains a checkable substring). The cache stores the full fetched text in `holding_summary`; each new brief re-selects an excerpt for its own claim.
+- Gemini calls retry twice (2 s, 4 s backoff). Each failure logs the exception class + code/status to stdout (never prompt text or keys); 400/401/403/404 are not retried. After the last attempt the citation fails closed (confidence 0.0, reason in `discrepancy_notes`).
+- Limit: a judgment's own text seldom records later overruling; `OVERRULED_BAD_LAW` detection needs "cited by" data (future work).
+
+### Phase 7 notes: definitive 3-verdict engine (supersedes earlier status/triage/HITL statements above)
+- Verdicts: `VERIFIED_GOOD_LAW` (authentic judgment on IndianKanoon and its text supports the claim), `MISQUOTED_JUDGMENT` (judgment exists but the claim is contradicted or unsupported), `FABRICATED_PRECEDENT` (zero matching canonical judgment after strict + relaxed search - this includes unreported/subordinate citations IndianKanoon does not hold). `OVERRULED_BAD_LAW`, `UNINDEXED_SUBORDINATE`, Red/Gray triage, `confidence_router`, the HITL node and `pending_review` are removed.
+- Product decision: later history is ignored, so a real judgment that was subsequently overruled is shown as Verified Good Law. The benchmark keeps those 10 records (`category: overruled`, expected Verified) and reports accuracy per category so the blind spot stays measurable.
+- Network failures never become verdicts: `src/resilience.retry_call` (3 attempts, 2 s / 4 s backoff; 400/401/402/403/404 not retried) wraps Gemini, IndianKanoon search/doc fetch and DuckDuckGo. Exhausted retries put the citation in `AuditState.unresolved`; `graph.retry_unresolved` re-runs only those. The score covers resolved citations only.
+- `is_good_law` cache column and the `human_overrides` table remain in the schema but are unused by the engine.
+- Score weights: Verified 1.0, Misquoted 0.25, Fabricated 0. Cards: severity-first (Fabricated, Misquoted, Verified); first 5 unlocked with claimed proposition, reasoning and source text.
+
+### Phase 8 notes: "Aged Gazette" frontend (supersedes the §5 visual palette and 4-tab layout)
+- Pages (`st.navigation`, top): The Hallucination Problem (default), Audit Brief, Chamber & Craft. The Benchmark / Cost / Architecture views live in a private **Admin Lab** page that is only registered for sessions opened with `?dev=<admin key>` (`CITESAFE_ADMIN_KEY` in secrets/env, default `citesafe_admin_2026`). This is obscurity, not authentication.
+- Theme: `src/style.py` (`GAZETTE_CSS`); verdict cards use a coloured left border (Verified `#1E5E3A`, Misquoted `#A25700`, Fabricated `#8B1E1E`). shadcn components (`streamlit-shadcn-ui`, requires Streamlit >= 1.60) are used through `src/ui_kit.py`, which falls back to plain Streamlit/HTML when the package is missing or `CITESAFE_NO_SHADCN=1`.
+- `VerificationResult.actual_holding: Optional[str]`: one sentence, from the retrieved text only, shown as "Substantive Holding" beside "Claimed in Brief" on Misquoted cards.
+- Public copy lives in `src/content.py`; research figures are quoted from Stanford RegLab/HAI (Large Legal Fictions, 69-88%) and Stanford/Yale (Hallucination-Free?, 17-34%).
+
+### Phase 9 notes: 5-page structure (supersedes the Phase 8 page list)
+- Public pages (`st.navigation`, top): Home (default; masthead, story, research stats, exhibits, embedded vetting widget), Vet Citations, Pricing, About, Contact. Admin Lab is a 6th page registered only when `?dev=<admin key>` matches (session-remembered); otherwise no page, URL or developer control exists.
+- `views/vetting.py::render_vetting_widget()` is the single console used by both Home and Vet Citations.
+- `inquiries` table: Contact form submissions (name, email, message). Listed only in Admin Lab. Pricing tiers are informational: no payment is collected.
