@@ -238,3 +238,11 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - Groq free tier: every chat model measured at ~8,000 tokens/minute (x-ratelimit headers), so model choice does not change throughput. Default model `openai/gpt-oss-20b` with `reasoning_effort=low`; `src/llm.py::_TokenWindow` plans calls under `GROQ_TPM` (default 7000) instead of hitting 429s.
 - `fetch_doc_text` returns whole judgments (5M-char sanity cap). `select_excerpt` (default 8,000 chars, `CITESAFE_EXCERPT_CHARS`): head without citation-list boilerplate, operative tail, concluding-language paragraphs (extra weight in the last 20%), then rare-keyword/acronym matches; all passages verbatim.
 - Cache: a `holding_summary` under 2,000 chars is a search snippet and is refetched when a document fetcher exists; texts over 500k chars are not cached.
+
+### Phase 13 notes: streaming, parallel vetting, human recheck
+- `POST /api/vet-stream` (SSE, `src/vetstream.py`): `progress {current,total,citation,message}`, `citation_resolved {data: verdict}`, `citation_unresolved {citation,name,case_name,reporter,claim,reason}`, `completed {score,total,good_law,misquoted,fabricated,unresolved[]}`, `error {status,message}`; `: ping` comments every 10 s keep proxies from dropping the socket. Citations run concurrently (`asyncio.Semaphore(4)` here; `CITESAFE_CONCURRENCY` threads inside the LangGraph nodes). Every per-citation failure is isolated (`graph.vet_citation` / `_retrieve_one` / `_verify_one` never raise) and becomes `unresolved`.
+- Verdict objects now carry `case_name` and `reporter` so a human can correct them.
+- `POST /api/vet-citation {case_name, reporter, claim, fresh}`: human-in-the-loop re-verification of ONE citation after the advocate fixed a typo. Taxonomy unchanged (still exactly three verdicts, or unresolved); this is an optional recheck, not a review bucket.
+- `src/vetcache.py`: in-memory verdict cache (24 h, 2,000 entries, key = normalized case + reporter + claim + provider:model) so the same draft gives the same verdicts; Verified/Misquoted only; `fresh=true` bypasses it. `CITESAFE_VERDICT_CACHE=0` disables.
+- With the IndianKanoon API the party-name query runs first (the strict citation-string query never matched), strict is the fallback.
+- CORS: explicit origins + `https://*.vercel.app` regex (+ `CITESAFE_CORS_ORIGINS`).

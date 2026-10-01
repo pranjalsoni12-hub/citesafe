@@ -4,14 +4,17 @@ Every citation resolves to one of three verdicts (Verified Good Law, Misquoted J
 Precedent) or, if a dependency keeps failing after retries, lands in `unresolved` with NO verdict so
 the UI can offer a retry instead of an ambiguous review bucket.
 """
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import db
+from src import db, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
+from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
 from src.retriever import SearchUnavailable, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
@@ -48,6 +51,115 @@ def _cacheable_text(retrieval: Optional[dict], verdict: dict) -> Optional[str]:
     return text if text and len(text) <= MAX_CACHED_TEXT else None
 
 
+def concurrency() -> int:
+    """Citations vetted at once (CITESAFE_CONCURRENCY, default 4, 1-8)."""
+    try:
+        return max(1, min(8, int(os.environ.get("CITESAFE_CONCURRENCY", "4"))))
+    except ValueError:
+        return 4
+
+
+def _pmap(fn, items):
+    """Order-preserving map; threads only when there is something to overlap."""
+    n = min(concurrency(), len(items))
+    if n <= 1:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        return list(pool.map(fn, items))
+
+
+def verdict_key(citation: RawCitation, client) -> str:
+    return vetcache.make_key(citation, f"{provider_name(client)}:{model_name(client=client)}")
+
+
+def _cached_retrieval(c: RawCitation, deps: Deps) -> Optional[RetrievalResult]:
+    """The SQLite judgment-text cache entry for this case, if it holds a real judgment."""
+    if not c["case_name"]:
+        return None
+    can_fetch = deps.doc_fn is not None or bool(_retriever.get_ik_token())
+    row = db.get_precedent(db.make_cache_key(c["case_name"], c["reporter"]), deps.db_path)
+    if row is not None and can_fetch and len(row["holding_summary"] or "") < MIN_CACHED_TEXT:
+        return None  # snippet-only entry: refetch the real judgment (persisting then overwrites it)
+    if row is None:
+        return None
+    return RetrievalResult(
+        found=True, canonical_url=row["canonical_url"], canonical_title=row["canonical_title"],
+        snippet=row["holding_summary"], docsource=None, query_used="cache", relaxed=False, hit_count=1)
+
+
+def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
+    """(kind, payload, relaxed): ('verdict', zero-hit result) | ('retrieval', RetrievalResult) |
+    ('unresolved', reason); `relaxed` = the party-name query was needed.
+
+    Never raises: one citation's failure must not take the others down."""
+    name = c["case_name"]
+    accept = (lambda h, n=name: title_matches(n, h["title"])) if name else None
+    try:
+        r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept)
+    except SearchUnavailable:  # an outage is not evidence the case doesn't exist
+        return "unresolved", "lookup", False
+    except Exception:
+        return "unresolved", "error", False
+    if not r["found"]:
+        return "verdict", zero_hit_result(c, "No matching judgment found on IndianKanoon."), r["relaxed"]
+    try:  # richer evidence than the search snippet
+        text = (deps.doc_fn or fetch_doc_text)(r["canonical_url"])
+    except APIUnavailable:  # API configured but failing: don't judge on a title-only snippet
+        return "unresolved", "lookup", r["relaxed"]
+    except Exception:
+        text = None
+    if text:
+        r = {**r, "snippet": text}
+    return "retrieval", r, r["relaxed"]
+
+
+def _verify_one(c: RawCitation, r: RetrievalResult, deps: Deps) -> Tuple[str, object]:
+    """('verdict', VerificationResult) | ('unresolved', reason). Never raises."""
+    source = "CACHE" if r["query_used"] == "cache" else "LIVE_SCRAPE"
+    try:
+        return "verdict", verify_citation(c, r, deps.client, source=source)
+    except APIUnavailable:  # the LLM kept failing: no verdict, offer a retry
+        return "unresolved", "llm"
+    except Exception:
+        return "unresolved", "error"
+
+
+def _persist(c: RawCitation, v: VerificationResult, retrieval: Optional[dict], deps: Deps) -> None:
+    """Remember a fresh Verified/Misquoted verdict: judgment text in SQLite, verdict in memory."""
+    if v["source"] != "LIVE_SCRAPE" or v["status"] not in _CACHEABLE:
+        return
+    vetcache.put(verdict_key(c, deps.client), v)
+    if v["canonical_url"] and c["case_name"]:
+        db.insert_precedent(
+            c["case_name"], c["reporter"], canonical_title=v["canonical_title"],
+            canonical_url=v["canonical_url"], holding_summary=_cacheable_text(retrieval, v),
+            is_good_law=True, db_path=deps.db_path)
+
+
+def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
+    """Whole pipeline for ONE citation: ('verdict', VerificationResult, retrieval) or
+    ('unresolved', reason, None). `fresh` skips the in-memory verdict cache (a human asked to re-verify).
+    Never raises."""
+    try:
+        if not fresh:
+            hit = vetcache.get(verdict_key(c, deps.client))
+            if hit is not None:
+                return "verdict", {**hit, "citation_id": c["id"], "source": "CACHE"}, None
+        retrieval = _cached_retrieval(c, deps)
+        if retrieval is None:
+            kind, payload, _ = _retrieve_one(c, deps)
+            if kind != "retrieval":
+                return kind, payload, None
+            retrieval = payload
+        kind, payload = _verify_one(c, retrieval, deps)
+        if kind == "verdict":
+            _persist(c, payload, retrieval, deps)
+            return "verdict", payload, retrieval
+        return kind, payload, None
+    except Exception:
+        return "unresolved", "error", None
+
+
 def build_graph(deps: Deps):
     def extractor_node(state: AuditState) -> dict:
         extracted = state["extracted"] or extract_citations_with_fallback(
@@ -57,19 +169,18 @@ def build_graph(deps: Deps):
 
     def cache_node(state: AuditState) -> dict:
         retrievals = dict(state["retrievals"])
-        can_fetch = deps.doc_fn is not None or bool(_retriever.get_ik_token())
+        verified = list(state["verified"])
         for c in state["extracted"]:
             if not c["case_name"]:
                 continue
-            row = db.get_precedent(db.make_cache_key(c["case_name"], c["reporter"]), deps.db_path)
-            if row is not None and can_fetch and len(row["holding_summary"] or "") < MIN_CACHED_TEXT:
-                row = None  # snippet-only entry: refetch the real judgment (the compiler then overwrites it)
-            if row is not None:
-                retrievals[c["id"]] = RetrievalResult(
-                    found=True, canonical_url=row["canonical_url"],
-                    canonical_title=row["canonical_title"], snippet=row["holding_summary"], docsource=None,
-                    query_used="cache", relaxed=False, hit_count=1)
-        return {"retrievals": retrievals}
+            hit = vetcache.get(verdict_key(c, deps.client))
+            if hit is not None:  # same citation + claim vetted before: identical verdict, no network
+                verified.append({**hit, "citation_id": c["id"], "source": "CACHE"})
+                continue
+            r = _cached_retrieval(c, deps)
+            if r is not None:
+                retrievals[c["id"]] = r
+        return {"retrievals": retrievals, "verified": verified}
 
     def _misses(state: AuditState) -> List[RawCitation]:
         done = {v["citation_id"] for v in state["verified"]} | set(state["retrievals"])
@@ -83,29 +194,16 @@ def build_graph(deps: Deps):
         retrievals = dict(state["retrievals"])
         unresolved = list(state["unresolved"])
         retries = dict(state["retry_counts"])
-        for c in _misses(state):
-            name = c["case_name"]
-            accept = (lambda h, n=name: title_matches(n, h["title"])) if name else None
-            try:
-                r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept)
-            except SearchUnavailable:  # an outage is not evidence the case doesn't exist
-                unresolved.append(c["id"])
-                continue
-            if r["relaxed"]:
+        misses = _misses(state)
+        for c, (kind, payload, relaxed) in zip(misses, _pmap(lambda c: _retrieve_one(c, deps), misses)):
+            if relaxed:
                 retries[c["id"]] = 1
-            if not r["found"]:
-                verified.append(zero_hit_result(c, "No matching judgment found on IndianKanoon."))
-                continue
-            try:  # richer evidence than the search snippet
-                text = (deps.doc_fn or fetch_doc_text)(r["canonical_url"])
-            except APIUnavailable:  # API configured but failing: don't judge on a title-only snippet
+            if kind == "unresolved":
                 unresolved.append(c["id"])
-                continue
-            except Exception:
-                text = None
-            if text:
-                r = {**r, "snippet": text}
-            retrievals[c["id"]] = r
+            elif kind == "verdict":
+                verified.append(payload)
+            else:
+                retrievals[c["id"]] = payload
         return {"verified": verified, "retrievals": retrievals, "unresolved": unresolved,
                 "retry_counts": retries}
 
@@ -114,13 +212,11 @@ def build_graph(deps: Deps):
         unresolved = list(state["unresolved"])
         by_id = {c["id"]: c for c in state["extracted"]}
         done = {v["citation_id"] for v in verified}
-        for cid, r in state["retrievals"].items():
-            if cid in done or cid in unresolved:
-                continue
-            source = "CACHE" if r["query_used"] == "cache" else "LIVE_SCRAPE"
-            try:
-                verified.append(verify_citation(by_id[cid], r, deps.client, source=source))
-            except APIUnavailable:  # Gemini kept failing: no verdict, offer a retry
+        todo = [(cid, r) for cid, r in state["retrievals"].items() if cid not in done and cid not in unresolved]
+        for (cid, _), (kind, payload) in zip(todo, _pmap(lambda t: _verify_one(by_id[t[0]], t[1], deps), todo)):
+            if kind == "verdict":
+                verified.append(payload)
+            else:
                 unresolved.append(cid)
         return {"verified": verified, "unresolved": unresolved}
 
@@ -130,14 +226,7 @@ def build_graph(deps: Deps):
         unresolved = sorted(set(state["unresolved"]), key=order.get)
         by_id = {c["id"]: c for c in state["extracted"]}
         for v in verified:
-            c = by_id[v["citation_id"]]
-            if (v["source"] == "LIVE_SCRAPE" and v["status"] in _CACHEABLE
-                    and v["canonical_url"] and c["case_name"]):
-                db.insert_precedent(
-                    c["case_name"], c["reporter"], canonical_title=v["canonical_title"],
-                    canonical_url=v["canonical_url"],
-                    holding_summary=_cacheable_text(state["retrievals"].get(v["citation_id"]), v),
-                    is_good_law=True, db_path=deps.db_path)
+            _persist(by_id[v["citation_id"]], v, state["retrievals"].get(v["citation_id"]), deps)
         return {"verified": verified, "unresolved": unresolved, "audit_score": compute_audit_score(verified)}
 
     g = StateGraph(AuditState)

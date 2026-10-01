@@ -208,3 +208,28 @@ def test_token_window_records_actual_usage(monkeypatch):
     c.models.generate_content(model="m", contents="p" * 3200, config=json_config(c, _Judgement))
     # FakeOpenAI replies carry no usage, so the estimate stays; the entry exists and is bounded by the limit
     assert len(llm._WINDOW._events) == 1 and llm._WINDOW._events[0][1] > 600
+
+
+# ---------- settings file handling ----------
+
+def test_groq_model_can_come_from_secrets(monkeypatch):
+    import streamlit
+    monkeypatch.setattr(streamlit, "secrets", {"GROQ_MODEL": "qwen/qwen3.8-27b"})
+    c, _ = client()
+    assert model_name(client=c) == "qwen/qwen3.8-27b"
+
+
+def test_unparseable_secrets_file_warns_once_without_leaking_content(monkeypatch, capsys):
+    import streamlit
+    from src import config
+
+    class Broken:
+        def get(self, name):
+            raise RuntimeError("Error parsing secrets file at x/secrets.toml: Invalid date or number (line 4)")
+    monkeypatch.setattr(streamlit, "secrets", Broken())
+    monkeypatch.setattr(config, "_warned", False)
+    monkeypatch.setenv("SOME_SETTING", "from-env")
+    assert config.secret("SOME_SETTING") == "from-env"     # the environment still works
+    assert config.secret("OTHER") is None
+    out = capsys.readouterr().out
+    assert out.count("could not be parsed") == 1 and "line 4" not in out

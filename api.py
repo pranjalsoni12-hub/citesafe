@@ -1,26 +1,35 @@
 """CiteSafe HTTP API. Run: uvicorn api:app --reload --port 8000"""
+import json
+import os
 import re
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from src import db
 from src.documents import MAX_CHARS, DocumentError, extract_text
-from src.graph import audit_brief
+from src.graph import Deps, audit_brief, vet_citation
 from src.llm import get_client
 from src.resilience import APIUnavailable
-from src.ui_helpers import STATUS_META, sort_findings
+from src.types import RawCitation
+from src.ui_helpers import sort_findings
+from src.vetstream import stream_vet, verdict_dict
 
 VERSION = "1.0.0"
-# Add the deployed Vercel origin here before going live.
-ALLOWED_ORIGINS = ["*"]
+# Local dev + the production site; every *.vercel.app deployment (previews too) via the regex below.
+# Extra custom domains: CITESAFE_CORS_ORIGINS="https://a.example,https://b.example".
+ALLOWED_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000", "https://citesafe-omega.vercel.app"] + [
+    o.strip().rstrip("/") for o in os.environ.get("CITESAFE_CORS_ORIGINS", "").split(",") if o.strip()]
+ALLOWED_ORIGIN_REGEX = r"https://.*\.vercel\.app"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 app = FastAPI(title="CiteSafe API", version=VERSION)
-app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_origin_regex=ALLOWED_ORIGIN_REGEX,
+                   allow_methods=["*"], allow_headers=["*"])
 
 
 def get_deps() -> dict:
@@ -37,6 +46,8 @@ class Counts(BaseModel):
 class Verdict(BaseModel):
     verdict: str
     citation: str
+    case_name: str = ""
+    reporter: Optional[str] = None
     title: Optional[str]
     claim: str
     actual_holding: Optional[str]
@@ -87,14 +98,7 @@ async def _read_text(request: Request) -> str:
 
 def _build_response(state: dict) -> VetResponse:
     findings = sort_findings(state["extracted"], state["verified"])
-    verdicts = []
-    for f in findings:
-        c, r = f["citation"], f["result"]
-        verdicts.append(Verdict(
-            verdict=r["status"], citation=c["raw_text"], title=r.get("canonical_title") or c["case_name"],
-            claim=c["claimed_holding"], actual_holding=r.get("actual_holding"),
-            reason=r.get("discrepancy_notes") or STATUS_META[r["status"]]["explain"],
-            url=r.get("canonical_url")))
+    verdicts = [Verdict(**verdict_dict(f["citation"], f["result"])) for f in findings]
     n = lambda s: sum(1 for v in verdicts if v.verdict == s)  # noqa: E731
     names = {c["id"]: (c["case_name"] or c["raw_text"]) for c in state["extracted"]}
     return VetResponse(
@@ -116,6 +120,48 @@ async def vet(request: Request, deps: dict = Depends(get_deps)) -> VetResponse:
     except APIUnavailable:
         raise HTTPException(503, "API connection interrupted; please retry.")
     return _build_response(state)
+
+
+@app.post("/api/vet-stream")
+async def vet_stream(request: Request, deps: dict = Depends(get_deps)):
+    """Server-Sent Events: progress, citation_resolved / citation_unresolved as each citation finishes,
+    then completed. `: ping` comments keep proxies from dropping a slow connection."""
+    text = await _read_text(request)
+    if not text.strip():
+        raise HTTPException(422, "No text to vet.")
+
+    async def events():
+        yield ": open\n\n"
+        async for event in stream_vet(text, deps):
+            yield ": ping\n\n" if event is None else f"data: {json.dumps(event)}\n\n"
+
+    return StreamingResponse(
+        events(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+
+
+class RecheckIn(BaseModel):
+    case_name: str = Field(default="", max_length=300)
+    reporter: Optional[str] = Field(default=None, max_length=200)
+    claim: str = Field(default="", max_length=3000)
+    fresh: bool = True
+
+
+@app.post("/api/vet-citation")
+async def vet_one(body: RecheckIn, deps: dict = Depends(get_deps)) -> dict:
+    """Human-in-the-loop: re-verify ONE citation after the advocate corrected its name, citation or claim."""
+    case_name, reporter, claim = body.case_name.strip(), (body.reporter or "").strip() or None, body.claim.strip()
+    if not case_name and not reporter:
+        raise HTTPException(422, "Enter a case name or a citation.")
+    citation = RawCitation(id="c1", raw_text=reporter or case_name, case_name=case_name, reporter=reporter,
+                           year=None, court=None, claimed_holding=claim)
+    d = Deps(search_fn=deps.get("search_fn"), client=deps.get("client"), db_path=deps.get("db_path"),
+             doc_fn=deps.get("doc_fn"))
+    await run_in_threadpool(db.init_db, d.db_path)
+    kind, payload, _ = await run_in_threadpool(vet_citation, citation, d, fresh=body.fresh)
+    if kind == "verdict":
+        return {"status": "resolved", "data": verdict_dict(citation, payload)}
+    return {"status": "unresolved", "reason": payload, "name": case_name or reporter}
 
 
 @app.post("/api/contact", status_code=201)

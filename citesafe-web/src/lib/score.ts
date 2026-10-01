@@ -1,0 +1,26 @@
+import type { Verdict, VerdictKind } from "./types";
+
+/** Same weights as the backend (src/graph.py SCORE_WEIGHTS): Verified 1, Misquoted 0.25, Fabricated 0. */
+const WEIGHTS: Record<VerdictKind, number> = {
+  VERIFIED_GOOD_LAW: 1,
+  MISQUOTED_JUDGMENT: 0.25,
+  FABRICATED_PRECEDENT: 0,
+};
+
+export const SEVERITY: Record<VerdictKind, number> = {
+  FABRICATED_PRECEDENT: 0,
+  MISQUOTED_JUDGMENT: 1,
+  VERIFIED_GOOD_LAW: 2,
+};
+
+/** Integrity score over the citations that have a verdict (100 when there are none). */
+export function integrityScore(verdicts: Pick<Verdict, "verdict">[]): number {
+  if (verdicts.length === 0) return 100;
+  const total = verdicts.reduce((sum, v) => sum + WEIGHTS[v.verdict], 0);
+  return Math.round((100 * total) / verdicts.length);
+}
+
+export function countVerdicts(verdicts: Pick<Verdict, "verdict">[]) {
+  const n = (k: VerdictKind) => verdicts.filter((v) => v.verdict === k).length;
+  return { verified: n("VERIFIED_GOOD_LAW"), misquoted: n("MISQUOTED_JUDGMENT"), fabricated: n("FABRICATED_PRECEDENT") };
+}

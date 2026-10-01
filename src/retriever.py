@@ -13,7 +13,7 @@ import urllib.request
 from typing import Callable, Dict, List, Optional
 
 from src.excerpts import html_to_text
-from src import resilience
+from src import config, resilience
 from src.resilience import APIUnavailable, retry_call
 from src.types import RetrievalResult
 
@@ -79,15 +79,7 @@ def reset_ik_state() -> None:
 
 def get_ik_token() -> Optional[str]:
     """INDIANKANOON_API_TOKEN from st.secrets, then the environment; None if unset."""
-    try:
-        import streamlit as st
-        tok = st.secrets.get("INDIANKANOON_API_TOKEN")
-        if tok and str(tok).strip():
-            return str(tok).strip()
-    except Exception:  # no secrets file / not running under streamlit
-        pass
-    tok = os.environ.get("INDIANKANOON_API_TOKEN", "").strip()
-    return tok or None
+    return config.secret("INDIANKANOON_API_TOKEN")
 
 
 def ik_status() -> str:
@@ -234,6 +226,11 @@ def _searx_search(query: str) -> List[Dict]:
         raise SearchUnavailable(str(e)) from e
 
 
+def ik_api_active() -> bool:
+    """True when searches will go to the IndianKanoon API (token set, not disabled by an auth failure)."""
+    return bool(get_ik_token()) and time.monotonic() >= _ik_disabled_until
+
+
 def default_search(query: str) -> List[Dict]:
     """IndianKanoon API when a token is configured, then DuckDuckGo, then SearXNG if SEARXNG_URL is set."""
     global _ik_errored
@@ -337,6 +334,17 @@ def retrieve_canonical(
         hits = parse_results(search(q))
         return [h for h in hits if accept(h)] if accept else hits
 
+    if search_fn is None and case_name and ik_api_active():
+        # IndianKanoon's own search never matched the strict citation-string query in live tests, so with
+        # the API go straight to the party names (one call instead of two) and keep strict as the fallback.
+        try:
+            hits = run(build_relaxed_query(case_name))
+        except SearchUnavailable:
+            hits = []
+        if hits:
+            return _result(build_relaxed_query(case_name), True, hits)
+        strict = build_strict_query(case_name, reporter)
+        return _result(strict, False, run(strict))
     strict = build_strict_query(case_name, reporter)
     try:
         hits = run(strict)

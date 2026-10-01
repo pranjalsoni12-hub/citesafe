@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from src import resilience
+from src import config, resilience
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 # llama-3.3-70b-versatile / llama-3.1-8b-instant were NOT offered to this Groq account (404), so the default
@@ -21,14 +21,7 @@ LLM_TIMEOUT_S = 60
 
 def get_groq_key() -> Optional[str]:
     """GROQ_API_KEY from st.secrets, then the environment; None if unset."""
-    try:
-        import streamlit as st
-        v = st.secrets.get("GROQ_API_KEY")
-        if v and str(v).strip():
-            return str(v).strip()
-    except Exception:  # no secrets file / not running under streamlit
-        pass
-    return os.environ.get("GROQ_API_KEY", "").strip() or None
+    return config.secret("GROQ_API_KEY")
 
 
 class _TokenWindow:
@@ -114,6 +107,7 @@ class OpenAICompatClient:
             temperature=config.get("temperature", 0.0),
             response_format={"type": "json_object"},
             messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
+            seed=0,  # best-effort repeatability on the provider side
             **extra,
         )
         used = getattr(getattr(resp, "usage", None), "total_tokens", None)
@@ -149,7 +143,7 @@ def model_name(override: Optional[str] = None, client=None) -> str:
     if override:
         return override
     if isinstance(client, OpenAICompatClient):
-        return os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+        return config.secret("GROQ_MODEL") or DEFAULT_GROQ_MODEL
     return os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 
 

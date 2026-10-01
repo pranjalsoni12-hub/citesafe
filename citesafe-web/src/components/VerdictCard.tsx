@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Check, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
-import type { VerdictKind } from "@/lib/types";
+import type { RecheckValues, VerdictKind } from "@/lib/types";
+import { RecheckPanel } from "./RecheckPanel";
 
 const ICON = { VERIFIED_GOOD_LAW: Check, MISQUOTED_JUDGMENT: TriangleAlert, FABRICATED_PRECEDENT: OctagonAlert };
 
@@ -25,6 +26,8 @@ export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
 export interface CardData {
   verdict: VerdictKind;
   citation: string;
+  case_name?: string;
+  reporter?: string | null;
   title: string | null;
   claim: string;
   actual_holding: string | null;
@@ -62,7 +65,14 @@ function Reason({ text }: { text: string }) {
 }
 
 /** One verdict. All values render as plain React text, never as HTML. */
-export function VerdictCard({ v }: { v: CardData }) {
+export function VerdictCard({
+  v,
+  onRecheck,
+}: {
+  v: CardData;
+  /** When given, flagged cards offer "check and verify again". Resolves to an error message or null. */
+  onRecheck?: (values: RecheckValues) => Promise<string | null>;
+}) {
   return (
     <article
       className={cn(
@@ -107,6 +117,18 @@ export function VerdictCard({ v }: { v: CardData }) {
 
       {v.verdict !== "FABRICATED_PRECEDENT" && <Reason text={v.reason} />}
       {v.verdict === "VERIFIED_GOOD_LAW" && v.url && <SourceLink url={v.url} />}
+
+      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && (
+        <RecheckPanel
+          initial={{ case_name: v.case_name ?? "", reporter: v.reporter ?? "", claim: v.claim }}
+          prompt={
+            v.verdict === "FABRICATED_PRECEDENT"
+              ? "Nothing matched. If the case name or citation has a typo, correct it and verify again."
+              : "Check that the case, citation and claim below are what your brief actually says, fix any slip, and verify again."
+          }
+          onVerify={onRecheck}
+        />
+      )}
     </article>
   );
 }

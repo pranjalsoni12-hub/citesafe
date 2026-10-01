@@ -158,3 +158,35 @@ def test_searxng_failure_is_reported_as_search_unavailable(monkeypatch):
     install(monkeypatch, *[OSError("boom")] * 3)
     with pytest.raises(SearchUnavailable):
         retriever.default_search("A v. B")
+
+
+# ---------- IndianKanoon API: party names first ----------
+
+def test_with_the_api_the_party_name_query_runs_first_and_saves_a_call(monkeypatch, token):
+    doc = {"tid": 1, "title": "K.S. Puttaswamy vs Union Of India", "headline": "privacy", "docsource": "SC"}
+    net = install(monkeypatch, {"docs": [doc]})
+    r = retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1")
+    assert r["found"] and r["relaxed"] and len(net.requests) == 1
+    assert "Puttaswamy" in net.requests[0].full_url and "SCC" not in net.requests[0].full_url
+
+
+def test_with_the_api_strict_is_the_fallback_when_party_names_find_nothing(monkeypatch, token):
+    doc = {"tid": 2, "title": "Other vs Case", "headline": "x", "docsource": "SC"}
+    net = install(monkeypatch, {"docs": []}, {"docs": [doc]})
+    r = retrieve_canonical("Other v. Case", "(2001) 1 SCC 1", accept=None)
+    assert r["found"] and not r["relaxed"] and len(net.requests) == 2
+
+
+def test_verdict_cache_is_keyed_by_claim_and_model_and_skips_unsuitable_verdicts(monkeypatch):
+    from src import vetcache
+    monkeypatch.setenv("CITESAFE_VERDICT_CACHE", "1")
+    c1 = {"id": "c1", "raw_text": "x", "case_name": "A v. B", "reporter": "(2000) 1 SCC 1", "year": None,
+          "court": None, "claimed_holding": "Bail is a right."}
+    c2 = {**c1, "claimed_holding": "Bail is not a right."}
+    k1, k2, k3 = vetcache.make_key(c1, "m1"), vetcache.make_key(c2, "m1"), vetcache.make_key(c1, "m2")
+    assert len({k1, k2, k3}) == 3
+    assert vetcache.make_key({**c1, "case_name": "a  v.  b"}, "m1") == k1   # normalized
+    verdict = {"citation_id": "c1", "status": "VERIFIED_GOOD_LAW", "source": "LIVE_SCRAPE"}
+    vetcache.put(k1, verdict)
+    vetcache.put(k2, {**verdict, "status": "FABRICATED_PRECEDENT"})        # never cached
+    assert vetcache.get(k1)["status"] == "VERIFIED_GOOD_LAW" and vetcache.get(k2) is None
