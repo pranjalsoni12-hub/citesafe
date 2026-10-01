@@ -215,7 +215,7 @@ digraph G {
 NODE_SPECS: Dict[str, dict] = {
     "citation_extractor": {
         "does": "Regex extraction of SCC, AIR, SCR, ILR, DHC / SCC OnLine and neutral citations, with case name, year, court and the surrounding sentence as the claimed holding.",
-        "fallback": "If regex finds nothing, Gemini Flash structured extraction runs (3 attempts with backoff); any citation whose text is not literally in the brief is discarded. No key -> no citations (never invented)."},
+        "fallback": "If regex finds nothing, LLM structured extraction (Groq Llama, or Gemini) runs (3 attempts with backoff); any citation whose text is not literally in the brief is discarded. No key -> no citations (never invented)."},
     "cache_resolver": {
         "does": "SHA-256 key over normalised case name + reporter. A hit skips the search and reuses the stored IndianKanoon URL and judgment text.",
         "fallback": "The cache stores case identity and text, not verdicts, so the claimed proposition is still checked on every run."},
@@ -223,8 +223,8 @@ NODE_SPECS: Dict[str, dict] = {
         "does": "Strict query with parties + reporter, then one relaxed retry with each party quoted separately. Only indiankanoon.org/doc/<id>/ results are accepted, the title gate rejects unrelated pages, and the full judgment text is fetched for the verifier. Zero matches after the relaxed retry means Fabricated Precedent.",
         "fallback": "IndianKanoon API calls retry up to 3 times with backoff, then fall back to DuckDuckGo. If search stays unreachable the citation gets no verdict - you see an 'API connection interrupted' warning with a Retry button, never a guess."},
     "semantic_verifier": {
-        "does": "Gemini Flash at temperature 0 judges only the retrieved judgment text: does it support the claimed proposition? Yes -> Verified Good Law; contradicted or unsupported -> Misquoted Judgment.",
-        "fallback": "Rate limits (429), timeouts and invalid output are retried in the background up to 3 times (2 s, 4 s backoff). If Gemini stays down the citation gets no verdict and can be retried."},
+        "does": "The LLM (Groq Llama, or Gemini) at temperature 0 judges only the retrieved judgment text: does it support the claimed proposition? Yes -> Verified Good Law; contradicted or unsupported -> Misquoted Judgment.",
+        "fallback": "Rate limits (429), timeouts and invalid output are retried in the background up to 3 times (2 s, 4 s backoff). If the LLM stays down the citation gets no verdict and can be retried."},
     "report_compiler": {
         "does": "Orders findings, writes existing precedents to the cache (never fabricated ones) and computes the 0-100 integrity score over the checked citations.",
         "fallback": "Score weights: Verified 1.0, Misquoted 0.25, Fabricated 0."},
@@ -232,7 +232,7 @@ NODE_SPECS: Dict[str, dict] = {
 
 SLA_TARGETS = [  # (stage, target ms) - design targets, not measurements
     ("Regex extraction", 50), ("Cache lookup (SQLite)", 10), ("Search: strict query", 2500),
-    ("Search: relaxed retry (when needed)", 2500), ("Gemini verification", 3500),
+    ("Search: relaxed retry (when needed)", 2500), ("LLM verification", 3500),
     ("Report compile + cache write", 50),
 ]
 

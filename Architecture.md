@@ -222,3 +222,19 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - Public pages (`st.navigation`, top): Home (default; masthead, story, research stats, exhibits, embedded vetting widget), Vet Citations, Pricing, About, Contact. Admin Lab is a 6th page registered only when `?dev=<admin key>` matches (session-remembered); otherwise no page, URL or developer control exists.
 - `views/vetting.py::render_vetting_widget()` is the single console used by both Home and Vet Citations.
 - `inquiries` table: Contact form submissions (name, email, message). Listed only in Admin Lab. Pricing tiers are informational: no payment is collected.
+
+### Phase 10 notes: HTTP API (`api.py`, FastAPI) for the Next.js frontend
+- `GET /api/health` -> `{"status","version"}`.
+- `POST /api/vet`: JSON `{"text"}` or multipart `file` (PDF/DOCX/TXT via `src/documents.py`). Runs `audit_brief`. Response: `{"score": int, "counts": {"verified","misquoted","fabricated"}, "verdicts": [{"verdict","citation","title","claim","actual_holding","reason","url"}], "unresolved": [str]}`. Verdicts are severity-first. Citations whose lookup kept failing carry no verdict and are listed in `unresolved`. Errors: 400 bad file, 413 text too long, 422 empty text, 503 upstream API unavailable.
+- `POST /api/contact` `{"name","email","message"}` -> row in `inquiries`; 201 `{"status":"received"}`.
+- CORS: `http://localhost:3000`, `http://127.0.0.1:3000` only. No auth or rate limit yet.
+
+### Phase 11 notes: LLM provider (Groq first, Gemini fallback)
+- `src/llm.py::get_client()` returns an OpenAI-compatible Groq client (`https://api.groq.com/openai/v1`, model `GROQ_MODEL`, default `openai/gpt-oss-120b` (the llama-3.x models were not offered to the project's Groq account)) when `GROQ_API_KEY` is set (st.secrets, then env); otherwise the Gemini client; otherwise None. Both expose `client.models.generate_content(model, contents, config)` -> `.text`, so `judge()` and the extraction fallback are provider-agnostic; JSON output schemas are unchanged (`_Judgement`, `_GeminiCitation`).
+- LLM calls retry 3 times (2 s, 4 s) and honour `Retry-After` up to 30 s; a citation whose judgement keeps failing gets no verdict (unresolved).
+- Cost boundary: Groq free tier (rate limits apply) or Gemini free tier; no paid infrastructure.
+
+### Phase 12 notes: evidence selection and Groq throughput
+- Groq free tier: every chat model measured at ~8,000 tokens/minute (x-ratelimit headers), so model choice does not change throughput. Default model `openai/gpt-oss-20b` with `reasoning_effort=low`; `src/llm.py::_TokenWindow` plans calls under `GROQ_TPM` (default 7000) instead of hitting 429s.
+- `fetch_doc_text` returns whole judgments (5M-char sanity cap). `select_excerpt` (default 8,000 chars, `CITESAFE_EXCERPT_CHARS`): head without citation-list boilerplate, operative tail, concluding-language paragraphs (extra weight in the last 20%), then rare-keyword/acronym matches; all passages verbatim.
+- Cache: a `holding_summary` under 2,000 chars is a search snippet and is refetched when a document fetcher exists; texts over 500k chars are not cached.

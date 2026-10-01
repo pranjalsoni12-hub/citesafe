@@ -87,9 +87,10 @@ ABOUT_PRIVACY = {
     "title": "Zero-Retention Privilege",
     "text": ("CiteSafe is stateless: it does not log or store your drafts, and it does not train any model "
              "on them. To verify a citation, only its citation string and a short excerpt of the claimed "
-             "proposition are sent to Google Gemini and to IndianKanoon / DuckDuckGo. For privileged "
-             "matters, use a Gemini API key with training on inputs disabled: free-tier terms may allow "
-             "Google to use inputs."),
+             "proposition are sent to the AI model provider (Groq, or Google Gemini as a fallback) and to "
+             "IndianKanoon / DuckDuckGo. For privileged matters, check that provider's data terms and use "
+             "an API key with training on inputs disabled: free-tier terms may allow the provider to use "
+             "inputs."),
 }
 
 CONTACT_FIELDS = [

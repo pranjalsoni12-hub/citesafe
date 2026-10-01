@@ -1,10 +1,137 @@
-"""Shared Gemini client helpers (free tier; key from environment)."""
+"""LLM client helpers. Groq (OpenAI-compatible) when GROQ_API_KEY is set, otherwise Gemini.
+
+Both are used through the same seam: `client.models.generate_content(model=, contents=, config=)`
+returning an object with `.text`. Callers never see which provider answered.
+"""
+import json
 import os
-from typing import Optional
+import threading
+import time
+from typing import Any, Optional
+
+from src import resilience
+
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+# llama-3.3-70b-versatile / llama-3.1-8b-instant were NOT offered to this Groq account (404), so the default
+# is a model its /models list does return. Override with GROQ_MODEL. (Measured: every chat model on the free
+# tier allows ~8,000 tokens/minute, so the model choice does not change throughput; see _TokenWindow.)
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+LLM_TIMEOUT_S = 60
+
+
+def get_groq_key() -> Optional[str]:
+    """GROQ_API_KEY from st.secrets, then the environment; None if unset."""
+    try:
+        import streamlit as st
+        v = st.secrets.get("GROQ_API_KEY")
+        if v and str(v).strip():
+            return str(v).strip()
+    except Exception:  # no secrets file / not running under streamlit
+        pass
+    return os.environ.get("GROQ_API_KEY", "").strip() or None
+
+
+class _TokenWindow:
+    """Rolling 60-second token budget so Groq's per-minute limit is planned for, not hit.
+
+    Reserves an estimate before each call, replaces it with the real usage afterwards, and waits for the
+    oldest usage to age out when the next call would exceed the limit (GROQ_TPM, default 7000 of 8000).
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._events = []  # [monotonic time, tokens]
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events = []
+
+    @staticmethod
+    def limit() -> int:
+        try:
+            return max(1000, int(os.environ.get("GROQ_TPM", "")))
+        except ValueError:
+            return 7000
+
+    def reserve(self, estimate: int) -> list:
+        for _ in range(5):  # bounded, so a stubbed sleep can never spin forever
+            with self._lock:
+                now = time.monotonic()
+                self._events = [e for e in self._events if now - e[0] < 60]
+                used = sum(e[1] for e in self._events)
+                if not self._events or used + estimate <= self.limit():
+                    event = [now, estimate]
+                    self._events.append(event)
+                    return event
+                wait = self._events[0][0] + 60 - now + 0.2
+            resilience._sleep(max(wait, 0.2))
+        event = [time.monotonic(), estimate]
+        with self._lock:
+            self._events.append(event)
+        return event
+
+
+_WINDOW = _TokenWindow()
+
+
+class _Text:
+    def __init__(self, text: str):
+        self.text = text
+
+
+class _Models:
+    def __init__(self, owner: "OpenAICompatClient"):
+        self._owner = owner
+
+    def generate_content(self, *, model: str, contents: str, config: Optional[dict] = None) -> _Text:
+        return self._owner.complete(model, contents, config or {})
+
+
+class OpenAICompatClient:
+    """Adapter giving an OpenAI-compatible endpoint (Groq) the Gemini-shaped `.models.generate_content`."""
+
+    def __init__(self, api_key: str, base_url: str = GROQ_BASE_URL, openai_client: Any = None):
+        if openai_client is None:
+            from openai import OpenAI
+            # max_retries=0: src.resilience.retry_call owns retries, backoff and Retry-After.
+            openai_client = OpenAI(api_key=api_key, base_url=base_url, max_retries=0, timeout=LLM_TIMEOUT_S)
+        self._oa = openai_client
+        self.models = _Models(self)
+
+    def complete(self, model: str, prompt: str, config: dict) -> _Text:
+        schema = config.get("schema") or {}
+        as_list = bool(config.get("as_list"))
+        instruction = ("Respond with ONE JSON object and nothing else"
+                       + (' of the form {"items": [ ... ]}, where each item matches this JSON schema: '
+                          if as_list else ", matching this JSON schema: ")
+                       + json.dumps(schema))
+        extra = {}
+        if model.startswith("openai/gpt-oss"):  # reasoning tokens count toward the per-minute limit
+            extra["reasoning_effort"] = os.environ.get("GROQ_REASONING_EFFORT", "").strip() or "low"
+        event = _WINDOW.reserve(int((len(instruction) + len(prompt)) / 3.2) + 600)
+        resp = self._oa.chat.completions.create(
+            model=model,
+            temperature=config.get("temperature", 0.0),
+            response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
+            **extra,
+        )
+        used = getattr(getattr(resp, "usage", None), "total_tokens", None)
+        if isinstance(used, int):
+            event[1] = used  # the real usage replaces the estimate
+        text = resp.choices[0].message.content or ""
+        if as_list:  # callers parse a bare JSON list
+            items = json.loads(text)["items"]
+            return _Text(json.dumps(items))
+        return _Text(text)
 
 
 def get_client():
-    """Return a genai client, or None when no API key is configured."""
+    """A Groq client if GROQ_API_KEY is set (Gemini is then never called), else a Gemini client,
+    else None when no key is configured."""
+    groq_key = get_groq_key()
+    if groq_key:
+        return OpenAICompatClient(groq_key)
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
         return None
@@ -12,5 +139,29 @@ def get_client():
     return genai.Client(api_key=key)
 
 
-def model_name(override: Optional[str] = None) -> str:
-    return override or os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+def provider_name(client) -> str:
+    if client is None:
+        return "none"
+    return "Groq" if isinstance(client, OpenAICompatClient) else "Gemini"
+
+
+def model_name(override: Optional[str] = None, client=None) -> str:
+    if override:
+        return override
+    if isinstance(client, OpenAICompatClient):
+        return os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+    return os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+
+
+def json_config(client, schema_model, *, as_list: bool = False):
+    """Temperature-0 JSON-output config for the client's provider.
+
+    `schema_model` is a pydantic model class. Gemini gets a native response schema; the
+    OpenAI-compatible adapter gets a plain dict (schema is put in the prompt).
+    """
+    if isinstance(client, OpenAICompatClient):
+        return {"temperature": 0.0, "schema": schema_model.model_json_schema(), "as_list": as_list}
+    from google.genai import types as gtypes
+    return gtypes.GenerateContentConfig(
+        temperature=0.0, response_mime_type="application/json",
+        response_schema=list[schema_model] if as_list else schema_model)

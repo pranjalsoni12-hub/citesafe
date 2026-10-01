@@ -232,7 +232,7 @@ def test_connection_indicators_for_indiankanoon_and_gemini(tmp_path, monkeypatch
     retriever._ik_errored = True
     blob = markdown_blob(audit_app(tmp_path))
     assert "IndianKanoon: fallback mode" in blob and "zq9-secret-value" not in blob
-    assert "Gemini: no key" in markdown_blob(audit_app(tmp_path, client=None))
+    assert "AI model: no key" in markdown_blob(audit_app(tmp_path, client=None))
 
 
 def test_legend_and_no_review_language_anywhere_in_the_ui(tmp_path):

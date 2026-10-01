@@ -1,0 +1,160 @@
+import io
+import urllib.error
+
+import pytest
+
+from src import resilience, retriever
+from src.retriever import SearchUnavailable, retrieve_canonical
+from tests.test_ik_api import DOC, FakeNet, Resp, TOKEN, http_error  # noqa: F401
+
+
+@pytest.fixture
+def token(monkeypatch):
+    monkeypatch.setattr(retriever, "get_ik_token", lambda: TOKEN)
+
+
+def install(monkeypatch, *items):
+    net = FakeNet(*items)
+    monkeypatch.setattr(retriever.urllib.request, "urlopen", net)
+    return net
+
+
+# ---------- headers ----------
+
+def test_api_requests_send_accept_headers_and_an_identifying_agent(monkeypatch, token):
+    net = install(monkeypatch, {"docs": [DOC]})
+    retriever._ik_api_search("Maneka Gandhi", TOKEN)
+    h = {k.lower(): v for k, v in net.requests[0].header_items()}
+    assert h["authorization"] == f"Token {TOKEN}" and h["accept"] == "application/json"
+    assert h["accept-language"].startswith("en") and h["user-agent"] == retriever.IK_USER_AGENT
+
+
+def test_user_agent_can_be_overridden_by_env(monkeypatch, token):
+    monkeypatch.setenv("CITESAFE_USER_AGENT", "Mozilla/5.0 custom")
+    net = install(monkeypatch, {"docs": [DOC]})
+    retriever._ik_api_search("Maneka Gandhi", TOKEN)
+    assert {k.lower(): v for k, v in net.requests[0].header_items()}["user-agent"] == "Mozilla/5.0 custom"
+
+
+# ---------- pacing ----------
+
+def test_consecutive_requests_are_paced_between_1_2_and_2_5_seconds(monkeypatch, no_real_backoff_sleeps):
+    monkeypatch.delenv("CITESAFE_PACING_S")
+    monkeypatch.setattr(retriever.random, "uniform", lambda a, b: (a, b) and 2.0)
+    clock = {"t": 100.0}
+    monkeypatch.setattr(retriever.time, "monotonic", lambda: clock["t"])
+    retriever.reset_ik_state()
+    retriever._pace()                       # first request after idle: no delay
+    assert no_real_backoff_sleeps == []
+    retriever._pace()                       # immediately after: waits the full gap
+    assert no_real_backoff_sleeps == [2.0]
+    clock["t"] += 5                         # a long pause already exceeded the gap
+    retriever._pace()
+    assert no_real_backoff_sleeps == [2.0]
+
+
+def test_pacing_gap_is_drawn_from_the_configured_range(monkeypatch):
+    seen = []
+    monkeypatch.delenv("CITESAFE_PACING_S")
+    monkeypatch.setattr(retriever.random, "uniform", lambda a, b: seen.append((a, b)) or a)
+    retriever._pace()
+    assert seen == [(1.2, 2.5)]
+    monkeypatch.setenv("CITESAFE_PACING_S", "3,4")
+    retriever._pace()
+    assert seen[-1] == (3.0, 4.0)
+
+
+def test_pacing_can_be_disabled(monkeypatch, no_real_backoff_sleeps):
+    monkeypatch.setenv("CITESAFE_PACING_S", "0")
+    for _ in range(3):
+        retriever._pace()
+    assert no_real_backoff_sleeps == []
+
+
+# ---------- 429 / Retry-After ----------
+
+def test_retry_after_is_honoured_and_capped(monkeypatch, token, no_real_backoff_sleeps):
+    err = urllib.error.HTTPError("u", 429, "x", {"Retry-After": "7"}, io.BytesIO(b""))
+    install(monkeypatch, err, {"docs": [DOC]})
+    assert retriever.default_search("Maneka Gandhi")[0]["docsource"] == DOC["docsource"]
+    assert no_real_backoff_sleeps == [7.0]
+    big = urllib.error.HTTPError("u", 429, "x", {"Retry-After": "600"}, io.BytesIO(b""))
+    no_real_backoff_sleeps.clear()
+    install(monkeypatch, big, {"docs": [DOC]})
+    retriever.default_search("Maneka Gandhi")
+    assert no_real_backoff_sleeps == [resilience.MAX_RETRY_AFTER_S]
+
+
+def test_429_without_header_uses_normal_backoff(monkeypatch, token, no_real_backoff_sleeps):
+    install(monkeypatch, http_error(429), {"docs": [DOC]})
+    retriever.default_search("Maneka Gandhi")
+    assert no_real_backoff_sleeps == [2]
+
+
+def test_403_still_gives_up_immediately(monkeypatch, token, no_real_backoff_sleeps):
+    monkeypatch.setattr(retriever, "_ddg_search", lambda q: [])
+    install(monkeypatch, http_error(403))
+    retriever.default_search("Maneka Gandhi")
+    assert no_real_backoff_sleeps == [] and retriever.ik_status() == "error"
+
+
+# ---------- strict -> relaxed fallback ----------
+
+HIT = {"href": "https://indiankanoon.org/doc/1/", "title": "K.S. Puttaswamy vs Union Of India", "body": "privacy"}
+
+
+def test_a_failing_strict_lookup_still_tries_the_party_name_query():
+    queries = []
+
+    def search(q):
+        queries.append(q)
+        if len(queries) == 1:
+            raise SearchUnavailable("429")
+        return [HIT]
+    r = retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1", search)
+    assert r["found"] and r["relaxed"] and len(queries) == 2
+    assert '"K.S. Puttaswamy" "Union of India"' in queries[1]
+
+
+def test_both_lookups_failing_raises_so_the_citation_is_unresolved():
+    def search(q):
+        raise SearchUnavailable("429")
+    with pytest.raises(SearchUnavailable):
+        retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1", search)
+
+
+def test_a_failing_strict_lookup_without_a_case_name_raises():
+    def search(q):
+        raise SearchUnavailable("429")
+    with pytest.raises(SearchUnavailable):
+        retrieve_canonical("", "(2017) 10 SCC 1", search)
+
+
+# ---------- SearXNG ----------
+
+def searx_payload():
+    return {"results": [{"url": "https://indiankanoon.org/doc/5/", "title": "A vs B", "content": "text"}]}
+
+
+def test_searxng_is_the_last_resort_only_when_configured(monkeypatch):
+    def down(q):
+        raise SearchUnavailable("ddg down")
+    monkeypatch.setattr(retriever, "_ddg_search", down)
+    with pytest.raises(SearchUnavailable):
+        retriever.default_search("A v. B")           # SEARXNG_URL unset -> not tried
+    monkeypatch.setenv("SEARXNG_URL", "https://searx.example/")
+    net = install(monkeypatch, searx_payload())
+    out = retriever.default_search("A v. B")
+    assert out == [{"href": "https://indiankanoon.org/doc/5/", "title": "A vs B", "body": "text"}]
+    assert net.requests[0].full_url.startswith("https://searx.example/search?")
+    assert "format=json" in net.requests[0].full_url
+
+
+def test_searxng_failure_is_reported_as_search_unavailable(monkeypatch):
+    def down(q):
+        raise SearchUnavailable("ddg down")
+    monkeypatch.setattr(retriever, "_ddg_search", down)
+    monkeypatch.setenv("SEARXNG_URL", "https://searx.example")
+    install(monkeypatch, *[OSError("boom")] * 3)
+    with pytest.raises(SearchUnavailable):
+        retriever.default_search("A v. B")

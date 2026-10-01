@@ -286,6 +286,12 @@ def test_fetch_doc_text_auth_failure_disables_api_for_search_too(api):
     assert ik_status() == "error"
 
 
+def test_fetch_doc_text_keeps_long_judgments_whole(api):
+    api({"doc": "<p>" + "a" * 200_000 + "</p><p>middle holding</p><p>" + "z" * 200_000 + "</p>"})
+    text = fetch_doc_text(DOC_URL)
+    assert "middle holding" in text and "omitted" not in text and len(text) > 400_000
+
+
 def test_fetch_doc_text_caps_huge_judgments(api, monkeypatch):
     monkeypatch.setattr(retriever, "DOC_HEAD_CHARS", 100)
     monkeypatch.setattr(retriever, "DOC_TAIL_CHARS", 50)

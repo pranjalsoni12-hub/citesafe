@@ -5,7 +5,8 @@ from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, ValidationError
 
-from src.llm import get_client, model_name
+from src.llm import get_client, json_config, model_name, provider_name
+from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import retry_call
 from src.types import RawCitation
 
@@ -223,21 +224,16 @@ def gemini_extract_citations(text: str, client=None, model: Optional[str] = None
     client = client or get_client()
     if client is None:
         return []
-    from google.genai import types as gtypes
 
     def call() -> List[_GeminiCitation]:
         resp = client.models.generate_content(
-            model=model_name(model),
+            model=model_name(model, client),
             contents=_PROMPT + text,
-            config=gtypes.GenerateContentConfig(
-                temperature=0.0,
-                response_mime_type="application/json",
-                response_schema=list[_GeminiCitation],
-            ),
+            config=json_config(client, _GeminiCitation, as_list=True),
         )
         return [_GeminiCitation.model_validate(d) for d in json.loads(resp.text)]
 
-    items = retry_call(call, "Gemini")
+    items = retry_call(call, provider_name(client), max_retry_after=LLM_MAX_RETRY_AFTER_S)
     haystack = _collapse(text)
     out: List[RawCitation] = []
     for it in items:

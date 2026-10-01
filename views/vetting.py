@@ -3,6 +3,7 @@ import streamlit as st
 
 from src.documents import DocumentError, extract_text
 from src.graph import audit_brief, retry_unresolved
+from src.llm import provider_name
 from src.resilience import APIUnavailable
 from src.retriever import ik_status
 from src import ui_kit
@@ -42,14 +43,14 @@ def _connection_header(deps: dict) -> None:
                            key="pill_ik")
     with c2:
         ok = deps["client"] is not None
-        ui_kit.status_pill("Gemini connected" if ok else "Gemini: no key", on=ok, key="pill_gemini")
+        ui_kit.status_pill(f"{provider_name(deps['client'])} connected" if ok else "AI model: no key", on=ok, key="pill_llm")
     with c3:
         with st.expander("Connection settings"):
-            st.text_input("Gemini API key (this session only)", type="password", key="gemini_key",
+            st.text_input("Gemini API key (this session only; used when no Groq key is configured)", type="password", key="gemini_key",
                           help="Never written to disk. Leave blank to use the GEMINI_API_KEY environment "
                                "variable.")
             if deps["client"] is None:
-                st.caption("Without a Gemini key, citations that exist on IndianKanoon can't be assessed; "
+                st.caption("Without an AI model key (Groq or Gemini), citations that exist on IndianKanoon can't be assessed; "
                            "only Fabricated Precedent verdicts (no match found) are possible.")
             if ik == "missing":
                 st.caption("IndianKanoon API not configured - using DuckDuckGo. Set INDIANKANOON_API_TOKEN "

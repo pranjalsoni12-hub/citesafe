@@ -11,7 +11,8 @@ from typing import Optional
 from pydantic import BaseModel
 
 from src.excerpts import select_excerpt
-from src.llm import get_client, model_name
+from src.llm import get_client, json_config, model_name, provider_name
+from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
 from src.retriever import split_parties
 from src.types import RawCitation, RetrievalResult, VerificationResult
@@ -113,26 +114,24 @@ RETRIEVED TEXT (excerpts of the judgment; [...] marks omitted passages): <<<{tex
 
 def judge(citation: RawCitation, retrieval: RetrievalResult, client=None,
           excerpt: Optional[str] = None) -> _Judgement:
-    """Gemini judgement at temperature 0. Retried in the background (3 attempts, 2 s / 4 s backoff);
-    raises APIUnavailable if Gemini keeps failing or no API key is configured."""
+    """LLM judgement at temperature 0. Retried in the background (3 attempts, 2 s / 4 s backoff);
+    raises APIUnavailable if the LLM keeps failing or no API key is configured."""
     client = client or get_client()
     if client is None:
-        raise APIUnavailable("Gemini", "no API key configured")
-    from google.genai import types as gtypes
+        raise APIUnavailable("LLM", "no API key configured")
     prompt = _PROMPT.format(
         case=citation["case_name"] or citation["raw_text"],
         claim=citation["claimed_holding"],
         title=retrieval["canonical_title"] or "",
         text=excerpt if excerpt is not None else (retrieval["snippet"] or ""),
     )
-    config = gtypes.GenerateContentConfig(
-        temperature=0.0, response_mime_type="application/json", response_schema=_Judgement)
+    config = json_config(client, _Judgement)
 
     def call() -> _Judgement:
-        resp = client.models.generate_content(model=model_name(), contents=prompt, config=config)
+        resp = client.models.generate_content(model=model_name(client=client), contents=prompt, config=config)
         return _Judgement.model_validate(json.loads(resp.text))
 
-    return retry_call(call, "Gemini")
+    return retry_call(call, provider_name(client), max_retry_after=LLM_MAX_RETRY_AFTER_S)
 
 
 def verify_citation(

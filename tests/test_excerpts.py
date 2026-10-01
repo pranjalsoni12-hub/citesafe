@@ -55,3 +55,57 @@ def test_giant_single_paragraph_is_chunked_not_dropped():
     out = select_excerpt(text, "anything")
     assert 0 < len(out) <= EXCERPT_BUDGET + len(GAP)
     assert out.strip().startswith("word")
+
+
+# ---------- concluding-language and header handling ----------
+
+def test_header_boilerplate_is_skipped_in_the_head():
+    header = ["Equivalent citations: AIR 2014 SC 187, 2013 AIR SCW 6386, (2014) 2 SCC 1 " * 3,
+              "Author: P Sathasivam", "Bench: P. Sathasivam, B.S. Chauhan"]
+    body = filler(60)
+    text = "\n".join(header + body)
+    out = select_excerpt(text, "unrelated claim")
+    assert "Equivalent citations" not in out and "Bench:" not in out
+    assert body[0] in out
+
+
+def test_concluding_paragraph_is_chosen_even_without_keyword_overlap():
+    paras = filler(100)
+    paras[93] = "In view of the above, we hold that the registration of the report is compulsory."
+    paras[40] = "Digression on the history of the writ jurisdiction."
+    out = select_excerpt("\n".join(paras), "completely different vocabulary xylophone")
+    assert paras[93] in out and paras[40] not in out
+
+
+def test_late_conclusion_outranks_an_early_one():
+    paras = filler(100)
+    paras[10] = "We hold that the early argument fails."
+    paras[85] = "We hold that the appeal is allowed, accordingly it is disposed of."
+    out = select_excerpt("\n".join(paras), "nothing relevant here", budget=2500)
+    assert paras[85] in out
+
+
+def test_three_letter_acronyms_in_the_claim_match():
+    paras = filler(80)
+    paras[30] = "The FIR must be registered whenever the information discloses a cognizable offence."
+    paras[31] = "Digression about unrelated matters of limitation."
+    out = select_excerpt("\n".join(paras), "Police may refuse to register an FIR")
+    assert paras[30] in out and paras[31] not in out
+
+
+def test_rare_claim_terms_outweigh_common_ones():
+    paras = filler(80)
+    for i in range(10, 70):
+        paras[i] += " petitioner petitioner"           # a very common word
+    paras[75] = "A quokka was mentioned once."          # the rare, distinctive word
+    out = select_excerpt("\n".join(paras), "petitioner quokka", budget=3000)
+    assert paras[75] in out
+
+
+def test_excerpt_budget_can_be_set_by_env(monkeypatch):
+    import importlib
+    from src import excerpts
+    monkeypatch.setenv("CITESAFE_EXCERPT_CHARS", "5000")
+    assert importlib.reload(excerpts).EXCERPT_BUDGET == 5000
+    monkeypatch.delenv("CITESAFE_EXCERPT_CHARS")
+    assert importlib.reload(excerpts).EXCERPT_BUDGET == 8000

@@ -2,8 +2,10 @@
 import html
 import json
 import os
+import random
 import re
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -11,6 +13,7 @@ import urllib.request
 from typing import Callable, Dict, List, Optional
 
 from src.excerpts import html_to_text
+from src import resilience
 from src.resilience import APIUnavailable, retry_call
 from src.types import RetrievalResult
 
@@ -23,23 +26,55 @@ _TITLE_SUFFIX = re.compile(r"\s*[-|]\s*Indian Kanoon\s*$", re.I)
 IK_API_URL = "https://api.indiankanoon.org/search/"
 IK_TIMEOUT_S = 10
 IK_USER_AGENT = "CiteSafe/1.0 (legal citation verifier)"  # Cloudflare 1010-blocks the default Python-urllib agent
+PACING_DEFAULT = (1.2, 2.5)  # seconds between consecutive outbound search/doc requests
 IK_DISABLE_S = 600  # after an auth/credit failure, skip the API for this long
 _TAG_RE = re.compile(r"<[^>]+>")
 _ik_disabled_until = 0.0
 _ik_errored = False
+_pace_lock = threading.Lock()
+_last_request_at = 0.0
+
+
+def _pacing_range():
+    """CITESAFE_PACING_S="1.2,2.5" (min,max seconds); "0" disables pacing."""
+    raw = os.environ.get("CITESAFE_PACING_S", "").strip()
+    if not raw:
+        return PACING_DEFAULT
+    try:
+        nums = [float(x) for x in raw.split(",")]
+    except ValueError:
+        return PACING_DEFAULT
+    if not nums or max(nums) <= 0:
+        return None
+    return (nums[0], nums[-1]) if nums[0] <= nums[-1] else (nums[-1], nums[0])
+
+
+def _pace() -> None:
+    """Keep a randomized gap between consecutive outbound requests (thread-safe), so a burst of
+    lookups doesn't trip rate limits. The first request after an idle period is not delayed."""
+    global _last_request_at
+    rng = _pacing_range()
+    with _pace_lock:
+        if rng:
+            gap = random.uniform(*rng)
+            wait = _last_request_at + gap - time.monotonic()
+            if wait > 0:
+                resilience._sleep(wait)
+        _last_request_at = time.monotonic()
 
 
 class _IKError(Exception):
     """IndianKanoon API failure. Messages never contain the token."""
 
-    def __init__(self, message: str, status: Optional[int] = None):
+    def __init__(self, message: str, status: Optional[int] = None, retry_after: Optional[float] = None):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after  # seconds, from a Retry-After header
 
 
 def reset_ik_state() -> None:
-    global _ik_disabled_until, _ik_errored
-    _ik_disabled_until, _ik_errored = 0.0, False
+    global _ik_disabled_until, _ik_errored, _last_request_at
+    _ik_disabled_until, _ik_errored, _last_request_at = 0.0, False, 0.0
 
 
 def get_ik_token() -> Optional[str]:
@@ -95,7 +130,10 @@ def _ddg_search(query: str, max_results: int = MAX_RESULTS) -> List[Dict]:
     except ImportError as e:
         raise SearchUnavailable(f"{type(e).__name__}: {e}") from e
     try:
-        return retry_call(lambda: list(DDGS().text(query, max_results=max_results) or []), "DuckDuckGo")
+        def call():
+            _pace()
+            return list(DDGS().text(query, max_results=max_results) or [])
+        return retry_call(call, "DuckDuckGo")
     except APIUnavailable as e:
         raise SearchUnavailable(str(e)) from e
 
@@ -114,16 +152,28 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+def _user_agent() -> str:
+    return os.environ.get("CITESAFE_USER_AGENT", "").strip() or IK_USER_AGENT
+
+
+def _retry_after(headers) -> Optional[float]:
+    try:
+        return float(headers.get("Retry-After")) if headers is not None else None
+    except (TypeError, ValueError):
+        return None  # missing, or an HTTP-date we don't parse
+
+
 def _ik_request(url: str, token: str, method: str) -> dict:
     req = urllib.request.Request(
         url, method=method, data=b"" if method == "POST" else None,
         headers={"Authorization": f"Token {token}", "Accept": "application/json",
-                 "User-Agent": IK_USER_AGENT})
+                 "Accept-Language": "en-IN,en;q=0.9", "User-Agent": _user_agent()})
+    _pace()
     try:
         with urllib.request.urlopen(req, timeout=IK_TIMEOUT_S, context=_ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise _IKError(f"IndianKanoon API HTTP {e.code}", e.code) from None
+        raise _IKError(f"IndianKanoon API HTTP {e.code}", e.code, _retry_after(e.headers)) from None
     except Exception as e:  # timeout, DNS, bad JSON, ...
         raise _IKError(f"IndianKanoon API request failed ({type(e).__name__})") from None
 
@@ -166,8 +216,26 @@ def _ik_api_search(query: str, token: str) -> List[Dict]:
     return out
 
 
+def _searx_search(query: str) -> List[Dict]:
+    """Optional last-resort backend: a SearXNG instance (SEARXNG_URL) with the JSON format enabled."""
+    base = os.environ.get("SEARXNG_URL", "").strip().rstrip("/")
+    url = f"{base}/search?" + urllib.parse.urlencode({"q": query, "format": "json"})
+
+    def call() -> List[Dict]:
+        _pace()
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": _user_agent()})
+        with urllib.request.urlopen(req, timeout=IK_TIMEOUT_S, context=_ssl_context()) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return [{"href": x.get("url"), "title": x.get("title") or "", "body": x.get("content") or ""}
+                for x in data.get("results", []) if isinstance(x, dict)]
+    try:
+        return retry_call(call, "SearXNG")
+    except APIUnavailable as e:
+        raise SearchUnavailable(str(e)) from e
+
+
 def default_search(query: str) -> List[Dict]:
-    """IndianKanoon API when a token is configured; DuckDuckGo otherwise or if the API errors."""
+    """IndianKanoon API when a token is configured, then DuckDuckGo, then SearXNG if SEARXNG_URL is set."""
     global _ik_errored
     token = get_ik_token()
     if token and time.monotonic() >= _ik_disabled_until:
@@ -177,11 +245,17 @@ def default_search(query: str) -> List[Dict]:
             return results
         except APIUnavailable as e:  # retries exhausted or auth failure -> DuckDuckGo fallback
             _ik_note_failure(e.code)
-    return _ddg_search(query)
+    try:
+        return _ddg_search(query)
+    except SearchUnavailable:
+        if not os.environ.get("SEARXNG_URL", "").strip():
+            raise
+        return _searx_search(query)
 
 
 _DOC_URL_RE = re.compile(r"^https://indiankanoon\.org/doc/(\d+)/?$")
-DOC_HEAD_CHARS, DOC_TAIL_CHARS = 120_000, 30_000
+# Sanity cap only: excerpts are chosen per claim downstream, so judgments are kept whole up to 5M chars.
+DOC_HEAD_CHARS, DOC_TAIL_CHARS = 4_000_000, 1_000_000
 
 
 def fetch_doc_text(url: Optional[str]) -> Optional[str]:
@@ -189,8 +263,8 @@ def fetch_doc_text(url: Optional[str]) -> Optional[str]:
 
     Returns None when there is nothing to fetch with (no token, API disabled by an auth failure, not an
     IndianKanoon doc URL, empty document): the caller keeps the search snippet. Raises APIUnavailable if
-    the API is configured but keeps failing after retries. Long judgments keep their first 120k and
-    last 30k characters.
+    the API is configured but keeps failing after retries. Judgments over 5M characters keep their first 4M
+    and last 1M.
     """
     global _ik_errored
     m = _DOC_URL_RE.match(url or "")
@@ -264,7 +338,12 @@ def retrieve_canonical(
         return [h for h in hits if accept(h)] if accept else hits
 
     strict = build_strict_query(case_name, reporter)
-    hits = run(strict)
+    try:
+        hits = run(strict)
+    except SearchUnavailable:
+        if not case_name:
+            raise
+        hits = []  # the strict lookup errored: still try the party-name query before giving up
     if hits or not case_name:
         return _result(strict, False, hits)
     relaxed = build_relaxed_query(case_name)

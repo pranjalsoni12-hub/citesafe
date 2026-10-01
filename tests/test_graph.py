@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from src import db
+from src import db, graph
 from src.graph import audit_brief, compute_audit_score
 
 TEXT = ("In State of Maharashtra v. Ram Kumar, (2010) 5 SCC 100, "
@@ -233,3 +233,44 @@ def test_overruled_judgment_text_is_verified_by_design(dbp):
     """Later history is ignored: a real judgment whose text supports the claim is Verified."""
     s = run(dbp=dbp)
     assert s["verified"][0]["status"] == "VERIFIED_GOOD_LAW"
+
+
+# ---------- snippet-poisoned cache is healed ----------
+
+FULL = "Bail is a right. " + "The full reasoning of the court follows. " * 80  # > 2,000 chars
+
+
+def _cached(dbp, text):
+    db.init_db(dbp)
+    db.insert_precedent("State of Maharashtra v. Ram Kumar", "(2010) 5 SCC 100",
+                        canonical_title="State Of Maharashtra vs Ram Kumar",
+                        canonical_url="https://indiankanoon.org/doc/1/", holding_summary=text, db_path=dbp)
+
+
+def test_snippet_only_cache_row_is_refetched_when_a_fetcher_exists(dbp):
+    _cached(dbp, "short search snippet")
+    search = Search([GOOD])
+    s = audit_brief(TEXT, search_fn=search, client=Client(), db_path=dbp, doc_fn=lambda url: FULL)
+    assert s["verified"][0]["source"] == "LIVE_SCRAPE" and search.queries  # went back to IndianKanoon
+    assert db.get_precedent(db.make_cache_key("State of Maharashtra v. Ram Kumar", "(2010) 5 SCC 100"), dbp)[
+        "holding_summary"] == FULL  # healed
+
+
+def test_full_text_cache_row_is_still_a_hit(dbp):
+    _cached(dbp, FULL)
+    search = Search()
+    s = audit_brief(TEXT, search_fn=search, client=Client(), db_path=dbp, doc_fn=lambda url: "unused")
+    assert s["verified"][0]["source"] == "CACHE" and search.queries == []
+
+
+def test_short_cache_row_is_kept_when_nothing_can_fetch(dbp):
+    _cached(dbp, "short search snippet")
+    s = audit_brief(TEXT, search_fn=Search(), client=Client(), db_path=dbp)  # no doc_fn, no token
+    assert s["verified"][0]["source"] == "CACHE"
+
+
+def test_huge_judgments_are_not_cached_whole(dbp):
+    huge = "x" * (graph.MAX_CACHED_TEXT + 1)
+    audit_brief(TEXT, search_fn=Search([GOOD]), client=Client(), db_path=dbp, doc_fn=lambda url: huge)
+    row = db.get_precedent(db.make_cache_key("State of Maharashtra v. Ram Kumar", "(2010) 5 SCC 100"), dbp)
+    assert row is not None and row["holding_summary"] is None

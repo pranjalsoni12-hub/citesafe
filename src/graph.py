@@ -10,6 +10,7 @@ from typing import Callable, List, Optional
 from langgraph.graph import END, START, StateGraph
 
 from src import db
+from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.resilience import APIUnavailable
 from src.retriever import SearchUnavailable, fetch_doc_text, retrieve_canonical
@@ -22,6 +23,8 @@ SCORE_WEIGHTS = {
     "FABRICATED_PRECEDENT": 0.0,
 }
 _CACHEABLE = {"VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"}  # the case exists; fabricated is never cached
+MIN_CACHED_TEXT = 2_000     # a cached text shorter than this is a search snippet, not a judgment
+MAX_CACHED_TEXT = 500_000   # longer judgments are not cached whole (they are refetched per claim)
 
 
 @dataclass
@@ -40,6 +43,11 @@ def compute_audit_score(verified: List[VerificationResult]) -> float:
     return round(100.0 * total / len(verified), 1)
 
 
+def _cacheable_text(retrieval: Optional[dict], verdict: dict) -> Optional[str]:
+    text = (retrieval or {}).get("snippet") or verdict["retrieved_text"]
+    return text if text and len(text) <= MAX_CACHED_TEXT else None
+
+
 def build_graph(deps: Deps):
     def extractor_node(state: AuditState) -> dict:
         extracted = state["extracted"] or extract_citations_with_fallback(
@@ -49,10 +57,13 @@ def build_graph(deps: Deps):
 
     def cache_node(state: AuditState) -> dict:
         retrievals = dict(state["retrievals"])
+        can_fetch = deps.doc_fn is not None or bool(_retriever.get_ik_token())
         for c in state["extracted"]:
             if not c["case_name"]:
                 continue
             row = db.get_precedent(db.make_cache_key(c["case_name"], c["reporter"]), deps.db_path)
+            if row is not None and can_fetch and len(row["holding_summary"] or "") < MIN_CACHED_TEXT:
+                row = None  # snippet-only entry: refetch the real judgment (the compiler then overwrites it)
             if row is not None:
                 retrievals[c["id"]] = RetrievalResult(
                     found=True, canonical_url=row["canonical_url"],
@@ -125,8 +136,7 @@ def build_graph(deps: Deps):
                 db.insert_precedent(
                     c["case_name"], c["reporter"], canonical_title=v["canonical_title"],
                     canonical_url=v["canonical_url"],
-                    holding_summary=(state["retrievals"].get(v["citation_id"]) or {}).get("snippet")
-                    or v["retrieved_text"],
+                    holding_summary=_cacheable_text(state["retrievals"].get(v["citation_id"]), v),
                     is_good_law=True, db_path=deps.db_path)
         return {"verified": verified, "unresolved": unresolved, "audit_score": compute_audit_score(verified)}
 
