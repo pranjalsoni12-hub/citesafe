@@ -16,7 +16,7 @@ from src.ui_helpers import STATUS_META, sort_findings
 
 VERSION = "1.0.0"
 # Add the deployed Vercel origin here before going live.
-ALLOWED_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+ALLOWED_ORIGINS = ["*"]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 app = FastAPI(title="CiteSafe API", version=VERSION)
