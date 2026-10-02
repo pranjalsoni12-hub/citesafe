@@ -20,6 +20,7 @@ from src.types import RetrievalResult
 MAX_RESULTS = 5
 _DOC_RE = re.compile(r"https?://(?:www\.)?indiankanoon\.org/doc/(\d+)/?")
 _PARTY_SPLIT_RE = re.compile(r"\s+(?:v\.?|vs\.?|versus)\s+", re.I)
+_YEAR_IN_TITLE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
 _TITLE_SUFFIX = re.compile(r"\s*[-|]\s*Indian Kanoon\s*$", re.I)
 
 
@@ -100,6 +101,12 @@ def build_strict_query(case_name: str, reporter: Optional[str]) -> str:
     if reporter:
         parts.append(f'"{reporter}"')
     return " ".join(parts)
+
+
+def title_year(title: str) -> Optional[int]:
+    """Decision year at the end of an IndianKanoon title ('... on 24 August, 2017'), if any."""
+    years = _YEAR_IN_TITLE.findall(title or "")
+    return int(years[-1]) if years else None
 
 
 def split_parties(case_name: str) -> List[str]:
@@ -322,6 +329,7 @@ def retrieve_canonical(
     reporter: Optional[str],
     search_fn: Optional[Callable[[str], List[Dict]]] = None,
     accept: Optional[Callable[[Dict], bool]] = None,
+    year: Optional[int] = None,
 ) -> RetrievalResult:
     """Strict search, then at most one relaxed retry (party names only).
 
@@ -332,17 +340,24 @@ def retrieve_canonical(
 
     def run(q: str) -> List[Dict]:
         hits = parse_results(search(q))
-        return [h for h in hits if accept(h)] if accept else hits
+        hits = [h for h in hits if accept(h)] if accept else hits
+        if year:  # several judgments in one case (e.g. a 2015 reference order and the 2017 judgment): prefer
+            # the one decided closest to the citation's year; ties keep the search engine's own ranking
+            hits = sorted(hits, key=lambda h: abs(year - (title_year(h["title"]) or year)))
+        return hits
 
     if search_fn is None and case_name and ik_api_active():
         # IndianKanoon's own search never matched the strict citation-string query in live tests, so with
         # the API go straight to the party names (one call instead of two) and keep strict as the fallback.
+        relaxed_q = build_relaxed_query(case_name)
+        if year:  # IndianKanoon date operators: only judgments from the years that can sit in that volume
+            relaxed_q += f" fromdate:1-1-{year - 5} todate:31-12-{year}"
         try:
-            hits = run(build_relaxed_query(case_name))
+            hits = run(relaxed_q)
         except SearchUnavailable:
             hits = []
         if hits:
-            return _result(build_relaxed_query(case_name), True, hits)
+            return _result(relaxed_q, True, hits)
         strict = build_strict_query(case_name, reporter)
         return _result(strict, False, run(strict))
     strict = build_strict_query(case_name, reporter)

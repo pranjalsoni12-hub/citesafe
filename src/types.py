@@ -28,6 +28,7 @@ class VerificationResult(TypedDict):
     evidence_quote: Optional[str]
     actual_holding: Optional[str]
     source: Literal["CACHE", "LIVE_SCRAPE"]
+    court: Optional[str]  # source court/forum of the retrieved judgment (IndianKanoon docsource), if known
 
 
 class RetrievalResult(TypedDict):

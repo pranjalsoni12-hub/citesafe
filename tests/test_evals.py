@@ -236,8 +236,10 @@ def test_extraction_failure_and_errors_are_recorded(dbp):
 
 
 def test_throttle_sleeps_between_records(dbp, monkeypatch):
+    import types
     slept = []
-    monkeypatch.setattr(evals.time, "sleep", slept.append)
+    # patch only evals' own view of `time` (the real time.sleep is process-wide and other threads use it)
+    monkeypatch.setattr(evals, "time", types.SimpleNamespace(sleep=slept.append, perf_counter=evals.time.perf_counter))
     run_benchmark(MINI[:3], search_fn=fake_search, client=FakeClient(), db_path=dbp, throttle_s=0.5)
     assert slept == [0.5, 0.5]
 

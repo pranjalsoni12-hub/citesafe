@@ -8,7 +8,14 @@ from typing import Optional
 
 from src.types import EvalRunReport
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "citesafe.db"
+def _default_db_path() -> Path:
+    """/data/citesafe.db on a mounted persistent volume (Railway), else ./citesafe.db."""
+    if Path("/data").is_dir() and os.access("/data", os.W_OK):
+        return Path("/data/citesafe.db")
+    return Path("citesafe.db")
+
+
+DEFAULT_DB_PATH = None  # resolved per call: see _resolve_path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS precedent_cache (
@@ -49,6 +56,36 @@ CREATE TABLE IF NOT EXISTS eval_metrics (
     executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS users (
+    email TEXT PRIMARY KEY,
+    name TEXT,
+    units_total INTEGER NOT NULL DEFAULT 1,
+    units_used INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_login_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    user_email TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMP,
+    citations_total INTEGER NOT NULL DEFAULT 0,
+    units_charged INTEGER NOT NULL DEFAULT 0,
+    score INTEGER,
+    good_count INTEGER NOT NULL DEFAULT 0,
+    misquoted_count INTEGER NOT NULL DEFAULT 0,
+    fabricated_count INTEGER NOT NULL DEFAULT 0,
+    unresolved_count INTEGER NOT NULL DEFAULT 0,
+    domain TEXT,
+    rechecks INTEGER NOT NULL DEFAULT 0,
+    brief_enc TEXT,
+    title_enc TEXT,
+    results_enc TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runs_user_created ON runs(user_email, created_at);
+
 CREATE TABLE IF NOT EXISTS inquiries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -60,16 +97,32 @@ CREATE TABLE IF NOT EXISTS inquiries (
 
 
 def _resolve_path(db_path=None) -> Path:
-    return Path(db_path or os.environ.get("CITESAFE_DB_PATH") or DEFAULT_DB_PATH)
+    return Path(db_path or os.environ.get("CITESAFE_DB_PATH") or DEFAULT_DB_PATH or _default_db_path())
 
 
 def get_connection(db_path=None) -> sqlite3.Connection:
     path = _resolve_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")  # readers don't block the single writer
+    except sqlite3.DatabaseError:
+        pass
     return conn
+
+
+_initialised = set()
+
+
+def ensure_db(db_path=None) -> None:
+    """init_db once per database file per process (cheap to call on every request)."""
+    key = str(_resolve_path(db_path))
+    if key not in _initialised:
+        init_db(db_path)
+        _initialised.add(key)
 
 
 def init_db(db_path=None) -> None:

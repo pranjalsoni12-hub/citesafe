@@ -42,11 +42,17 @@ export default function AboutPage() {
 
           <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-stone-500">Confidentiality</h3>
           <p className="mt-4 leading-relaxed text-stone-600">
-            CiteSafe is stateless: it does not log or store your drafts, and it does not train any model on them. To
-            verify a citation, only its citation string and a short excerpt of the claimed proposition are sent to
-            the AI model provider (Groq, or Google Gemini as a fallback) and to IndianKanoon / DuckDuckGo. For
-            privileged matters, check that provider&apos;s data terms and use an API key with training on inputs
-            disabled: free-tier terms may allow the provider to use inputs.
+            Sign-in is required, so your briefs stay yours. Each vetted brief is saved so you can reopen it, encrypted
+            at rest with AES-256 and visible only to you; delete any brief whenever you like. CiteSafe does not train
+            any model on your drafts and does not share them. To verify a citation, only its citation string and a
+            short excerpt of the claimed proposition are sent to the AI model provider (Groq, or Google Gemini as a
+            fallback) and to IndianKanoon / DuckDuckGo. For privileged matters, check that provider&apos;s data terms
+            and use an API key with training on inputs disabled: free-tier terms may allow the provider to use inputs.
+          </p>
+          <p className="mt-4 leading-relaxed text-stone-600">
+            To personalise your dashboard, CiteSafe also keeps a short memory with Mem0, a third-party service: the
+            area of law, the courts and the precedents you checked, and which were flagged. Never your brief text or
+            your claims. You can clear it any time from Past vetted briefs.
           </p>
         </Reveal>
       </div>

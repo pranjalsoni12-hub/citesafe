@@ -1,6 +1,36 @@
+import base64
+import os
+
+os.environ["CITESAFE_NO_DOTENV"] = "1"  # tests never read the developer's .env
+
 import pytest
 
-from src import llm, resilience, retriever, vetcache
+from src import auth, crypto, llm, memory, resilience, retriever, vetcache
+
+
+class FakeMemory:
+    """Stands in for the hosted Mem0 client; records calls and never touches the network."""
+
+    def __init__(self):
+        self.added, self.deleted, self.items = [], [], []
+
+    def add(self, text, **kw):
+        self.added.append({"text": text, **kw})
+        self.items.append({"memory": text, "metadata": kw.get("metadata"), "created_at": "2026-10-02T10:00:00Z"})
+        return {"results": []}
+
+    def get_all(self, **kw):
+        return {"results": list(self.items)}
+
+    def delete_all(self, **kw):
+        self.deleted.append(kw)
+        self.items = []
+        return {"message": "ok"}
+
+
+@pytest.fixture
+def fake_memory():
+    return memory._client
 
 
 @pytest.fixture(autouse=True)
@@ -13,11 +43,23 @@ def offline_no_ik_token(monkeypatch):
     monkeypatch.setenv("CITESAFE_PACING_S", "0")  # request pacing off by default; pacer tests turn it on
     monkeypatch.delenv("CITESAFE_USER_AGENT", raising=False)
     monkeypatch.delenv("SEARXNG_URL", raising=False)
+    import streamlit
+    monkeypatch.setattr(streamlit, "secrets", {})  # never read the developer's real secrets.toml
     monkeypatch.setenv("CITESAFE_NO_SHADCN", "1")  # shadcn components are opaque to AppTest; use fallbacks
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_MODEL", raising=False)
     monkeypatch.setattr(llm, "get_groq_key", lambda: None)  # never pick up the real Groq key
     monkeypatch.setattr(retriever, "get_ik_token", lambda: None)
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret-0123456789abcdef0123456789")
+    monkeypatch.setenv("ENCRYPTION_KEY", base64.urlsafe_b64encode(bytes(range(32))).decode())
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    monkeypatch.delenv("MEM0_API_KEY", raising=False)
+    monkeypatch.delenv("CITESAFE_TRIAL_UNITS", raising=False)
+    auth.reset_secret_cache()
+    auth.reset_rate_limits()
+    crypto.reset_key_cache()
+    memory.set_client(FakeMemory())
     retriever.reset_ik_state()
     llm._WINDOW.reset()
     vetcache.clear()

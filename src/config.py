@@ -3,6 +3,32 @@ import os
 from typing import Optional
 
 _warned = False
+_dotenv_loaded = False
+
+
+def load_dotenv(path: Optional[str] = None) -> None:
+    """Load KEY=value lines from the project's .env into os.environ (existing variables win).
+
+    A tiny loader so local runs need no extra dependency; hosts like Railway set real env vars instead.
+    """
+    global _dotenv_loaded
+    if (_dotenv_loaded or os.environ.get("CITESAFE_NO_DOTENV")) and path is None:
+        return
+    _dotenv_loaded = True
+    from pathlib import Path
+    f = Path(path) if path else Path(__file__).resolve().parent.parent / ".env"
+    try:
+        lines = f.read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip().strip('"').strip("'")
+        if key.strip() and key.strip() not in os.environ:
+            os.environ[key.strip()] = value
 
 
 def secret(name: str) -> Optional[str]:

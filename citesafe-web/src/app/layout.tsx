@@ -4,6 +4,7 @@ import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { Motion } from "@/components/Motion";
+import { AuthProvider } from "@/lib/auth";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const serif = Newsreader({ variable: "--font-serif-display", subsets: ["latin"] });
@@ -19,9 +20,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${inter.variable} ${serif.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
         <Motion>
-          <Navbar />
-          <main className="flex-1">{children}</main>
-          <Footer />
+          <AuthProvider>
+            <Navbar />
+            <main className="flex-1">{children}</main>
+            <Footer />
+          </AuthProvider>
         </Motion>
       </body>
     </html>

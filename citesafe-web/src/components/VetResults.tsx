@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { TriangleAlert } from "lucide-react";
+import { FileDown, LoaderCircle, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
 import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
@@ -9,8 +9,6 @@ import type { RecheckValues, UnresolvedCitation, Verdict, VerdictKind } from "@/
 import { RecheckPanel } from "./RecheckPanel";
 import { ScoreGauge } from "./ScoreGauge";
 import { VerdictCard } from "./VerdictCard";
-
-export type Item<T> = T & { id: string };
 
 const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } };
 
@@ -30,12 +28,17 @@ export function VetResults({
   finished,
   onRecheck,
   onRecheckUnresolved,
+  onExport,
+  exporting = false,
 }: {
-  verdicts: Item<Verdict>[];
-  unresolved: Item<UnresolvedCitation>[];
+  verdicts: Verdict[];
+  unresolved: UnresolvedCitation[];
   finished: boolean;
   onRecheck: (id: string, values: RecheckValues) => Promise<string | null>;
   onRecheckUnresolved: (id: string, values: RecheckValues) => Promise<string | null>;
+  /** When given (a finished, saved run), shows the "Export Verified PDF Report" button. */
+  onExport?: () => void;
+  exporting?: boolean;
 }) {
   const counts = countVerdicts(verdicts);
   const counters: { kind: VerdictKind; n: number }[] = [
@@ -63,6 +66,17 @@ export function VetResults({
                   ? "No citations were detected in this text."
                   : `Based on ${verdicts.length} of ${total} citation${total === 1 ? "" : "s"} checked.`}
               </p>
+              {onExport && (
+                <button
+                  type="button"
+                  onClick={onExport}
+                  disabled={exporting}
+                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#111] px-5 py-2.5 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:opacity-60"
+                >
+                  {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <FileDown size={16} aria-hidden />}
+                  Export Verified PDF Report
+                </button>
+              )}
               <div className="mt-4 grid grid-cols-3 gap-3">
                 {counters.map(({ kind, n }) => (
                   <div key={kind} className={cn("rounded-xl p-3 text-center", VERDICT_STYLE[kind].bg)}>

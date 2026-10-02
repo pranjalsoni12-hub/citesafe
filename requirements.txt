@@ -14,3 +14,8 @@ uvicorn==0.44.0
 python-multipart==0.0.32
 httpx==0.28.1
 openai==2.41.0
+google-auth==2.49.1
+PyJWT==2.12.1
+cryptography==46.0.5
+mem0ai==2.0.4
+reportlab==4.4.10

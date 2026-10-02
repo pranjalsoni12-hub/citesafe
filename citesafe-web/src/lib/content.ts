@@ -77,3 +77,35 @@ export const VERDICT_STYLE = {
     bg: "bg-[#FEE2E2]",
   },
 } as const;
+
+/** Product tour shown to guests: real screenshots of the real app on a real vetted sample brief. */
+export const SHOWCASE = [
+  {
+    src: "/showcase/slide-1.png",
+    title: "Automated Table of Authorities",
+    text: "Every citation in your brief, checked against IndianKanoon and scored. Most serious findings come first.",
+  },
+  {
+    src: "/showcase/slide-2.png",
+    title: "Misquoted Judgment Detection",
+    text: "The case is real, but does it say what your brief says? See your claim beside what the judgment actually held.",
+  },
+  {
+    src: "/showcase/slide-3.png",
+    title: "Fabricated Precedent Detection",
+    text: "Citations that do not exist on IndianKanoon are flagged before a judge finds them for you.",
+  },
+  {
+    src: "/showcase/slide-4.png",
+    title: "Court-Ready “Seal of Trust” PDF",
+    text: "A formal, indexed report with IndianKanoon links and an honest attestation, ready to keep on file.",
+  },
+];
+
+export const JOURNEY = [
+  { n: "01", title: "Sign in with Google", text: "One click. Your first draft is on us." },
+  { n: "02", title: "Upload or paste", text: "PDF, DOCX or TXT. Briefs are stored encrypted, visible only to you." },
+  { n: "03", title: "Watch it work", text: "Live progress, with each verdict appearing as soon as it is checked." },
+  { n: "04", title: "Review and recheck", text: "Spot a typo? Correct it and verify that citation again." },
+  { n: "05", title: "Export the report", text: "A formal PDF with a Table of Authorities and source links." },
+];

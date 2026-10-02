@@ -1,25 +1,50 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { FileText, LoaderCircle, Upload, X } from "lucide-react";
-import { ApiError, vetCitation, vetStream } from "@/lib/api";
+import { FileText, History, LoaderCircle, Upload, X } from "lucide-react";
+import {
+  ApiError,
+  downloadReport,
+  getInsights,
+  getRun,
+  listHistory,
+  vetCitation,
+  vetStream,
+} from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
-import type {
-  RecheckValues,
-  UnresolvedCitation,
-  Verdict,
-  VetEvent,
-} from "@/lib/types";
-import { type Item, VetResults } from "./VetResults";
+import type { Insights, RecheckValues, Run, UnresolvedCitation, Verdict, VetEvent } from "@/lib/types";
+import { HistoryDrawer } from "./HistoryDrawer";
+import { QuotaModal, type QuotaInfo } from "./QuotaModal";
+import { VetResults } from "./VetResults";
 
 const ALLOWED = [".pdf", ".docx", ".txt"];
 const MAX_BYTES = 10 * 1024 * 1024;
+const ACTIVE_RUN_KEY = "citesafe.activeRun";
+const POLL_MS = 2500;
 
 interface Progress {
   current: number;
   total: number;
   name: string;
+}
+
+function storedRunId(): string | null {
+  try {
+    return window.localStorage.getItem(ACTIVE_RUN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberRun(id: string | null) {
+  try {
+    if (id) window.localStorage.setItem(ACTIVE_RUN_KEY, id);
+    else window.localStorage.removeItem(ACTIVE_RUN_KEY);
+  } catch {
+    /* storage unavailable: results just won't survive a refresh */
+  }
 }
 
 /** "Evaluating Maneka Gandhi v. Union of India..." -> "Maneka Gandhi v. Union of India". */
@@ -28,142 +53,302 @@ function nameFrom(message: string, fallback: string): string {
   return m && m[1] ? m[1] : fallback;
 }
 
+const upsert = <T extends { id: string }>(list: T[], item: T): T[] => [...list.filter((x) => x.id !== item.id), item];
+
+/** The signed-in workspace: input, live progress, results, history, recheck and PDF export. */
 export function VetConsole() {
+  const { token, user, refreshUser, sessionExpired } = useAuth();
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [polling, setPolling] = useState(false);
   const [finished, setFinished] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [verdicts, setVerdicts] = useState<Item<Verdict>[]>([]);
-  const [unresolved, setUnresolved] = useState<Item<UnresolvedCitation>[]>([]);
+  const [verdicts, setVerdicts] = useState<Verdict[]>([]);
+  const [unresolved, setUnresolved] = useState<UnresolvedCitation[]>([]);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [insights, setInsights] = useState<Insights | null>(null);
+
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const nextId = useRef(0);
+  const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const runIdRef = useRef<string | null>(null);
+  const mounted = useRef(true);
+  const tok = token ?? "";
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const busy = streaming || polling;
+
+  const fail = useCallback(
+    (e: unknown, fallback: string) => {
+      if (e instanceof ApiError && e.status === 401) return sessionExpired();
+      setError(e instanceof ApiError ? e.message : fallback);
+    },
+    [sessionExpired],
+  );
+
+  const applyRun = useCallback((run: Run) => {
+    runIdRef.current = run.run_id;
+    setRunId(run.run_id);
+    setVerdicts(run.verdicts ?? []);
+    setUnresolved(run.unresolved ?? []);
+    setFinished(run.status !== "running");
+    const done = (run.verdicts?.length ?? 0) + (run.unresolved?.length ?? 0);
+    setProgress(run.status === "running" ? { current: Math.min(done + 1, run.citations_total), total: run.citations_total, name: "" } : null);
+    if (run.status === "interrupted" || run.status === "failed") {
+      setNotice("This brief was interrupted before it finished. Your draft units were returned: vet it again.");
+    }
+  }, []);
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) clearTimeout(pollRef.current);
+    pollRef.current = null;
+    setPolling(false);
+  }, []);
+
+  /** Follow a run that is still working on the server (after a refresh or a dropped connection). */
+  const follow = useCallback(
+    (id: string) => {
+      setPolling(true);
+      const tick = async () => {
+        try {
+          const run = await getRun(tok, id);
+          if (!mounted.current) return;
+          applyRun(run);
+          if (run.status === "running") {
+            pollRef.current = setTimeout(tick, POLL_MS);
+          } else {
+            setPolling(false);
+            void refreshUser();
+          }
+        } catch (e) {
+          if (!mounted.current) return;
+          setPolling(false);
+          if (e instanceof ApiError && e.status === 404) rememberRun(null);
+          else fail(e, "Could not reach the API to resume your brief.");
+        }
+      };
+      void tick();
+    },
+    [tok, applyRun, refreshUser, fail],
+  );
+
+  const openRun = useCallback(
+    async (id: string) => {
+      stopPolling();
+      abortRef.current?.abort();
+      setError(null);
+      setNotice(null);
+      try {
+        const run = await getRun(tok, id);
+        rememberRun(id);
+        applyRun(run);
+        if (run.status === "running") follow(id);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) rememberRun(null);
+        fail(e, "Could not open that brief.");
+      }
+    },
+    [tok, stopPolling, applyRun, follow, fail],
+  );
+
+  // Restore on load / when coming back from another page: results never vanish.
+  useEffect(() => {
+    mounted.current = true;
+    if (!tok) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        let id = storedRunId();
+        if (!id) id = (await listHistory(tok)).runs[0]?.run_id ?? null;
+        if (id && !cancelled) {
+          try {
+            const run = await getRun(tok, id);
+            if (cancelled) return;
+            rememberRun(id);
+            applyRun(run);
+            if (run.status === "running") follow(id);
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 404) rememberRun(null);
+            else throw e;
+          }
+        }
+        getInsights(tok).then((i) => !cancelled && setInsights(i)).catch(() => undefined);
+      } catch (e) {
+        if (!cancelled) fail(e, "Could not load your saved briefs.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+      mounted.current = false;
+      abortRef.current?.abort();
+      if (pollRef.current) clearTimeout(pollRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tok]);
+
+  useEffect(() => {
+    const open = () => setHistoryOpen(true);
+    window.addEventListener("citesafe:open-history", open);
+    if (new URLSearchParams(window.location.search).get("history") === "1") open();
+    return () => window.removeEventListener("citesafe:open-history", open);
+  }, []);
 
   function pick(f: File | undefined | null) {
     if (!f) return;
     const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
-    if (!ALLOWED.includes(ext)) {
-      setError("Unsupported file type. Upload a PDF, DOCX or TXT file.");
-      return;
-    }
-    if (f.size > MAX_BYTES) {
-      setError("File is larger than 10 MB.");
-      return;
-    }
+    if (!ALLOWED.includes(ext)) return setError("Unsupported file type. Upload a PDF, DOCX or TXT file.");
+    if (f.size > MAX_BYTES) return setError("File is larger than 10 MB.");
     setError(null);
     setFile(f);
   }
 
   async function run() {
+    stopPolling();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setLoading(true);
+    setStreaming(true);
     setFinished(false);
     setError(null);
+    setNotice(null);
     setVerdicts([]);
     setUnresolved([]);
+    setRunId(null);
+    runIdRef.current = null;
     setProgress({ current: 0, total: 0, name: "" });
-    let received = 0;
     let completed = false;
-    let seen = 0;
-    let expected = 0;
+    let stopped = false;
 
     const onEvent = (e: VetEvent) => {
-      received += 1;
       switch (e.type) {
+        case "run_started":
+          runIdRef.current = e.run_id;
+          setRunId(e.run_id);
+          rememberRun(e.run_id);
+          void refreshUser();
+          break;
         case "progress":
-          expected = e.total;
           setProgress({ current: e.current, total: e.total, name: nameFrom(e.message, e.citation) });
           break;
         case "citation_resolved":
-          seen += 1;
-          setVerdicts((v) => [...v, { ...e.data, id: `v${nextId.current++}` }]);
+          setVerdicts((v) => upsert(v, e.data));
           break;
-        case "citation_unresolved":
-          seen += 1;
-          setUnresolved((u) => [...u, { ...e, id: `u${nextId.current++}` }]);
+        case "citation_unresolved": {
+          const { type: _t, ...u } = e;
+          void _t;
+          setUnresolved((list) => upsert(list, u));
           break;
+        }
         case "completed":
           completed = true;
+          setFinished(true);
+          void refreshUser();
+          break;
+        case "quota_exceeded":
+          stopped = true;
+          setQuota({ needed: e.needed, available: e.available, citations: e.citations });
           break;
         case "error":
+          stopped = true;
           setError(e.message);
           break;
       }
     };
 
     try {
-      await vetStream({ text, file }, onEvent, controller.signal);
-      if (!completed && received > 0 && !error) {
-        setError(`The connection ended early: ${seen} of ${expected} citations were returned. Vet again to retry.`);
+      await vetStream({ text, file }, tok, onEvent, controller.signal);
+      if (!completed && !stopped && runIdRef.current) {
+        setNotice("The connection ended early. Picking up your saved progress…");
+        follow(runIdRef.current);
       }
-      setFinished(completed);
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return;
-      const base = e instanceof ApiError ? e.message : "Something went wrong. Please try again.";
-      setError(
-        received > 0 && expected > 0
-          ? `${base} ${seen} of ${expected} citations were returned before it dropped; they are kept below. Vet again to retry.`
-          : base,
-      );
-    } finally {
-      if (abortRef.current === controller) {
-        setLoading(false);
-        setProgress(null);
+      if (runIdRef.current && !(e instanceof ApiError && e.status === 401)) {
+        // The server keeps vetting even when the connection drops: resume from the saved run.
+        setNotice("The connection dropped, but your brief is still being vetted. Resuming…");
+        follow(runIdRef.current);
+      } else {
+        fail(e, "Something went wrong. Please try again.");
       }
+    } finally {
+      if (abortRef.current === controller) setStreaming(false);
     }
   }
 
   function cancel() {
     abortRef.current?.abort();
-    setLoading(false);
-    setProgress(null);
+    setStreaming(false);
+    if (runIdRef.current) setNotice("Stopped watching. Your brief keeps vetting in the background; reopen it from Past briefs.");
   }
 
-  /** Re-verify one citation a human has checked; null = success, string = message to show. */
-  async function recheck(values: RecheckValues): Promise<{ verdict: Verdict } | string> {
+  /** Re-verify one citation a human has checked. null = success, string = message for the panel. */
+  async function recheck(citationId: string, values: RecheckValues, wasUnresolved: boolean): Promise<string | null> {
     try {
-      const res = await vetCitation(values);
-      if (res.status === "resolved") return { verdict: res.data };
-      return "Still could not be checked. Look for a typo in the name or citation and try again.";
+      const res = await vetCitation(tok, values, runId ? { runId, citationId } : undefined);
+      if (res.status === "unresolved") {
+        return "Still could not be checked. Look for a typo in the name or citation and try again.";
+      }
+      const before = verdicts.find((v) => v.id === citationId)?.verdict;
+      setVerdicts((list) => upsert(list, res.data));
+      if (wasUnresolved) setUnresolved((list) => list.filter((u) => u.id !== citationId));
+      if (res.data.verdict === before && before === "FABRICATED_PRECEDENT") {
+        return "Re-checked against IndianKanoon: still no matching judgment. Look for a typo in the case name or citation.";
+      }
+      if (res.data.verdict === before && before === "MISQUOTED_JUDGMENT") {
+        return "Re-checked: the judgment still does not support this claim. If the claim misstates your brief, edit it and verify again.";
+      }
+      return null;
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        sessionExpired();
+        return "Your session expired. Please sign in again.";
+      }
       return e instanceof ApiError ? e.message : "Something went wrong. Please try again.";
     }
   }
 
-  async function recheckVerdict(id: string, values: RecheckValues): Promise<string | null> {
-    const out = await recheck(values);
-    if (typeof out === "string") return out;
-    const before = verdicts.find((v) => v.id === id)?.verdict;
-    setVerdicts((list) => list.map((v) => (v.id === id ? { ...out.verdict, id } : v)));
-    // Re-checked but nothing changed: say so, so the person knows the check really ran.
-    if (out.verdict.verdict === before && before === "FABRICATED_PRECEDENT") {
-      return "Re-checked against IndianKanoon: still no matching judgment. Look for a typo in the case name or citation.";
+  async function exportPdf() {
+    if (!runId) return;
+    setExporting(true);
+    try {
+      await downloadReport(tok, runId);
+    } catch (e) {
+      fail(e, "Could not create the PDF.");
+    } finally {
+      setExporting(false);
     }
-    if (out.verdict.verdict === before && before === "MISQUOTED_JUDGMENT") {
-      return "Re-checked: the judgment still does not support this claim. If the claim misstates your brief, edit it and verify again.";
-    }
-    return null;
   }
 
-  async function recheckUnresolved(id: string, values: RecheckValues): Promise<string | null> {
-    const out = await recheck(values);
-    if (typeof out === "string") return out;
-    setUnresolved((list) => list.filter((u) => u.id !== id));
-    setVerdicts((list) => [...list, { ...out.verdict, id: `v${nextId.current++}` }]);
-    return null;
-  }
-
-  const canRun = !loading && (file !== null || text.trim().length > 0);
+  const canRun = !busy && (file !== null || text.trim().length > 0);
+  const unitsText = user?.is_admin
+    ? "Admin · unlimited"
+    : user?.units_left != null
+      ? `${user.units_left} draft unit${user.units_left === 1 ? "" : "s"} left`
+      : "";
+  const hasResults = verdicts.length > 0 || unresolved.length > 0;
 
   return (
     <div id="console" className="scroll-mt-24">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-stone-600">
+          {insights?.welcome ?? ""}
+          {unitsText && <span className="ml-2 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700 ring-1 ring-stone-200">{unitsText}</span>}
+        </p>
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 px-4 py-1.5 text-sm hover:bg-stone-100"
+        >
+          <History size={15} aria-hidden /> Past vetted briefs
+        </button>
+      </div>
+
       <div className="grid gap-4 md:grid-cols-2">
         <div
           onDragOver={(e) => {
@@ -237,30 +422,64 @@ export function VetConsole() {
           disabled={!canRun}
           className="inline-flex items-center gap-2 rounded-full bg-[#111] px-6 py-3 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
         >
-          {loading && <LoaderCircle size={16} className="animate-spin" />}
-          {loading ? "Vetting…" : "Vet Citations Now →"}
+          {busy && <LoaderCircle size={16} className="animate-spin" />}
+          {busy ? "Vetting…" : "Vet Citations Now →"}
         </button>
-        {loading && (
+        {streaming && (
           <button type="button" onClick={cancel} className="text-sm text-stone-600 underline underline-offset-2">
-            Cancel
+            Stop watching
           </button>
         )}
       </div>
 
-      {loading && progress && <ProgressDashboard progress={progress} done={verdicts.length + unresolved.length} />}
+      {busy && !finished && progress && (
+        <ProgressDashboard progress={progress} done={verdicts.length + unresolved.length} />
+      )}
 
+      {notice && (
+        <p role="status" className="mt-4 rounded-xl border border-stone-300 bg-stone-100 p-3 text-sm text-stone-700">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="mt-4 rounded-xl border border-[#FCA5A5] bg-[#FEE2E2] p-3 text-sm text-[#B91C1C]">
           {error}
         </p>
       )}
 
-      <VetResults
-        verdicts={verdicts}
-        unresolved={unresolved}
-        finished={finished}
-        onRecheck={recheckVerdict}
-        onRecheckUnresolved={recheckUnresolved}
+      {hasResults || finished ? (
+        <VetResults
+          verdicts={verdicts}
+          unresolved={unresolved}
+          finished={finished}
+          onRecheck={(id, values) => recheck(id, values, false)}
+          onRecheckUnresolved={(id, values) => recheck(id, values, true)}
+          onExport={finished && runId ? exportPdf : undefined}
+          exporting={exporting}
+        />
+      ) : null}
+
+      {quota && <QuotaModal info={quota} onClose={() => setQuota(null)} />}
+      <HistoryDrawer
+        open={historyOpen}
+        token={tok}
+        activeId={runId}
+        onClose={() => setHistoryOpen(false)}
+        onOpen={(id) => {
+          setHistoryOpen(false);
+          void openRun(id);
+        }}
+        onDeleted={(id) => {
+          if (id === runIdRef.current) {
+            rememberRun(null);
+            runIdRef.current = null;
+            setRunId(null);
+            setVerdicts([]);
+            setUnresolved([]);
+            setFinished(false);
+          }
+        }}
+        onUnauthorized={sessionExpired}
       />
     </div>
   );

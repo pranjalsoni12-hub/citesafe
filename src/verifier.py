@@ -14,7 +14,7 @@ from src.excerpts import select_excerpt
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
-from src.retriever import split_parties
+from src.retriever import title_year, split_parties
 from src.types import RawCitation, RetrievalResult, VerificationResult
 
 ZERO_HIT_CONFIDENCE = 0.9
@@ -72,6 +72,30 @@ def title_matches(case_name: str, title: str) -> bool:
     return checked > 0
 
 
+_YEAR_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
+MAX_REPORTING_LAG = 5  # years between judgment and the volume that reports it (generous)
+
+
+def citation_year(citation: RawCitation) -> Optional[int]:
+    """Year of the citation: the extracted year, else the first year found in the reporter string."""
+    if citation.get("year"):
+        return int(citation["year"])
+    m = _YEAR_RE.search(citation.get("reporter") or "")
+    return int(m.group(1)) if m else None
+
+
+def year_plausible(title: str, cited_year: Optional[int]) -> bool:
+    """A judgment decided in year J can only be reported in volume year Y with Y-5 <= J <= Y. Titles from
+    IndianKanoon end with the decision date ('... on 13 October, 2022'); no date or no cited year = no objection.
+    This stops a same-named later case (e.g. a 2022 bail order) standing in for a 1997 landmark."""
+    if not cited_year:
+        return True
+    judged = title_year(title)
+    if judged is None:
+        return True
+    return cited_year - MAX_REPORTING_LAG <= judged <= cited_year
+
+
 def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
     return VerificationResult(
         citation_id=citation["id"],
@@ -84,6 +108,7 @@ def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
         evidence_quote=None,
         actual_holding=None,
         source="LIVE_SCRAPE",
+        court=None,
     )
 
 
@@ -168,6 +193,7 @@ def verify_citation(
             evidence_quote=quote or None,
             actual_holding=holding or None,
             source=source,
+            court=retrieval.get("docsource"),
         )
 
     j = judge(citation, retrieval, client, excerpt)  # may raise APIUnavailable: no verdict, retry later

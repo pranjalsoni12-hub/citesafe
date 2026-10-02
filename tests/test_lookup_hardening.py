@@ -190,3 +190,44 @@ def test_verdict_cache_is_keyed_by_claim_and_model_and_skips_unsuitable_verdicts
     vetcache.put(k1, verdict)
     vetcache.put(k2, {**verdict, "status": "FABRICATED_PRECEDENT"})        # never cached
     assert vetcache.get(k1)["status"] == "VERIFIED_GOOD_LAW" and vetcache.get(k2) is None
+
+
+# ---------- same-name, wrong-year judgments ----------
+
+def test_year_plausibility_rules():
+    from src.verifier import year_plausible, citation_year
+    assert year_plausible("Vishaka & Ors vs State Of Rajasthan on 13 August, 1997", 1997)
+    assert year_plausible("Lalita Kumari vs Govt.Of U.P. on 12 November, 2013", 2014)      # reported a year later
+    assert not year_plausible("Vishaka vs State Of Rajasthan on 13 October, 2022", 1997)   # decided 25 years AFTER
+    assert not year_plausible("Old Case vs State on 1 May, 1960", 2001)                    # far too old for that volume
+    assert year_plausible("Title without a date", 1997) and year_plausible("Anything on 1 May, 1960", None)
+    assert citation_year({"year": None, "reporter": "(1997) 6 SCC 241"}) == 1997
+    assert citation_year({"year": 2022, "reporter": None}) == 2022 and citation_year({"year": None, "reporter": "x"}) is None
+
+
+def test_the_right_year_judgment_is_chosen_over_a_later_same_name_case():
+    from src.graph import Deps, _retrieve_one
+    wrong = {"href": "https://indiankanoon.org/doc/2/", "title": "Vishaka vs State Of Rajasthan on 13 October, 2022", "body": "bail"}
+    right = {"href": "https://indiankanoon.org/doc/1/", "title": "Vishaka & Ors vs State Of Rajasthan & Ors on 13 August, 1997", "body": "guidelines"}
+    c = {"id": "c1", "raw_text": "(1997) 6 SCC 241", "case_name": "Vishaka v. State of Rajasthan", "reporter": "(1997) 6 SCC 241",
+         "year": 1997, "court": None, "claimed_holding": "x"}
+    kind, r, _ = _retrieve_one(c, Deps(search_fn=lambda q: [wrong, right], doc_fn=lambda u: None))
+    assert kind == "retrieval" and r["canonical_url"].endswith("/doc/1/")
+    kind, r, _ = _retrieve_one(c, Deps(search_fn=lambda q: [wrong], doc_fn=lambda u: None))
+    assert kind == "verdict" and r["status"] == "FABRICATED_PRECEDENT"        # only a wrong-year namesake exists
+
+
+def test_with_the_api_the_search_is_limited_to_the_citations_years(monkeypatch, token):
+    net = install(monkeypatch, {"docs": []}, {"docs": []})
+    retrieve_canonical("Vishaka v. State of Rajasthan", "(1997) 6 SCC 241", year=1997)
+    first = net.requests[0].full_url
+    assert "fromdate%3A1-1-1992" in first and "todate%3A31-12-1997" in first
+
+
+def test_among_several_judgments_the_one_decided_nearest_the_citation_year_wins():
+    order = {"href": "https://indiankanoon.org/doc/1/", "title": "K.S. Puttaswamy vs Union Of India on 11 August, 2015", "body": "reference"}
+    judgment = {"href": "https://indiankanoon.org/doc/2/", "title": "K.S. Puttaswamy vs Union Of India on 24 August, 2017", "body": "judgment"}
+    r = retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1", lambda q: [order, judgment], year=2017)
+    assert r["canonical_url"].endswith("/doc/2/")
+    r = retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1", lambda q: [order, judgment])   # no year: ranking kept
+    assert r["canonical_url"].endswith("/doc/1/")

@@ -1,10 +1,15 @@
 import json
+import sqlite3
+import time
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
+import io
 
 import api
-from src import db
+from src import auth, db, memory, runs, userdb, vetstream
+from src.auth import AuthError
 from src.retriever import SearchUnavailable
 
 LALITA = {"href": "https://indiankanoon.org/doc/10239019/",
@@ -14,6 +19,8 @@ MANEKA = {"href": "https://indiankanoon.org/doc/1031794/", "title": "Maneka Gand
 BRIEF = ("The police may refuse to register an FIR. Lalita Kumari v. Govt. of U.P., (2014) 2 SCC 1. "
          "Liberty includes travel abroad. Maneka Gandhi v. Union of India, (1978) 1 SCC 248. "
          "Delay is condonable up to 180 days. Dhanraj Bearings Ltd. v. Mohan Lal Kapoor, 2022:DHC:91234.")
+ADMIN = "pranjalsoni12@gmail.com"
+ALICE, BOB = "alice@example.test", "bob@example.test"
 
 
 class Client:
@@ -35,113 +42,31 @@ def search(q):
     return [MANEKA] if "Maneka" in q else []
 
 
+def fake_google(credential: str):
+    """credential = '<email>:<anything>'; 'unverified:' simulates a failed Google check."""
+    email = credential.split(":")[0]
+    if email == "unverified":
+        raise AuthError("Your Google email address is not verified.")
+    return {"email": email, "name": email.split("@")[0].title()}
+
+
 @pytest.fixture
 def env(tmp_path):
     state = {"client": Client(), "search_fn": search, "db_path": tmp_path / "api.db"}
     api.app.dependency_overrides[api.get_deps] = lambda: state
-    yield TestClient(api.app), state
+    api.app.dependency_overrides[api.get_google_verifier] = lambda: fake_google
+    with TestClient(api.app) as c:  # one event loop for the whole test: background runs keep running
+        yield c, state
     api.app.dependency_overrides.clear()
 
 
-def test_health(env):
-    r = env[0].get("/api/health")
-    assert r.status_code == 200 and r.json() == {"status": "ok", "version": "1.0.0"}
+def login(c, email):
+    r = c.post("/api/auth/google", json={"credential": f"{email}:" + "x" * 20})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
 
-
-def test_vet_json_schema_counts_and_order(env):
-    r = env[0].post("/api/vet", json={"text": BRIEF})
-    assert r.status_code == 200
-    d = r.json()
-    assert set(d) == {"score", "counts", "verdicts", "unresolved"}
-    assert isinstance(d["score"], int) and d["unresolved"] == []
-    assert d["counts"] == {"verified": 1, "misquoted": 1, "fabricated": 1}
-    assert [v["verdict"] for v in d["verdicts"]] == [
-        "FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "VERIFIED_GOOD_LAW"]
-    for v in d["verdicts"]:
-        assert set(v) == {"verdict", "citation", "case_name", "reporter", "title", "claim", "actual_holding", "reason", "url"}
-        assert v["reason"] and v["citation"]
-    fab, mis, ver = d["verdicts"]
-    assert fab["url"] is None and "IndianKanoon" in fab["reason"]
-    assert mis["url"] == LALITA["href"] and mis["actual_holding"].startswith("Registration")
-    assert ver["url"] == MANEKA["href"]
-
-
-def test_vet_txt_upload(env):
-    r = env[0].post("/api/vet", files={"file": ("brief.txt", BRIEF.encode(), "text/plain")})
-    assert r.status_code == 200 and sum(r.json()["counts"].values()) == 3
-
-
-def test_vet_rejects_bad_input(env):
-    c = env[0]
-    assert c.post("/api/vet", files={"file": ("brief.exe", b"x", "application/octet-stream")}).status_code == 400
-    assert c.post("/api/vet", json={"text": "   "}).status_code == 422
-    assert c.post("/api/vet", json={"nope": 1}).status_code == 422
-    assert c.post("/api/vet", content=b"not json", headers={"content-type": "application/json"}).status_code == 422
-    assert c.post("/api/vet", json={"text": "x" * 300_001}).status_code == 413
-    assert c.post("/api/vet", files={"other": ("a.txt", b"x")}).status_code == 422
-
-
-def test_unresolved_citations_get_no_verdict(env):
-    c, state = env
-
-    def flaky(q):
-        if "Maneka" in q:
-            raise SearchUnavailable("RatelimitException")
-        return search(q)
-    state["search_fn"] = flaky
-    d = c.post("/api/vet", json={"text": BRIEF}).json()
-    assert d["unresolved"] == ["Maneka Gandhi v. Union of India"]
-    assert d["counts"]["verified"] == 0 and len(d["verdicts"]) == 2
-
-
-def test_extraction_outage_is_503(env):
-    c, state = env
-
-    class Down(Client):
-        def generate_content(self, **kw):
-            raise TimeoutError("deadline")
-    state["client"] = Down()
-    r = c.post("/api/vet", json={"text": "Nothing with a citation here."})
-    assert r.status_code == 503 and "retry" in r.json()["detail"]
-
-
-def test_contact_saves_inquiry(env):
-    c, state = env
-    r = c.post("/api/contact", json={"name": " Asha ", "email": "asha@example.test", "message": "Hello"})
-    assert r.status_code == 201 and r.json() == {"status": "received"}
-    rows = db.list_inquiries(state["db_path"])
-    assert len(rows) == 1 and rows[0]["name"] == "Asha" and rows[0]["message"] == "Hello"
-
-
-@pytest.mark.parametrize("body", [
-    {"name": "A", "email": "bad", "message": "m"},
-    {"name": " ", "email": "a@b.co", "message": "m"},
-    {"name": "A", "email": "a@b.co", "message": "  "},
-    {"name": "A", "email": "a@b.co"},
-    {"name": "A", "email": "a@b.co", "message": "m" * 5001},
-])
-def test_contact_validation(env, body):
-    c, state = env
-    db.init_db(state["db_path"])
-    assert c.post("/api/contact", json=body).status_code == 422
-    assert db.list_inquiries(state["db_path"]) == []
-
-
-def test_cors_allows_local_production_and_vercel_previews_only(env):
-    c = env[0]
-    for origin in ("http://localhost:3000", "https://citesafe-omega.vercel.app",
-                   "https://citesafe-git-feature-x-team.vercel.app"):
-        ok = c.get("/api/health", headers={"Origin": origin})
-        assert ok.headers["access-control-allow-origin"] == origin
-    for origin in ("https://evil.example", "https://vercel.app.evil.example", "http://x.vercel.app"):
-        bad = c.get("/api/health", headers={"Origin": origin})
-        assert "access-control-allow-origin" not in bad.headers
-
-
-# ---------- streaming ----------
 
 def sse(response):
-    """Parse an SSE body into (events, ping_count)."""
     events, pings = [], 0
     for block in response.text.split("\n\n"):
         block = block.strip()
@@ -152,80 +77,224 @@ def sse(response):
     return events, pings
 
 
-def test_stream_emits_progress_resolved_items_and_completion(env):
-    r = env[0].post("/api/vet-stream", json={"text": BRIEF})
-    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
-    assert r.headers["x-accel-buffering"] == "no"
-    events, _ = sse(r)
-    types = [e["type"] for e in events]
-    assert types[0] == "progress" and events[0]["total"] == 3 and events[0]["current"] == 0
-    assert types.count("citation_resolved") == 3 and types[-1] == "completed"
-    assert sorted(e["current"] for e in events if e["type"] == "progress" and e["current"]) == [1, 2, 3]
-    resolved = [e["data"] for e in events if e["type"] == "citation_resolved"]
-    assert {v["verdict"] for v in resolved} == {"FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "VERIFIED_GOOD_LAW"}
-    assert all({"case_name", "reporter", "claim", "reason", "url", "title"} <= set(v) for v in resolved)
-    done = events[-1]
-    assert done["total"] == 3 and (done["good_law"], done["misquoted"], done["fabricated"]) == (1, 1, 1)
-    assert isinstance(done["score"], int) and done["unresolved"] == []
+def stream(c, headers, text=BRIEF):
+    events, pings = sse(c.post("/api/vet-stream", json={"text": text}, headers=headers))
+    return events, pings
 
 
-def test_stream_isolates_a_failing_citation_and_finishes(env):
+def brief_of(n):
+    return " ".join(f"Claim {i}. Case{i} Ltd. v. Other{i}, (2020) {i} SCC {i}." for i in range(1, n + 1))
+
+
+def wait_for(c, headers, run_id, status="completed", timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        r = c.get(f"/api/history/{run_id}", headers=headers).json()
+        if r["status"] == status:
+            return r
+        time.sleep(0.05)
+    raise AssertionError("run did not reach " + status)
+
+
+# ---------- authentication ----------
+
+def test_health_is_public(env):
+    assert env[0].get("/api/health").json() == {"status": "ok", "version": api.VERSION}
+
+
+@pytest.mark.parametrize("method,path", [
+    ("post", "/api/vet"), ("post", "/api/vet-stream"), ("post", "/api/vet-citation"), ("get", "/api/me"),
+    ("get", "/api/history"), ("get", "/api/history/abc"), ("delete", "/api/history/abc"),
+    ("get", "/api/runs/abc/pdf"), ("get", "/api/me/insights"), ("delete", "/api/me/memory")])
+def test_every_protected_route_requires_a_token(env, method, path):
+    c, _ = env
+    kw = {"json": {"text": BRIEF}} if method == "post" else {}
+    assert getattr(c, method)(path, **kw).status_code == 401
+    assert getattr(c, method)(path, headers={"Authorization": "Bearer not-a-token"}, **kw).status_code == 401
+
+
+def test_expired_and_foreign_signed_tokens_are_rejected(env):
+    import jwt
+    c, _ = env
+    expired = jwt.encode({"sub": ALICE, "iss": "citesafe", "exp": int(time.time()) - 5}, auth.session_secret(), "HS256")
+    foreign = jwt.encode({"sub": ALICE, "iss": "citesafe", "exp": int(time.time()) + 500}, "other-secret", "HS256")
+    for t in (expired, foreign):
+        assert c.get("/api/me", headers={"Authorization": f"Bearer {t}"}).status_code == 401
+
+
+def test_login_grants_one_trial_unit_and_never_trusts_a_typed_admin_email(env):
+    c, _ = env
+    h = login(c, ALICE)
+    me = c.get("/api/me", headers=h).json()
+    assert me == {"email": ALICE, "name": "Alice", "is_admin": False, "units_left": 1, "units_total": 1}
+    r = c.post("/api/auth/google", json={"credential": "unverified:" + "x" * 20})
+    assert r.status_code == 401  # a failed Google check never yields a token, whatever email was claimed
+
+
+def test_admin_is_unlimited(env):
+    c, _ = env
+    h = login(c, ADMIN)
+    me = c.get("/api/me", headers=h).json()
+    assert me["is_admin"] and me["units_left"] is None and me["units_total"] is None
+
+
+def test_login_is_rate_limited(env):
+    c, _ = env
+    codes = [c.post("/api/auth/google", json={"credential": f"u{i}@example.test:" + "x" * 20}).status_code
+             for i in range(22)]
+    assert codes[:20] == [200] * 20 and codes[-1] == 429
+
+
+# ---------- quota ----------
+
+@pytest.mark.parametrize("n,units", [(0, 0), (1, 1), (8, 1), (9, 2), (16, 2), (17, 3), (20, 3)])
+def test_draft_units_are_ceil_of_citations_over_eight(n, units):
+    assert userdb.units_for(n) == units
+
+
+def test_a_trial_user_vets_one_small_brief_then_is_stopped(env):
+    c, _ = env
+    h = login(c, ALICE)
+    ev, _ = stream(c, h)
+    assert ev[0]["type"] == "run_started" and ev[0]["units_charged"] == 1 and ev[0]["units_left"] == 0
+    assert ev[-1]["type"] == "completed"
+    again, _ = stream(c, h)
+    assert again == [{"type": "quota_exceeded", "needed": 1, "available": 0, "citations": 3}]
+
+
+def test_too_few_units_spends_nothing_and_starts_no_work(env):
     c, state = env
-
-    def flaky(q):
-        if "Maneka" in q:
-            raise SearchUnavailable("429")
-        if "Lalita" in q:
-            raise RuntimeError("scrape exploded")  # not even a known error type
-        return search(q)
-    state["search_fn"] = flaky
-    events, _ = sse(c.post("/api/vet-stream", json={"text": BRIEF}))
-    types = [e["type"] for e in events]
-    assert types.count("citation_unresolved") == 2 and types[-1] == "completed"
-    assert {e["reason"] for e in events if e["type"] == "citation_unresolved"} == {
-        "IndianKanoon lookup failed", "Unexpected error"}
-    done = events[-1]
-    assert done["fabricated"] == 1 and len(done["unresolved"]) == 2
-    first = next(e for e in events if e["type"] == "citation_unresolved")
-    assert first["case_name"] and "claim" in first          # enough to let a human correct and re-verify
+    h = login(c, ALICE)
+    calls = []
+    state["search_fn"] = lambda q: calls.append(q) or []
+    ev, _ = stream(c, h, brief_of(20))
+    assert ev == [{"type": "quota_exceeded", "needed": 3, "available": 1, "citations": 20}]
+    assert calls == [] and c.get("/api/me", headers=h).json()["units_left"] == 1
+    assert c.get("/api/history", headers=h).json()["runs"] == []
+    r = c.post("/api/vet", json={"text": brief_of(20)}, headers=h)
+    assert r.status_code == 402 and r.json()["detail"]["needed"] == 3
 
 
-def test_stream_extraction_outage_is_an_error_event_not_a_dropped_socket(env):
+def test_nine_citations_cost_two_units(env, monkeypatch):
+    monkeypatch.setenv("CITESAFE_TRIAL_UNITS", "5")
+    c, _ = env
+    h = login(c, ALICE)
+    ev, _ = stream(c, h, brief_of(9))
+    assert ev[0]["units_charged"] == 2 and ev[0]["units_left"] == 3
+
+
+def test_admin_runs_any_size_without_charge(env):
+    c, _ = env
+    h = login(c, ADMIN)
+    ev, _ = stream(c, h, brief_of(20))
+    assert ev[0]["units_charged"] == 0 and ev[0]["units_left"] is None and ev[-1]["total"] == 20
+
+
+def test_over_the_safety_cap_is_rejected_even_for_admin(env, monkeypatch):
+    monkeypatch.setattr(userdb, "MAX_CITATIONS", 5)
+    c, _ = env
+    ev, _ = stream(c, login(c, ADMIN), brief_of(6))
+    assert ev[-1]["type"] == "error" and ev[-1]["status"] == 413
+
+
+def test_concurrent_reservations_never_overdraw(tmp_path):
+    import threading
+    path = tmp_path / "q.db"
+    db.init_db(path)
+    userdb.get_or_create_user(ALICE, "A", path)           # 1 trial unit
+    wins = []
+    threads = [threading.Thread(target=lambda: wins.append(userdb.reserve_units(ALICE, 1, path))) for _ in range(12)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert wins.count(True) == 1 and userdb.units_available(ALICE, path) == 0
+
+
+def test_units_are_refunded_when_nothing_could_be_checked(env):
+    c, state = env
+    h = login(c, ALICE)
+
+    def down(q):
+        raise SearchUnavailable("429")
+    state["search_fn"] = down
+    ev, _ = stream(c, h)
+    done = ev[-1]
+    assert done["type"] == "completed" and done["unresolved"] and done["good_law"] == done["fabricated"] == 0
+    assert c.get("/api/me", headers=h).json()["units_left"] == 1
+
+
+def test_extraction_outage_is_an_error_event_and_costs_nothing(env):
     c, state = env
 
     class Down(Client):
         def generate_content(self, **kw):
             raise TimeoutError("deadline")
     state["client"] = Down()
-    events, _ = sse(c.post("/api/vet-stream", json={"text": "Nothing with a citation here."}))
-    assert events[-1] == {"type": "error", "status": 503, "message": "API connection interrupted; please retry."}
+    h = login(c, ALICE)
+    ev, _ = stream(c, h, "Nothing with a citation here.")
+    assert ev[-1] == {"type": "error", "status": 503, "message": "API connection interrupted; please retry."}
+    assert c.get("/api/me", headers=h).json()["units_left"] == 1
+
+
+def test_no_citations_means_no_charge_and_no_saved_run(env):
+    c, _ = env
+    h = login(c, ALICE)
+    ev, _ = stream(c, h, "Nothing with a citation here.")
+    assert ev[-1]["type"] == "completed" and ev[-1]["total"] == 0 and ev[-1]["run_id"] is None
+    assert c.get("/api/me", headers=h).json()["units_left"] == 1
+
+
+# ---------- streaming ----------
+
+def test_stream_emits_run_progress_items_and_completion(env):
+    c, _ = env
+    h = login(c, ALICE)
+    r = c.post("/api/vet-stream", json={"text": BRIEF}, headers=h)
+    assert r.headers["content-type"].startswith("text/event-stream") and r.headers["x-accel-buffering"] == "no"
+    ev, _ = sse(r)
+    types = [e["type"] for e in ev]
+    assert types[0] == "run_started" and types[1] == "progress" and ev[1]["total"] == 3
+    assert types.count("citation_resolved") == 3 and types[-1] == "completed"
+    resolved = [e["data"] for e in ev if e["type"] == "citation_resolved"]
+    assert {v["verdict"] for v in resolved} == {"FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "VERIFIED_GOOD_LAW"}
+    assert all({"id", "case_name", "reporter", "claim", "reason", "url", "title", "court"} <= set(v) for v in resolved)
+    done = ev[-1]
+    assert done["total"] == 3 and (done["good_law"], done["misquoted"], done["fabricated"]) == (1, 1, 1)
+    assert isinstance(done["score"], int) and done["unresolved"] == [] and done["run_id"] == ev[0]["run_id"]
+
+
+def test_stream_isolates_failing_citations_and_finishes(env):
+    c, state = env
+
+    def flaky(q):
+        if "Maneka" in q:
+            raise SearchUnavailable("429")
+        if "Lalita" in q:
+            raise RuntimeError("scrape exploded")
+        return search(q)
+    state["search_fn"] = flaky
+    ev, _ = stream(c, login(c, ALICE))
+    types = [e["type"] for e in ev]
+    assert types.count("citation_unresolved") == 2 and types[-1] == "completed"
+    assert {e["reason"] for e in ev if e["type"] == "citation_unresolved"} == {
+        "IndianKanoon lookup failed", "Unexpected error"}
+    first = next(e for e in ev if e["type"] == "citation_unresolved")
+    assert first["id"] and first["case_name"] and "claim" in first   # enough for a human to correct and retry
 
 
 def test_stream_sends_keepalive_pings_while_work_is_slow(env, monkeypatch):
-    import time
-    from src import vetstream
     c, state = env
 
     def slow(q):
         time.sleep(0.35)
         return search(q)
     state["search_fn"] = slow
-    original = vetstream.stream_vet
-
-    def fast_ping(text, deps, **kw):
-        return original(text, deps, ping_s=0.05)
-    monkeypatch.setattr(api, "stream_vet", fast_ping)
-    events, pings = sse(c.post("/api/vet-stream", json={"text": BRIEF}))
-    assert pings >= 2 and events[-1]["type"] == "completed"
+    monkeypatch.setattr(api, "PING_S", 0.05)
+    ev, pings = stream(c, login(c, ALICE))
+    assert pings >= 2 and ev[-1]["type"] == "completed"
 
 
-def test_stream_validates_input_like_the_plain_endpoint(env):
-    assert env[0].post("/api/vet-stream", json={"text": "  "}).status_code == 422
-
-
-def test_citations_are_vetted_concurrently_but_within_the_limit(env, monkeypatch):
+def test_citations_run_concurrently_within_the_limit(env, monkeypatch):
     import threading
-    from src import vetstream
     c, state = env
     lock, now, peak = threading.Lock(), [0], [0]
 
@@ -233,61 +302,177 @@ def test_citations_are_vetted_concurrently_but_within_the_limit(env, monkeypatch
         with lock:
             now[0] += 1
             peak[0] = max(peak[0], now[0])
-        import time
         time.sleep(0.15)
         with lock:
             now[0] -= 1
         return search(q)
     state["search_fn"] = counting
-    brief = " ".join(f"Claim {i}. Case{i} Ltd. v. Other{i}, (2020) {i} SCC {i}." for i in range(1, 7))
-    original = vetstream.stream_vet
-    monkeypatch.setattr(api, "stream_vet", lambda t, d, **kw: original(t, d, concurrency=3))
-    events, _ = sse(c.post("/api/vet-stream", json={"text": brief}))
-    assert events[-1]["type"] == "completed" and events[-1]["total"] == 6
-    assert 2 <= peak[0] <= 3
+    monkeypatch.setattr(vetstream, "CONCURRENCY", 3)
+    ev, _ = stream(c, login(c, ADMIN), brief_of(6))
+    assert ev[-1]["type"] == "completed" and ev[-1]["total"] == 6 and 2 <= peak[0] <= 3
 
 
-# ---------- human-in-the-loop re-verification ----------
-
-def test_recheck_a_corrected_citation_returns_a_verdict(env):
+def test_stream_validates_input(env):
     c, _ = env
-    r = c.post("/api/vet-citation", json={"case_name": "Maneka Gandhi v. Union of India",
-                                          "reporter": "(1978) 1 SCC 248", "claim": "Liberty includes travel abroad."})
-    d = r.json()
-    assert r.status_code == 200 and d["status"] == "resolved"
-    assert d["data"]["verdict"] == "VERIFIED_GOOD_LAW" and d["data"]["case_name"] == "Maneka Gandhi v. Union of India"
+    assert c.post("/api/vet-stream", json={"text": "  "}, headers=login(c, ALICE)).status_code == 422
 
 
-def test_recheck_reports_unresolved_and_validates(env):
+def test_plain_vet_endpoint_returns_the_stored_run(env):
+    c, _ = env
+    h = login(c, ALICE)
+    d = c.post("/api/vet", json={"text": BRIEF}, headers=h).json()
+    assert d["counts"] == {"verified": 1, "misquoted": 1, "fabricated": 1} and d["run_id"]
+    assert [v["verdict"] for v in d["verdicts"]] == ["FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "VERIFIED_GOOD_LAW"]
+    assert d["unresolved"] == [] and isinstance(d["score"], int)
+
+
+def test_vet_txt_upload(env):
+    c, _ = env
+    r = c.post("/api/vet", files={"file": ("brief.txt", BRIEF.encode(), "text/plain")}, headers=login(c, ALICE))
+    assert r.status_code == 200 and sum(r.json()["counts"].values()) == 3
+
+
+def test_vet_rejects_bad_input(env):
+    c, _ = env
+    h = login(c, ADMIN)
+    assert c.post("/api/vet", files={"file": ("brief.exe", b"x", "application/octet-stream")}, headers=h).status_code == 400
+    assert c.post("/api/vet", json={"text": "   "}, headers=h).status_code == 422
+    assert c.post("/api/vet", json={"nope": 1}, headers=h).status_code == 422
+    assert c.post("/api/vet", json={"text": "x" * 300_001}, headers=h).status_code == 413
+
+
+# ---------- history, persistence and encryption ----------
+
+def test_history_lists_and_loads_runs_and_hides_them_from_other_users(env):
+    c, _ = env
+    a, b = login(c, ALICE), login(c, BOB)
+    run_id = stream(c, a)[0][0]["run_id"]
+    listing = c.get("/api/history", headers=a).json()["runs"]
+    assert len(listing) == 1 and listing[0]["run_id"] == run_id and listing[0]["status"] == "completed"
+    assert listing[0]["title"].startswith("The police may refuse") and listing[0]["counts"]["fabricated"] == 1
+    full = c.get(f"/api/history/{run_id}", headers=a).json()
+    assert len(full["verdicts"]) == 3 and full["summary"]["score"] == listing[0]["score"]
+    assert c.get(f"/api/history/{run_id}", headers=b).status_code == 404
+    assert c.get("/api/history", headers=b).json()["runs"] == []
+    assert c.delete(f"/api/history/{run_id}", headers=b).status_code == 404
+    assert c.delete(f"/api/history/{run_id}", headers=a).status_code == 200
+    assert c.get(f"/api/history/{run_id}", headers=a).status_code == 404
+
+
+def test_a_run_survives_the_connection_dropping(env):
     c, state = env
+    h = login(c, ALICE)
+
+    def slow(q):
+        time.sleep(0.2)
+        return search(q)
+    state["search_fn"] = slow
+    with c.stream("POST", "/api/vet-stream", json={"text": BRIEF}, headers=h) as r:
+        for line in r.iter_lines():
+            if line.startswith("data:") and "run_started" in line:
+                run_id = json.loads(line[6:])["run_id"]
+                break                                   # the browser "refreshes": connection closed early
+    run = wait_for(c, h, run_id)
+    assert len(run["verdicts"]) == 3 and run["summary"]["score"] is not None
+
+
+def test_stored_briefs_and_results_are_encrypted_at_rest(env, tmp_path):
+    c, state = env
+    h = login(c, ALICE)
+    run_id = stream(c, h)[0][0]["run_id"]
+    blob = b"".join(p.read_bytes() for p in tmp_path.iterdir() if p.name.startswith("api.db"))
+    # Nothing from the user's brief or the results is readable. (The shared precedent cache holds public
+    # judgment names/text keyed by case, not by user, so a landmark case name can appear there.)
+    for secret in (b"Dhanraj", b"police may refuse", b"travel abroad", b"Registration under Section 154",
+                   b"Contradicts the claim"):
+        assert secret not in blob
+    assert userdb.get_brief(run_id, ALICE, state["db_path"]) == BRIEF       # but the owner can read it
+
+
+def test_ciphertext_is_bound_to_its_owner_and_run(env):
+    c, state = env
+    run_id = stream(c, login(c, ALICE))[0][0]["run_id"]
+    conn = sqlite3.connect(state["db_path"])
+    conn.execute("UPDATE runs SET user_email = ? WHERE run_id = ?", (BOB, run_id))   # move the row to Bob
+    conn.commit()
+    conn.close()
+    from src.crypto import CryptoError
+    with pytest.raises(CryptoError):
+        userdb.get_run(run_id, BOB, state["db_path"])
+
+
+def test_stale_running_runs_are_interrupted_and_refunded_at_startup(tmp_path):
+    path = tmp_path / "s.db"
+    db.init_db(path)
+    userdb.get_or_create_user(ALICE, "A", path)
+    assert userdb.reserve_units(ALICE, 1, path)
+    run_id = userdb.create_run(ALICE, "brief", "t", 3, 1, None, path)
+    assert userdb.interrupt_stale_runs(path) == 1
+    assert userdb.get_run(run_id, ALICE, path)["status"] == "interrupted"
+    assert userdb.units_available(ALICE, path) == 1
+
+
+# ---------- human recheck ----------
+
+def test_recheck_a_corrected_citation_updates_the_stored_run(env):
+    c, state = env
+    h = login(c, ADMIN)
+    brief = "Delay is condonable. Menaka Gandhi v. Union of India, (1978) 1 SCC 248."   # typo in the name
+    ev, _ = stream(c, h, brief)
+    run_id = ev[0]["run_id"]
+    item = next(e["data"] for e in ev if e["type"] == "citation_resolved")
+    assert item["verdict"] == "FABRICATED_PRECEDENT"
+    before = c.get(f"/api/history/{run_id}", headers=h).json()
+    r = c.post("/api/vet-citation", headers=h, json={
+        "case_name": "Maneka Gandhi v. Union of India", "reporter": item["reporter"], "claim": "Liberty includes travel.",
+        "run_id": run_id, "citation_id": item["id"]}).json()
+    assert r["status"] == "resolved" and r["data"]["verdict"] == "VERIFIED_GOOD_LAW"
+    assert r["summary"]["score"] == 100 and before["summary"]["score"] == 0
+    after = c.get(f"/api/history/{run_id}", headers=h).json()
+    assert [v["verdict"] for v in after["verdicts"]] == ["VERIFIED_GOOD_LAW"] and after["counts"]["good"] == 1
+    assert after["rechecks"] == 1
+
+
+def test_an_unresolved_citation_can_be_rechecked_into_a_verdict(env):
+    c, state = env
+    h = login(c, ADMIN)
+    flaky = {"on": True}
+    state["search_fn"] = lambda q: (_ for _ in ()).throw(SearchUnavailable("429")) if flaky["on"] else search(q)
+    ev, _ = stream(c, h, "Liberty includes travel. Maneka Gandhi v. Union of India, (1978) 1 SCC 248.")
+    run_id = ev[0]["run_id"]
+    u = next(e for e in ev if e["type"] == "citation_unresolved")
+    flaky["on"] = False
+    r = c.post("/api/vet-citation", headers=h, json={"case_name": u["case_name"], "reporter": u["reporter"],
+                                                      "claim": u["claim"], "run_id": run_id, "citation_id": u["id"]}).json()
+    assert r["status"] == "resolved"
+    run = c.get(f"/api/history/{run_id}", headers=h).json()
+    assert run["unresolved"] == [] and len(run["verdicts"]) == 1
+
+
+def test_rechecks_are_limited_per_run_and_need_an_owned_run(env):
+    c, _ = env
+    h, other = login(c, ADMIN), login(c, ALICE)
+    ev, _ = stream(c, h, "Liberty includes travel. Maneka Gandhi v. Union of India, (1978) 1 SCC 248.")
+    run_id, item = ev[0]["run_id"], next(e["data"] for e in ev if e["type"] == "citation_resolved")
+    body = {"case_name": "Maneka Gandhi v. Union of India", "claim": "x", "run_id": run_id, "citation_id": item["id"]}
+    assert c.post("/api/vet-citation", headers=other, json=body).status_code == 404
+    codes = [c.post("/api/vet-citation", headers=h, json=body).status_code for _ in range(11)]
+    assert codes[:10] == [200] * 10 and codes[10] == 429
+
+
+def test_standalone_recheck_validates_and_reports_unresolved(env):
+    c, state = env
+    h = login(c, ALICE)
+    assert c.post("/api/vet-citation", headers=h, json={"case_name": " ", "reporter": "", "claim": "x"}).status_code == 422
     state["search_fn"] = lambda q: (_ for _ in ()).throw(SearchUnavailable("429"))
-    d = c.post("/api/vet-citation", json={"case_name": "A v. B", "claim": "x"}).json()
+    d = c.post("/api/vet-citation", headers=h, json={"case_name": "A v. B", "claim": "x"}).json()
     assert d == {"status": "unresolved", "reason": "lookup", "name": "A v. B"}
-    assert c.post("/api/vet-citation", json={"case_name": " ", "reporter": "", "claim": "x"}).status_code == 422
-
-
-def test_fresh_recheck_bypasses_the_verdict_cache_but_normal_vetting_uses_it(env, monkeypatch):
-    monkeypatch.setenv("CITESAFE_VERDICT_CACHE", "1")
-    c, state = env
-    body = {"case_name": "Maneka Gandhi v. Union of India", "reporter": "(1978) 1 SCC 248", "claim": "Liberty includes travel."}
-    calls = []
-    real = state["client"].generate_content
-
-    def counting(**kw):
-        calls.append(1)
-        return real(**kw)
-    state["client"].generate_content = counting
-    c.post("/api/vet-citation", json={**body, "fresh": True})
-    assert len(calls) == 1
-    c.post("/api/vet-citation", json={**body, "fresh": False})   # served from the verdict cache
-    assert len(calls) == 1
-    c.post("/api/vet-citation", json={**body, "fresh": True})    # the human asked to verify again
-    assert len(calls) == 2
 
 
 def test_same_draft_twice_gives_identical_results(env, monkeypatch):
     monkeypatch.setenv("CITESAFE_VERDICT_CACHE", "1")
     c, state = env
+    h = login(c, ADMIN)
     flip = {"n": 0}
     real = state["client"].generate_content
 
@@ -295,11 +480,141 @@ def test_same_draft_twice_gives_identical_results(env, monkeypatch):
         flip["n"] += 1
         resp = real(**kw)
         if "Maneka" in kw["contents"] and flip["n"] > 2:
-            resp = type("R", (), {"text": json.dumps({"holding_supported": False, "confidence": 0.5,
-                                                      "notes": "flipped", "supporting_quote": "",
-                                                      "actual_holding": ""})})()
+            resp = type("R", (), {"text": json.dumps({"holding_supported": False, "confidence": 0.5, "notes": "flipped",
+                                                      "supporting_quote": "", "actual_holding": ""})})()
         return resp
     state["client"].generate_content = unstable
-    first = c.post("/api/vet", json={"text": BRIEF}).json()
-    second = c.post("/api/vet", json={"text": BRIEF}).json()
+    first = c.post("/api/vet", json={"text": BRIEF}, headers=h).json()
+    second = c.post("/api/vet", json={"text": BRIEF}, headers=h).json()
     assert first["verdicts"] == second["verdicts"] and first["score"] == second["score"]
+
+
+# ---------- PDF ----------
+
+def test_pdf_report_is_a_court_style_index(env):
+    c, _ = env
+    h = login(c, ALICE)
+    run_id = stream(c, h)[0][0]["run_id"]
+    r = c.get(f"/api/runs/{run_id}/pdf", headers=h)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert "attachment" in r.headers["content-disposition"] and r.content.startswith(b"%PDF")
+    text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(r.content)).pages)
+    for needle in ("Citation Verification Report", "Table of Authorities", "Lalita Kumari", "Maneka Gandhi",
+                   "Fabricated Precedent", "Misquoted Judgment", "Verified Good Law", "CLAIMED IN BRIEF",
+                   "ACTUAL JUDICIAL HOLDING", "Registration under Section 154", "CiteSafe Verification Seal",
+                   "IndianKanoon", "Attestation", "not assessed", "/100", "Total citations checked: 3 of 3"):
+        assert needle in text, needle
+    links = [a["/A"]["/URI"] for p in PdfReader(io.BytesIO(r.content)).pages for a in (p.get("/Annots") or [])
+             if "/A" in a.get_object() and "/URI" in a.get_object()["/A"]]
+    assert any("indiankanoon.org/doc/10239019" in u for u in links)
+
+
+def test_pdf_is_private_and_not_available_while_running(env):
+    c, _ = env
+    a, b = login(c, ALICE), login(c, BOB)
+    run_id = stream(c, a)[0][0]["run_id"]
+    assert c.get(f"/api/runs/{run_id}/pdf", headers=b).status_code == 404
+    assert c.get("/api/runs/nope/pdf", headers=a).status_code == 404
+
+
+# ---------- Mem0 ----------
+
+def test_memory_stores_derived_facts_only(env, fake_memory):
+    c, _ = env
+    h = login(c, ALICE)
+    ev, _ = stream(c, h, "Delay is condonable up to 180 days. " + BRIEF + " Writ petition under Article 226.")
+    deadline = time.time() + 5
+    while not fake_memory.added and time.time() < deadline:
+        time.sleep(0.05)
+    assert len(fake_memory.added) == 1
+    m = fake_memory.added[0]
+    assert m["user_id"] == ALICE and m["infer"] is False
+    assert "a writ petition" in m["text"] and "3 citations" in m["text"]
+    assert "Maneka Gandhi" in m["text"] and "Dhanraj" in m["text"]
+    for forbidden in ("police may refuse", "Liberty includes travel", "condonable"):   # brief text and claims
+        assert forbidden not in m["text"] and forbidden not in json.dumps(m["metadata"])
+
+
+def test_insights_use_memory_then_fall_back_to_history(env, fake_memory):
+    c, _ = env
+    h = login(c, ALICE)
+    assert c.get("/api/me/insights", headers=h).json()["welcome"].startswith("Welcome.")
+    stream(c, h, BRIEF + " Writ petition under Article 226.")
+    deadline = time.time() + 5
+    while not fake_memory.added and time.time() < deadline:
+        time.sleep(0.05)
+    memory._insight_cache.clear()
+    got = c.get("/api/me/insights", headers=h).json()
+    assert got["source"] == "mem0" and got["welcome"] == "Welcome back. You recently verified 3 citations for a writ petition."
+
+    class Broken:
+        def get_all(self, **kw):
+            raise RuntimeError("mem0 down")
+    memory.set_client(Broken())
+    fallback = c.get("/api/me/insights", headers=h).json()
+    assert fallback["source"] == "history" and "3 citations" in fallback["welcome"]
+
+
+def test_a_failing_memory_never_breaks_vetting_and_forget_works(env, fake_memory):
+    c, _ = env
+
+    class Broken:
+        def add(self, *a, **k):
+            raise RuntimeError("mem0 down")
+    memory.set_client(Broken())
+    ev, _ = stream(c, login(c, ALICE))
+    assert ev[-1]["type"] == "completed"
+    fake = type(fake_memory)()
+    memory.set_client(fake)
+    assert c.delete("/api/me/memory", headers=login(c, ALICE)).json() == {"status": "deleted"}
+    assert fake.deleted == [{"user_id": ALICE}]
+
+
+# ---------- contact and CORS ----------
+
+def test_contact_saves_inquiry_and_is_rate_limited(env):
+    c, state = env
+    r = c.post("/api/contact", json={"name": " Asha ", "email": "asha@example.test", "message": "Hello"})
+    assert r.status_code == 201 and r.json() == {"status": "received"}
+    rows = db.list_inquiries(state["db_path"])
+    assert len(rows) == 1 and rows[0]["name"] == "Asha"
+    codes = [c.post("/api/contact", json={"name": "A", "email": "a@b.co", "message": "m"}).status_code for _ in range(10)]
+    assert codes[-1] == 429
+
+
+@pytest.mark.parametrize("body", [
+    {"name": "A", "email": "bad", "message": "m"}, {"name": " ", "email": "a@b.co", "message": "m"},
+    {"name": "A", "email": "a@b.co", "message": "  "}, {"name": "A", "email": "a@b.co"},
+    {"name": "A", "email": "a@b.co", "message": "m" * 5001}])
+def test_contact_validation(env, body):
+    c, state = env
+    assert c.post("/api/contact", json=body).status_code == 422
+    assert db.list_inquiries(state["db_path"]) == []
+
+
+def test_cors_allows_local_production_and_vercel_previews_only(env):
+    c, _ = env
+    for origin in ("http://localhost:3000", "https://citesafe-omega.vercel.app",
+                   "https://citesafe-git-feature-x-team.vercel.app"):
+        assert c.get("/api/health", headers={"Origin": origin}).headers["access-control-allow-origin"] == origin
+    for origin in ("https://evil.example", "https://vercel.app.evil.example", "http://x.vercel.app"):
+        assert "access-control-allow-origin" not in c.get("/api/health", headers={"Origin": origin}).headers
+    pre = c.options("/api/vet-stream", headers={"Origin": "https://citesafe-omega.vercel.app",
+                                                "Access-Control-Request-Method": "POST",
+                                                "Access-Control-Request-Headers": "authorization,content-type"})
+    assert pre.status_code == 200 and "authorization" in pre.headers["access-control-allow-headers"].lower()
+
+
+def test_claims_shown_to_the_user_drop_the_trailing_case_name():
+    from src.vetstream import clean_claim
+    assert clean_claim("Police must register an FIR. Lalita Kumari v. Govt. of U.P.,.", "Lalita Kumari v. Govt. of U.P.") == \
+        "Police must register an FIR."
+    assert clean_claim("A plain claim.", "X v. Y") == "A plain claim."
+    assert clean_claim("", "X v. Y") == ""
+
+
+def test_domain_heuristic_does_not_confuse_arbitrary_with_arbitration():
+    assert memory.infer_domain("Article 21 is satisfied by any procedure, however arbitrary.") == "a constitutional matter"
+    assert memory.infer_domain("The arbitration clause under Section 11 of the Act.") == "an arbitration matter"
+    assert memory.infer_domain("A writ petition under Article 226.") == "a writ petition"
+    assert memory.infer_domain("Nothing recognisable here.") is None

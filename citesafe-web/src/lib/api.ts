@@ -1,4 +1,4 @@
-import type { RecheckResponse, RecheckValues, VetEvent, VetResponse } from "./types";
+import type { Insights, RecheckResponse, RecheckValues, Run, User, VetEvent } from "./types";
 
 /** The first http(s) URL in the setting: survives a Markdown link like "[https://x](https://x)" pasted into env. */
 export function cleanBaseUrl(raw: string | undefined): string {
@@ -8,51 +8,64 @@ export function cleanBaseUrl(raw: string | undefined): string {
 
 export const API_URL = cleanBaseUrl(process.env.NEXT_PUBLIC_API_URL);
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  status?: number;
+  data?: unknown;
+  constructor(message: string, status?: number, data?: unknown) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+const UNREACHABLE = "Cannot reach the CiteSafe API. Check that the backend is running and try again.";
+
+function headers(token?: string | null, json = false): Record<string, string> {
+  const h: Record<string, string> = {};
+  if (json) h["Content-Type"] = "application/json";
+  if (token) h["Authorization"] = `Bearer ${token}`;
+  return h;
+}
+
+async function errorFrom(res: Response): Promise<ApiError> {
+  let detail: unknown = null;
+  try {
+    detail = (await res.json()).detail;
+  } catch {
+    /* not JSON */
+  }
+  if (res.status === 503) return new ApiError("API connection interrupted; please retry.", 503);
+  if (res.status === 401) return new ApiError(typeof detail === "string" ? detail : "Please sign in again.", 401);
+  const message = typeof detail === "string" ? detail : res.status === 404 ? "Not found." : `Request failed (${res.status}).`;
+  return new ApiError(message, res.status, detail);
+}
+
+async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, init);
+    res = await fetch(`${API_URL}${path}`, { ...init, headers: { ...headers(token), ...(init.headers as object) } });
   } catch {
-    throw new ApiError("Cannot reach the CiteSafe API. Check that the backend is running and try again.");
+    throw new ApiError(UNREACHABLE);
   }
-  if (!res.ok) {
-    if (res.status === 503) throw new ApiError("API connection interrupted; please retry.");
-    let detail = "";
-    try {
-      const body = await res.json();
-      detail = typeof body.detail === "string" ? body.detail : "Please check your input.";
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(detail || `Request failed (${res.status}).`);
-  }
+  if (!res.ok) throw await errorFrom(res);
   return (await res.json()) as T;
 }
 
-/** Vet pasted text (JSON) or an uploaded PDF/DOCX/TXT (multipart). A file wins over text. */
-export function vet(input: { text: string; file: File | null }): Promise<VetResponse> {
-  if (input.file) {
-    const form = new FormData();
-    form.append("file", input.file);
-    return request<VetResponse>("/api/vet", { method: "POST", body: form });
-  }
-  return request<VetResponse>("/api/vet", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: input.text }),
-  });
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+// ---------- auth ----------
+
+export function loginWithGoogle(credential: string): Promise<{ token: string; user: User }> {
+  return request("/api/auth/google", jsonInit("POST", { credential }));
 }
 
-export function contact(body: { name: string; email: string; message: string }) {
-  return request<{ status: string }>("/api/contact", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-const UNREACHABLE = "Cannot reach the CiteSafe API. Check that the backend is running and try again.";
+export const getMe = (token: string) => request<User>("/api/me", {}, token);
+
+// ---------- vetting ----------
 
 /** Parse one SSE block ("data: {...}"); comments (": ping") and malformed blocks give null. */
 export function parseSseBlock(block: string): VetEvent | null {
@@ -70,17 +83,26 @@ export function parseSseBlock(block: string): VetEvent | null {
   }
   if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) return null;
   const type = (parsed as { type: unknown }).type;
-  const known = ["progress", "citation_resolved", "citation_unresolved", "completed", "error"];
+  const known = [
+    "run_started",
+    "progress",
+    "citation_resolved",
+    "citation_unresolved",
+    "completed",
+    "quota_exceeded",
+    "error",
+  ];
   return typeof type === "string" && known.includes(type) ? (parsed as VetEvent) : null;
 }
 
 /**
  * Vet a brief over Server-Sent Events. `onEvent` is called as each event arrives. Resolves when the
  * stream ends; rejects with ApiError if the request or the connection fails (events already delivered
- * stay delivered, so the caller can keep partial results).
+ * stay delivered). The run itself continues on the server, so the caller can pick it up from history.
  */
 export async function vetStream(
   input: { text: string; file: File | null },
+  token: string,
   onEvent: (event: VetEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -88,14 +110,9 @@ export async function vetStream(
   if (input.file) {
     const form = new FormData();
     form.append("file", input.file);
-    init = { method: "POST", body: form, signal };
+    init = { method: "POST", body: form, headers: headers(token), signal };
   } else {
-    init = {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: input.text }),
-      signal,
-    };
+    init = { method: "POST", headers: headers(token, true), body: JSON.stringify({ text: input.text }), signal };
   }
 
   let res: Response;
@@ -105,16 +122,7 @@ export async function vetStream(
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(UNREACHABLE);
   }
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const body = await res.json();
-      detail = typeof body.detail === "string" ? body.detail : "";
-    } catch {
-      /* not JSON */
-    }
-    throw new ApiError(detail || (res.status === 404 ? "The CiteSafe API address looks wrong (404)." : `Request failed (${res.status}).`));
-  }
+  if (!res.ok) throw await errorFrom(res);
   const reader = res.body?.getReader();
   if (!reader) throw new ApiError("This browser cannot read streamed responses.");
 
@@ -140,11 +148,47 @@ export async function vetStream(
   }
 }
 
-/** Human-in-the-loop: re-verify one citation after the advocate corrected it. */
-export function vetCitation(values: RecheckValues): Promise<RecheckResponse> {
-  return request<RecheckResponse>("/api/vet-citation", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...values, fresh: true }),
-  });
+/** Human in the loop: re-verify one citation after the advocate corrected it (and update the stored run). */
+export function vetCitation(
+  token: string,
+  values: RecheckValues,
+  target?: { runId: string; citationId: string },
+): Promise<RecheckResponse> {
+  return request<RecheckResponse>(
+    "/api/vet-citation",
+    jsonInit("POST", { ...values, fresh: true, run_id: target?.runId, citation_id: target?.citationId }),
+    token,
+  );
+}
+
+// ---------- history, PDF, memory ----------
+
+export const listHistory = (token: string) => request<{ runs: Run[] }>("/api/history", {}, token);
+export const getRun = (token: string, id: string) => request<Run>(`/api/history/${encodeURIComponent(id)}`, {}, token);
+export const deleteRun = (token: string, id: string) =>
+  request<{ status: string }>(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" }, token);
+export const getInsights = (token: string) => request<Insights>("/api/me/insights", {}, token);
+export const forgetMemory = (token: string) => request<{ status: string }>("/api/me/memory", { method: "DELETE" }, token);
+
+/** Download the "Seal of Trust" PDF (needs the Bearer token, so a fetch + blob, not a plain link). */
+export async function downloadReport(token: string, runId: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/runs/${encodeURIComponent(runId)}/pdf`, { headers: headers(token) });
+  } catch {
+    throw new ApiError(UNREACHABLE);
+  }
+  if (!res.ok) throw await errorFrom(res);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `CiteSafe-Report-${runId.slice(0, 8)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function contact(body: { name: string; email: string; message: string }) {
+  return request<{ status: string }>("/api/contact", jsonInit("POST", body));
 }

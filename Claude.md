@@ -2,7 +2,8 @@
 
 ## Build & Test Commands
 - Run application: `streamlit run app.py`
-- Run API: `uvicorn api:app --reload --port 8000`
+- Run API: `uvicorn api:app --reload --port 8000` (needs `SESSION_SECRET`, `ENCRYPTION_KEY`, `GOOGLE_CLIENT_ID`, `MEM0_API_KEY`, optional `ADMIN_EMAILS`, `CITESAFE_DB_PATH`; see `.env`, never commit it)
+- Regenerate the homepage tour data: `python3 scripts/make_showcase.py`
 - Run evaluation harness: `python -m src.evals`
 - Run test suite: `pytest tests/ -v`
 

@@ -18,7 +18,7 @@ from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
 from src.retriever import SearchUnavailable, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
-from src.verifier import title_matches, verify_citation, zero_hit_result
+from src.verifier import citation_year, title_matches, verify_citation, year_plausible, zero_hit_result
 
 SCORE_WEIGHTS = {
     "VERIFIED_GOOD_LAW": 1.0,
@@ -93,9 +93,11 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
 
     Never raises: one citation's failure must not take the others down."""
     name = c["case_name"]
-    accept = (lambda h, n=name: title_matches(n, h["title"])) if name else None
+    year = citation_year(c)
+    accept = ((lambda h, n=name: title_matches(n, h["title"]) and year_plausible(h["title"], year))
+              if name else None)
     try:
-        r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept)
+        r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year)
     except SearchUnavailable:  # an outage is not evidence the case doesn't exist
         return "unresolved", "lookup", False
     except Exception:

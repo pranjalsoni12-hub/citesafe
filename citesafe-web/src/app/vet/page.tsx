@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { VetConsole } from "@/components/VetConsole";
+import { VetWorkspace } from "@/components/VetWorkspace";
 
 export const metadata: Metadata = { title: "Vet Citations | CiteSafe" };
 
@@ -12,7 +12,7 @@ export default function VetPage() {
         Judgment or Fabricated Precedent. A citation that could not be looked up gets no verdict and is listed
         separately.
       </p>
-      <VetConsole />
+      <VetWorkspace />
     </div>
   );
 }
