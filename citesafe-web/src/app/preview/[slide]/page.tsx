@@ -27,7 +27,7 @@ function Frame({ children }: { children: React.ReactNode }) {
             <i className="h-3 w-3 rounded-full bg-[#28C840]" />
           </span>
           <span className="mx-auto rounded-md bg-white px-10 py-1 text-xs text-stone-500 ring-1 ring-stone-200">
-            citesafe.app/vet
+            citesafe.app/verify
           </span>
           <span className="w-14" />
         </div>

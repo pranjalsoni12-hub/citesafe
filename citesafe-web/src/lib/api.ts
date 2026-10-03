@@ -1,4 +1,4 @@
-import type { Insights, RecheckResponse, RecheckValues, Run, User, VetEvent } from "./types";
+import type { Insights, RecheckResponse, RecheckValues, Run, User, VerifyEvent } from "./types";
 
 /** The first http(s) URL in the setting: survives a Markdown link like "[https://x](https://x)" pasted into env. */
 export function cleanBaseUrl(raw: string | undefined): string {
@@ -65,10 +65,10 @@ export function loginWithGoogle(credential: string): Promise<{ token: string; us
 
 export const getMe = (token: string) => request<User>("/api/me", {}, token);
 
-// ---------- vetting ----------
+// ---------- verification ----------
 
 /** Parse one SSE block ("data: {...}"); comments (": ping") and malformed blocks give null. */
-export function parseSseBlock(block: string): VetEvent | null {
+export function parseSseBlock(block: string): VerifyEvent | null {
   const data = block
     .split(/\r?\n/)
     .filter((line) => line.startsWith("data:"))
@@ -94,18 +94,18 @@ export function parseSseBlock(block: string): VetEvent | null {
     "quota_exceeded",
     "error",
   ];
-  return typeof type === "string" && known.includes(type) ? (parsed as VetEvent) : null;
+  return typeof type === "string" && known.includes(type) ? (parsed as VerifyEvent) : null;
 }
 
 /**
- * Vet a brief over Server-Sent Events. `onEvent` is called as each event arrives. Resolves when the
+ * Verify a brief over Server-Sent Events. `onEvent` is called as each event arrives. Resolves when the
  * stream ends; rejects with ApiError if the request or the connection fails (events already delivered
  * stay delivered). The run itself continues on the server, so the caller can pick it up from history.
  */
-export async function vetStream(
+export async function verifyStream(
   input: { text: string; file: File | null; brief?: File | null; mode?: "full" | "existence_only" },
   token: string,
-  onEvent: (event: VetEvent) => void,
+  onEvent: (event: VerifyEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   let init: RequestInit;
@@ -159,7 +159,7 @@ export async function vetStream(
 }
 
 /** Human in the loop: re-verify one citation after the advocate corrected it (and update the stored run). */
-export function vetCitation(
+export function verifyCitation(
   token: string,
   values: RecheckValues,
   target?: { runId: string; citationId: string },

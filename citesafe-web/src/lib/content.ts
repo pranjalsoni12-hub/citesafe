@@ -32,7 +32,7 @@ export const FAILURES = [
     n: "01",
     title: "Fabricated Precedent",
     tag: "Does not exist",
-    text: "The citation, reporter volume, or bench was invented out of thin air. It simply does not exist on IndianKanoon.",
+    text: "The citation, reporter volume, or bench was invented out of thin air. It simply does not exist in the public judicial record.",
     verdict: "FABRICATED_PRECEDENT" as const,
   },
   {
@@ -129,12 +129,12 @@ export const VERDICT_STYLE = {
   },
 } as const;
 
-/** Product tour shown to guests: real screenshots of the real app on a real vetted sample brief. */
+/** Product tour shown to guests: real screenshots of the real app on a real verified sample brief. */
 export const SHOWCASE = [
   {
     src: "/showcase/slide-1.png",
     title: "Automated Table of Authorities",
-    text: "Every citation in your brief, checked against IndianKanoon and scored. Most serious findings come first.",
+    text: "Every citation in your brief, checked against public judicial records and scored. Most serious findings come first.",
   },
   {
     src: "/showcase/slide-2.png",
@@ -144,12 +144,12 @@ export const SHOWCASE = [
   {
     src: "/showcase/slide-3.png",
     title: "Fabricated Precedent Detection",
-    text: "Citations that do not exist on IndianKanoon are flagged before a judge finds them for you.",
+    text: "Citations that do not exist in the judicial record are flagged before a judge finds them for you.",
   },
   {
     src: "/showcase/slide-4.png",
     title: "Court-Ready “Seal of Trust” PDF",
-    text: "A formal, indexed report with IndianKanoon links and an honest attestation, ready to keep on file.",
+    text: "A formal, indexed report with source links and an honest attestation, ready to keep on file.",
   },
 ];
 

@@ -71,7 +71,7 @@ export interface Authorities {
   authorities: PrimaryAuthority[];
 }
 
-export type VetEvent =
+export type VerifyEvent =
   | {
       type: "run_started";
       run_id: string;

@@ -14,7 +14,7 @@ function when(iso: string): string {
     : d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-/** Slide-over list of past vetted briefs: open one, delete one, or wipe the Mem0 memory. */
+/** Slide-over list of past verified briefs: open one, delete one, or wipe the Mem0 memory. */
 export function HistoryDrawer({
   open,
   token,
@@ -87,7 +87,7 @@ export function HistoryDrawer({
           />
           <motion.aside
             role="dialog"
-            aria-label="Past vetted briefs"
+            aria-label="Past verified briefs"
             className="fixed right-0 top-0 z-[56] flex h-full w-full max-w-md flex-col bg-stone-50 shadow-2xl"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
@@ -96,7 +96,7 @@ export function HistoryDrawer({
           >
             <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
               <h2 className="flex items-center gap-2 text-xl text-ink">
-                <History size={18} aria-hidden /> Past vetted briefs
+                <History size={18} aria-hidden /> Past verified briefs
               </h2>
               <button type="button" onClick={onClose} aria-label="Close history">
                 <X size={20} />
@@ -108,7 +108,7 @@ export function HistoryDrawer({
               {runs === null && !error && <p className="text-sm text-stone-500">Loading…</p>}
               {runs?.length === 0 && (
                 <p className="text-sm text-stone-600">
-                  Nothing here yet. Briefs you vet are saved (encrypted) so you can reopen them any time.
+                  Nothing here yet. Briefs you verify are saved (encrypted) so you can reopen them any time.
                 </p>
               )}
               <ul className="space-y-3">

@@ -10,8 +10,10 @@ import { cn } from "@/lib/cn";
 import { GoogleSignInButton } from "./GoogleSignInButton";
 
 const LINKS = [
-  { href: "/#features", label: "Features" },
+  { href: "/", label: "Home" },
+  { href: "/about", label: "About" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/contact", label: "Contact" },
 ];
 
 function UserMenu() {
@@ -32,8 +34,8 @@ function UserMenu() {
 
   function openHistory() {
     setOpen(false);
-    if (pathname === "/vet") window.dispatchEvent(new Event("citesafe:open-history"));
-    else router.push("/vet?history=1");
+    if (pathname === "/verify") window.dispatchEvent(new Event("citesafe:open-history"));
+    else router.push("/verify?history=1");
   }
 
   return (
@@ -56,7 +58,7 @@ function UserMenu() {
           <p className="truncate px-3 pt-2 text-sm font-medium">{user.email}</p>
           <p className="px-3 pb-2 text-xs text-stone-500">{units}</p>
           <button role="menuitem" type="button" onClick={openHistory} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-stone-100">
-            <History size={15} aria-hidden /> Past vetted briefs
+            <History size={15} aria-hidden /> Past verified briefs
           </button>
           <button
             role="menuitem"
@@ -103,7 +105,7 @@ export function Navbar() {
             </Link>
           ))}
           <div className="ml-3 flex items-center gap-3">
-            <Link href="/vet" className="rounded-full bg-[#111] px-5 py-2 text-sm font-medium text-white">
+            <Link href="/verify" className="rounded-full bg-[#111] px-5 py-2 text-sm font-medium text-white">
               Verify Citations
             </Link>
             {status === "authed" ? (
@@ -137,7 +139,7 @@ export function Navbar() {
               {l.label}
             </Link>
           ))}
-          <Link href="/vet" onClick={() => setOpen(false)} className="mx-3 rounded-full bg-[#111] px-4 py-2 text-center text-sm font-medium text-white">
+          <Link href="/verify" onClick={() => setOpen(false)} className="mx-3 rounded-full bg-[#111] px-4 py-2 text-center text-sm font-medium text-white">
             Verify Citations
           </Link>
           <div className="px-3 py-2">{status === "authed" ? <UserMenu /> : status === "guest" ? <GoogleSignInButton size="medium" /> : null}</div>

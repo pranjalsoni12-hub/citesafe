@@ -11,8 +11,11 @@ export function Footer() {
           <Link href="/contact">Contact</Link>
         </nav>
         <p className="mt-3">
-          Legal citation integrity for Indian law. Ground truth comes from IndianKanoon, never from a model&apos;s
+          Legal citation integrity for Indian law. Ground truth comes from judicial records, never from a model&apos;s
           memory. CiteSafe is a verification aid, not legal advice: read the judgment before you cite it.
+        </p>
+        <p className="mt-4 text-xs text-stone-400">
+          Ground truth cross-referenced with public judicial records via IndianKanoon. CiteSafe operates independently.
         </p>
       </div>
     </footer>

@@ -9,8 +9,8 @@ import {
   getInsights,
   getRun,
   listHistory,
-  vetCitation,
-  vetStream,
+  verifyCitation,
+  verifyStream,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
@@ -23,11 +23,11 @@ import type {
   RunMode,
   UnresolvedCitation,
   Verdict,
-  VetEvent,
+  VerifyEvent,
 } from "@/lib/types";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { QuotaModal, type QuotaInfo } from "./QuotaModal";
-import { VetResults } from "./VetResults";
+import { VerificationResults } from "./VerificationResults";
 
 const ALLOWED = [".pdf", ".docx", ".txt"];
 
@@ -72,7 +72,7 @@ function nameFrom(message: string, fallback: string): string {
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] => [...list.filter((x) => x.id !== item.id), item];
 
 /** The signed-in workspace: input, live progress, results, history, recheck and PDF export. */
-export function VetConsole() {
+export function VerificationConsole() {
   const { token, user, refreshUser, sessionExpired } = useAuth();
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -124,7 +124,7 @@ export function VetConsole() {
     const done = (run.verdicts?.length ?? 0) + (run.unresolved?.length ?? 0);
     setProgress(run.status === "running" ? { current: Math.min(done + 1, run.citations_total), total: run.citations_total, name: "" } : null);
     if (run.status === "interrupted" || run.status === "failed") {
-      setNotice("This brief was interrupted before it finished. Your draft units were returned: vet it again.");
+      setNotice("This brief was interrupted before it finished. Your draft units were returned: verify it again.");
     }
   }, []);
 
@@ -251,7 +251,7 @@ export function VetConsole() {
     let completed = false;
     let stopped = false;
 
-    const onEvent = (e: VetEvent) => {
+    const onEvent = (e: VerifyEvent) => {
       switch (e.type) {
         case "needs_brief_context":
           stopped = true;
@@ -297,7 +297,7 @@ export function VetConsole() {
     };
 
     try {
-      await vetStream({ text, file, brief: opts.brief ?? null, mode: opts.mode }, tok, onEvent, controller.signal);
+      await verifyStream({ text, file, brief: opts.brief ?? null, mode: opts.mode }, tok, onEvent, controller.signal);
       if (!completed && !stopped && runIdRef.current) {
         setNotice("The connection ended early. Picking up your saved progress…");
         follow(runIdRef.current);
@@ -305,8 +305,8 @@ export function VetConsole() {
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return;
       if (runIdRef.current && !(e instanceof ApiError && e.status === 401)) {
-        // The server keeps vetting even when the connection drops: resume from the saved run.
-        setNotice("The connection dropped, but your brief is still being vetted. Resuming…");
+        // The server keeps verifying even when the connection drops: resume from the saved run.
+        setNotice("The connection dropped, but your brief is still being verified. Resuming…");
         follow(runIdRef.current);
       } else {
         fail(e, "Something went wrong. Please try again.");
@@ -319,13 +319,13 @@ export function VetConsole() {
   function cancel() {
     abortRef.current?.abort();
     setStreaming(false);
-    if (runIdRef.current) setNotice("Stopped watching. Your brief keeps vetting in the background; reopen it from Past briefs.");
+    if (runIdRef.current) setNotice("Stopped watching. Your brief keeps verifying in the background; reopen it from Past briefs.");
   }
 
   /** Re-verify one citation a human has checked. null = success, string = message for the panel. */
   async function recheck(citationId: string, values: RecheckValues, wasUnresolved: boolean): Promise<string | null> {
     try {
-      const res = await vetCitation(tok, values, runId ? { runId, citationId } : undefined);
+      const res = await verifyCitation(tok, values, runId ? { runId, citationId } : undefined);
       if (res.status === "unresolved") {
         return "Still could not be checked. Look for a typo in the name or citation and try again.";
       }
@@ -389,7 +389,7 @@ export function VetConsole() {
           onClick={() => setHistoryOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 px-4 py-1.5 text-sm hover:bg-stone-100"
         >
-          <History size={15} aria-hidden /> Past vetted briefs
+          <History size={15} aria-hidden /> Past verified briefs
         </button>
       </div>
 
@@ -442,7 +442,7 @@ export function VetConsole() {
               e.target.value = "";
             }}
           />
-          {file && <p className="mt-2 text-xs text-stone-500">The file is vetted instead of the pasted text.</p>}
+          {file && <p className="mt-2 text-xs text-stone-500">The file is verified instead of the pasted text.</p>}
         </div>
 
         <div>
@@ -552,7 +552,7 @@ export function VetConsole() {
       )}
 
       {hasResults || finished ? (
-        <VetResults
+        <VerificationResults
           verdicts={verdicts}
           unresolved={unresolved}
           finished={finished}
@@ -608,7 +608,7 @@ function ProgressDashboard({ progress, done }: { progress: Progress; done: numbe
       <p className="mt-2 text-sm text-stone-600">
         {total === 0
           ? "Reading your brief and finding citations…"
-          : `Vetting citation ${Math.max(1, current)} of ${total}${name ? `: ${name}` : ""} · ${pct}% complete`}
+          : `Verifying citation ${Math.max(1, current)} of ${total}${name ? `: ${name}` : ""} · ${pct}% complete`}
       </p>
     </div>
   );

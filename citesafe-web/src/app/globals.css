@@ -14,7 +14,7 @@
   --color-fabricated: #8b1e1e;
   --color-fabricated-bg: #fdf1f1;
   --font-sans: var(--font-inter), system-ui, sans-serif;
-  --font-serif: var(--font-serif-display), Georgia, serif;
+  --font-serif: var(--font-inter), system-ui, sans-serif; /* legacy class name: now the same sans */
 }
 
 html {
@@ -34,9 +34,9 @@ h3,
 .font-serif {
   font-family: var(--font-serif);
   font-variant-numeric: lining-nums;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.15;
-  letter-spacing: 0;
+  letter-spacing: -0.02em;
 }
 
 @media (prefers-reduced-motion: reduce) {

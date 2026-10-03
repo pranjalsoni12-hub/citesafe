@@ -1,7 +1,7 @@
 "use client";
 
 import { VerdictCard } from "./VerdictCard";
-import { VetResults } from "./VetResults";
+import { VerificationResults } from "./VerificationResults";
 import type { UnresolvedCitation, Verdict } from "@/lib/types";
 
 const noop = async () => null;
@@ -18,7 +18,7 @@ export function PreviewSlide({
 }) {
   if (slide === "1") {
     return (
-      <VetResults
+      <VerificationResults
         verdicts={verdicts}
         unresolved={unresolved}
         finished

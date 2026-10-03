@@ -21,10 +21,10 @@ const REASON_HELP: Record<string, string> = {
 };
 
 /**
- * Results of a vetting run. Cards arrive while `finished` is false (shown in arrival order); once finished
+ * Results of a verification run. Cards arrive while `finished` is false (shown in arrival order); once finished
  * the score appears and cards are listed most serious first.
  */
-export function VetResults({
+export function VerificationResults({
   verdicts,
   unresolved,
   finished,
@@ -65,7 +65,7 @@ export function VetResults({
   if (!finished && total === 0) return null;
 
   return (
-    <section aria-label="Vetting results" className="mt-8 space-y-6">
+    <section aria-label="Verification results" className="mt-8 space-y-6">
       {finished && mode === "existence_only" && (
         <div className="border-y border-stone-200 py-8">
           <h2 className="text-xl font-semibold">Citation Existence Check</h2>

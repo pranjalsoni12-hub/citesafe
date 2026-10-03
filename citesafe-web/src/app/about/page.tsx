@@ -30,11 +30,11 @@ export default function AboutPage() {
         <Reveal delay={0.1}>
           <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-stone-500">The Machine</h2>
           <p className="mt-4 text-lg leading-relaxed text-stone-800">
-            Deterministic IndianKanoon verification, not generative guessing.
+            Deterministic verification against judicial records, not generative guessing.
           </p>
           <p className="mt-4 leading-relaxed text-stone-600">
             A language model answers from memory, and memory is where fabricated and inverted citations come from.
-            CiteSafe never asks a model whether a case exists. The ground truth is the record on IndianKanoon; an AI
+            CiteSafe never asks a model whether a case exists. The ground truth is the public judicial record; an AI
             model only compares your claimed proposition with the text of the judgment actually retrieved.
           </p>
 
@@ -42,7 +42,7 @@ export default function AboutPage() {
 
           <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-stone-500">Confidentiality</h3>
           <p className="mt-4 leading-relaxed text-stone-600">
-            Sign-in is required, so your briefs stay yours. Each vetted brief is saved so you can reopen it, encrypted
+            Sign-in is required, so your briefs stay yours. Each verified brief is saved so you can reopen it, encrypted
             at rest with AES-256 and visible only to you; delete any brief whenever you like. CiteSafe does not train
             any model on your drafts and does not share them. To verify a citation, only its citation string and a
             short excerpt of the claimed proposition are sent to the AI model provider (Groq, or Google Gemini as a
@@ -52,7 +52,7 @@ export default function AboutPage() {
           <p className="mt-4 leading-relaxed text-stone-600">
             To personalise your dashboard, CiteSafe also keeps a short memory with Mem0, a third-party service: the
             area of law, the courts and the precedents you checked, and which were flagged. Never your brief text or
-            your claims. You can clear it any time from Past vetted briefs.
+            your claims. You can clear it any time from Past verified briefs.
           </p>
         </Reveal>
       </div>
