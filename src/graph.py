@@ -5,13 +5,14 @@ Precedent) or, if a dependency keeps failing after retries, lands in `unresolved
 the UI can offer a retry instead of an ambiguous review bucket.
 """
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import db, vetcache
+from src import db, fallback, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
@@ -19,10 +20,12 @@ from src.resilience import APIUnavailable
 from src.extractor import extract_sections, structural_problem
 from src.retriever import SearchUnavailable, citation_in_text, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
-from src.verifier import citation_year, title_matches, verify_citation, year_plausible, zero_hit_result
+from src.verifier import citation_year, tests_proposition, title_matches, verify_citation, year_plausible, zero_hit_result
 
 SCORE_WEIGHTS = {
     "VERIFIED_GOOD_LAW": 1.0,
+    "AUTHENTIC_RECORD": 1.0,
+    "UNVERIFIED_REFERENCE": 0.5,
     "MISQUOTED_JUDGMENT": 0.25,
     "FABRICATED_PRECEDENT": 0.0,
 }
@@ -37,6 +40,7 @@ class Deps:
     client: object = None
     db_path: object = None
     doc_fn: Optional[Callable] = None  # url -> full judgment text (default: IndianKanoon doc API)
+    web_search_fn: Optional[Callable] = None  # raw web search for the fallback (default: DuckDuckGo in production)
 
 
 def compute_audit_score(verified: List[VerificationResult]) -> float:
@@ -89,6 +93,50 @@ def _cached_retrieval(c: RawCitation, deps: Deps) -> Optional[RetrievalResult]:
         match_basis=None, citation_confirmed=None)
 
 
+_DOC_ID = re.compile(r"/doc/(\d+)")
+
+
+def _alias_get(c: RawCitation, deps: Deps) -> Optional[dict]:
+    if not c["reporter"]:
+        return None
+    try:
+        return db.get_alias(c["reporter"], deps.db_path)
+    except Exception:
+        return None
+
+
+def _alias_put(c: RawCitation, kind: str, deps: Deps, **fields) -> None:
+    if not c["reporter"]:
+        return
+    try:
+        db.put_alias(c["reporter"], kind, case_name=c["case_name"] or None, db_path=deps.db_path, **fields)
+    except Exception:
+        pass
+
+
+def _doc_id(url: Optional[str]) -> Optional[str]:
+    m = _DOC_ID.search(url or "")
+    return m.group(1) if m else None
+
+
+def _unindexed_result(c: RawCitation, kind: str, info: dict) -> VerificationResult:
+    """AUTHENTIC_RECORD / UNVERIFIED_REFERENCE: the case was found, but not as a judgment text we can read."""
+    authentic = kind in ("AUTHENTIC", "authentic")
+    return VerificationResult(
+        citation_id=c["id"], status="AUTHENTIC_RECORD" if authentic else "UNVERIFIED_REFERENCE",
+        confidence=0.9 if authentic else 0.5, canonical_title=info.get("title") or c["case_name"] or None,
+        canonical_url=info.get("source_url"), retrieved_text=None, discrepancy_notes=info.get("note"),
+        evidence_quote=None, actual_holding=None, source="LIVE_SCRAPE", court=info.get("domain"),
+        match_basis=None, citation_confirmed=None)
+
+
+def _web_search(deps: Deps):
+    """The fallback's web search: injected, else DuckDuckGo, but never the network when tests inject search_fn."""
+    if deps.web_search_fn is not None:
+        return deps.web_search_fn
+    return None if deps.search_fn is not None else _retriever.web_search
+
+
 def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     """(kind, payload, relaxed): ('verdict', zero-hit result) | ('retrieval', RetrievalResult) |
     ('unresolved', reason); `relaxed` = the party-name query was needed.
@@ -98,13 +146,43 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     year = citation_year(c)
     accept = ((lambda h, n=name: title_matches(n, h["title"]) and year_plausible(h["title"], year))
               if name else None)
+    alias = _alias_get(c, deps)
+    if alias and alias["kind"] in ("AUTHENTIC", "UNVERIFIED"):
+        return "verdict", _unindexed_result(c, alias["kind"], {
+            "title": alias["title"], "source_url": alias["source_url"], "domain": fallback.domain_of(alias["source_url"] or ""),
+            "note": fallback.AUTHENTIC_NOTE if alias["kind"] == "AUTHENTIC" else fallback.UNVERIFIED_NOTE}), False
     try:
-        r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year, court=c["court"],
-                               sections=extract_sections(c["claimed_holding"]))
+        if alias and alias["kind"] == "KANOON" and alias["kanoon_doc_id"]:
+            r = _retriever._result("alias", False, [{
+                "url": f"https://indiankanoon.org/doc/{alias['kanoon_doc_id']}/", "title": alias["title"] or "",
+                "snippet": "", "docsource": None}], "CITATION")
+        else:
+            r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year, court=c["court"],
+                                   sections=extract_sections(c["claimed_holding"]))
+        if not r["found"] and (c["reporter"] or name):
+            ws = _web_search(deps)
+            if ws is not None:  # self-healing: court portals and legal digests, before anyone says Fabricated
+                try:
+                    found = fallback.resolve(name, c["reporter"], year, ws, deps.search_fn or _retriever.default_search,
+                                             accept=accept)
+                except SearchUnavailable:
+                    raise
+                except Exception:
+                    found = None
+                if found:
+                    kind, info = found
+                    if kind == "kanoon":
+                        r = _retriever._result("fallback search", True, [info], "PARTY_NAMES")
+                    else:
+                        _alias_put(c, kind.upper(), deps, source_url=info["source_url"], title=info["title"])
+                        return "verdict", _unindexed_result(c, kind, info), True
     except SearchUnavailable:  # an outage is not evidence the case doesn't exist
         return "unresolved", "lookup", False
     except Exception:
         return "unresolved", "error", False
+    if r["found"] and r["query_used"] != "alias":
+        _alias_put(c, "KANOON", deps, kanoon_doc_id=_doc_id(r["canonical_url"]), title=r["canonical_title"],
+                   source_url=r["canonical_url"])
     if not r["found"]:
         tried = r["query_used"].count(" | ") + 1
         problem = structural_problem(c["reporter"])
@@ -128,11 +206,11 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     return "retrieval", r, r["relaxed"]
 
 
-def _verify_one(c: RawCitation, r: RetrievalResult, deps: Deps) -> Tuple[str, object]:
+def _verify_one(c: RawCitation, r: RetrievalResult, deps: Deps, test_proposition: bool = True) -> Tuple[str, object]:
     """('verdict', VerificationResult) | ('unresolved', reason). Never raises."""
     source = "CACHE" if r["query_used"] == "cache" else "LIVE_SCRAPE"
     try:
-        return "verdict", verify_citation(c, r, deps.client, source=source)
+        return "verdict", verify_citation(c, r, deps.client, source=source, test_proposition=test_proposition)
     except APIUnavailable:  # the LLM kept failing: no verdict, offer a retry
         return "unresolved", "llm"
     except Exception:
@@ -163,6 +241,11 @@ def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
         if kind == "retrieval":
             return "exists", payload
         if kind == "verdict":
+            if payload["status"] in ("AUTHENTIC_RECORD", "UNVERIFIED_REFERENCE"):
+                return "exists", {"found": True, "canonical_url": payload["canonical_url"],
+                                  "canonical_title": payload["canonical_title"], "match_basis": None,
+                                  "citation_confirmed": None, "docsource": payload["court"],
+                                  "status": payload["status"], "note": payload["discrepancy_notes"]}
             return "unresolved", "not_confirmed"
         return "unresolved", payload
     except Exception:
@@ -184,7 +267,7 @@ def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[st
             if kind != "retrieval":
                 return kind, payload, None
             retrieval = payload
-        kind, payload = _verify_one(c, retrieval, deps)
+        kind, payload = _verify_one(c, retrieval, deps, test_proposition=fresh or tests_proposition(c))
         if kind == "verdict":
             _persist(c, payload, retrieval, deps)
             return "verdict", payload, retrieval
@@ -246,7 +329,7 @@ def build_graph(deps: Deps):
         by_id = {c["id"]: c for c in state["extracted"]}
         done = {v["citation_id"] for v in verified}
         todo = [(cid, r) for cid, r in state["retrievals"].items() if cid not in done and cid not in unresolved]
-        for (cid, _), (kind, payload) in zip(todo, _pmap(lambda t: _verify_one(by_id[t[0]], t[1], deps), todo)):
+        for (cid, _), (kind, payload) in zip(todo, _pmap(lambda t: _verify_one(by_id[t[0]], t[1], deps, tests_proposition(by_id[t[0]])), todo)):
             if kind == "verdict":
                 verified.append(payload)
             else:

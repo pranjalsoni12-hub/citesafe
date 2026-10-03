@@ -25,12 +25,16 @@ VERDICT = {  # label, text colour, fill colour
     "MISQUOTED_JUDGMENT": ("Misquoted Judgment", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "FABRICATED_PRECEDENT": ("Fabricated Precedent", colors.HexColor("#B91C1C"), colors.HexColor("#FEE2E2")),
     "EXISTENCE_CONFIRMED": ("Exists on IndianKanoon", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
-}
-SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "VERIFIED_GOOD_LAW": 2, "EXISTENCE_CONFIRMED": 2}
+    "AUTHENTIC_RECORD": ("Authentic Record", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
+    "UNVERIFIED_REFERENCE": ("Unverified Reference", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
+}  # three colour classes only: green, amber, red
+SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "UNVERIFIED_REFERENCE": 1, "VERIFIED_GOOD_LAW": 2,
+            "AUTHENTIC_RECORD": 2, "EXISTENCE_CONFIRMED": 2}
 ATTESTATION = (
     "CiteSafe checked each authority listed here against the text of the judgment retrieved from IndianKanoon "
-    "(indiankanoon.org) at the time stated above. A citation with no matching judgment on IndianKanoon is reported "
-    "as a Fabricated Precedent; where a judgment was found, an AI model compared the proposition stated in the brief "
+    "(indiankanoon.org) at the time stated above. A citation found on no source (IndianKanoon, court portals or legal "
+    "digests) is reported as a Fabricated Precedent; one found only on a court portal or trusted reporter is an Authentic "
+    "Record (its text was not available for a line-by-line check); where a judgment was found, an AI model compared the proposition stated in the brief "
     "with the retrieved judgment text to decide between Verified Good Law and Misquoted Judgment. Later judicial "
     "history (for example, whether a judgment was overruled or reversed) was not assessed. This report is a "
     "verification aid for the advocate on record. It is not legal advice, and it is not certified by any court or "
@@ -72,8 +76,8 @@ def _parse_time(value: Optional[str]) -> datetime:
 def _draw_seal(c: canvas.Canvas, cx: float, cy: float, r: float) -> None:
     """A vector seal: double ring, check mark, 'CITESAFE' / 'SEAL OF TRUST'."""
     c.saveState()
-    c.setStrokeColor(colors.HexColor("#1E3A8A"))
-    c.setFillColor(colors.HexColor("#1E3A8A"))
+    c.setStrokeColor(INK)
+    c.setFillColor(INK)
     c.setLineWidth(1.6)
     c.circle(cx, cy, r, stroke=1, fill=0)
     c.setLineWidth(0.6)
@@ -191,15 +195,17 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     def chip(key, label, n):
         _, fg, bg = VERDICT[key]
         return Paragraph(f'<font color="{fg.hexval()}"><b>{n}</b> {label}</font>', _style("chip", fontSize=9, alignment=TA_CENTER))
-    chips = Table([[chip("VERIFIED_GOOD_LAW", "Verified Good Law", counts.get("good", 0)),
-                    chip("MISQUOTED_JUDGMENT", "Misquoted Judgment", counts.get("misquoted", 0)),
-                    chip("FABRICATED_PRECEDENT", "Fabricated Precedent", counts.get("fabricated", 0))]],
-                  colWidths=[58 * mm] * 3)
-    chips.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), VERDICT["VERIFIED_GOOD_LAW"][2]),
-                               ("BACKGROUND", (1, 0), (1, 0), VERDICT["MISQUOTED_JUDGMENT"][2]),
-                               ("BACKGROUND", (2, 0), (2, 0), VERDICT["FABRICATED_PRECEDENT"][2]),
-                               ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                               ("LINEAFTER", (0, 0), (1, 0), 2, colors.white)]))
+    authentic = counts.get("authentic", 0)
+    unverified = counts.get("unverified", 0)
+    cells = [("VERIFIED_GOOD_LAW", "Verified Good Law", counts.get("good", 0) - authentic),
+             ("AUTHENTIC_RECORD", "Authentic Record", authentic),
+             ("MISQUOTED_JUDGMENT", "Misquoted", counts.get("misquoted", 0)),
+             ("UNVERIFIED_REFERENCE", "Unverified Ref.", unverified),
+             ("FABRICATED_PRECEDENT", "Fabricated", counts.get("fabricated", 0))]
+    chips = Table([[chip(k, label, n) for k, label, n in cells]], colWidths=[34.8 * mm] * 5)
+    chips.setStyle(TableStyle([("BACKGROUND", (i_, 0), (i_, 0), VERDICT[k][2]) for i_, (k, _, _) in enumerate(cells)]
+                              + [("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                                 ("LINEAFTER", (0, 0), (3, 0), 2, colors.white)]))
     unresolved = len(run.get("unresolved", []))
     meta = Paragraph(f"<b>Total citations checked:</b> {len(run.get('verdicts', []))} of {total}"
                      + (f" &nbsp;|&nbsp; <b>Not checked:</b> {unresolved} (lookup failed; no verdict given)" if unresolved else ""),
@@ -208,7 +214,7 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
 
 
 def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
-    head = [Paragraph(h, S["label"]) for h in ("NO.", "CITATION", "CANONICAL CASE NAME", "VERDICT", "INDIANKANOON")]
+    head = [Paragraph(h, S["label"]) for h in ("NO.", "CITATION", "CASE NAME", "VERDICT", "SOURCE")]
     rows = [head]
     style = [("LINEBELOW", (0, 0), (-1, 0), 0.8, INK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
              ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
@@ -218,7 +224,9 @@ def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
         serial = v.get("serial_no") if formal_order else None
         name = _t(v.get("title") or v.get("case_name") or v.get("citation"))
         court = f'<br/><font color="#5C554E" size="7">{_t(v["court"])}</font>' if v.get("court") else ""
-        link = (f'<link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#1D4ED8">View on IndianKanoon</link>'
+        official = v["verdict"] == "AUTHENTIC_RECORD"
+        link = (f'<link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>'
+                f'{"View official record" if official else "View source" if v["verdict"] == "UNVERIFIED_REFERENCE" else "View on IndianKanoon"}</u></link>'
                 if v.get("url") else "No record found")
         rows.append([Paragraph(str(serial or i), S["cell"]), Paragraph(_t(v.get("citation")), S["cellb"]),
                      Paragraph(name + court, S["cell"]),
@@ -247,8 +255,8 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
         body.append(t)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
-        t = Table([[Paragraph("<b>No record of this citation exists on IndianKanoon.</b> No matching judgment was "
-                              "found. Do not cite it until you have the judgment in hand.", S["cell"])]],
+        t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
+                              "Do not cite it until you have the judgment in hand.", S["cell"])]],
                   colWidths=[174 * mm])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), bg), ("TOPPADDING", (0, 0), (-1, -1), 5),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))

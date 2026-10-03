@@ -12,6 +12,8 @@ const ICON = {
   MISQUOTED_JUDGMENT: TriangleAlert,
   FABRICATED_PRECEDENT: OctagonAlert,
   EXISTENCE_CONFIRMED: Check,
+  AUTHENTIC_RECORD: Check,
+  UNVERIFIED_REFERENCE: TriangleAlert,
 };
 
 export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
@@ -42,7 +44,7 @@ export interface CardData {
   url: string | null;
 }
 
-function SourceLink({ url }: { url: string }) {
+function SourceLink({ url, label }: { url: string; label?: string }) {
   return (
     <a
       href={url}
@@ -50,7 +52,7 @@ function SourceLink({ url }: { url: string }) {
       rel="noopener noreferrer"
       className="mt-3 inline-flex items-center gap-1 text-sm font-medium underline underline-offset-2"
     >
-      Read the judgment on IndianKanoon <ExternalLink size={14} />
+      {label ?? "Read the judgment on IndianKanoon"} <ExternalLink size={14} />
     </a>
   );
 }
@@ -141,8 +143,11 @@ export function VerdictCard({
 
       {v.verdict === "FABRICATED_PRECEDENT" && (
         <div className="mt-3 rounded-lg bg-[#FEE2E2] p-4 text-[#B91C1C]">
-          <p className="font-semibold">No record of this citation exists on IndianKanoon.</p>
-          <p className="mt-1 text-sm">No matching judgment was found. Do not cite it until you have the judgment in hand.</p>
+          <p className="font-semibold">No record of this citation was found.</p>
+          <p className="mt-1 text-sm">
+            Nothing matched on IndianKanoon, court portals or legal digests. Do not cite it until you have the
+            judgment in hand.
+          </p>
         </div>
       )}
 
@@ -168,16 +173,20 @@ export function VerdictCard({
 
       {v.verdict !== "FABRICATED_PRECEDENT" && <Reason text={v.reason} />}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
+      {v.verdict === "AUTHENTIC_RECORD" && v.url && <SourceLink url={v.url} label="View the official record" />}
+      {v.verdict === "UNVERIFIED_REFERENCE" && v.url && <SourceLink url={v.url} label="View the source it was found on" />}
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 
-      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "EXISTENCE_CONFIRMED" && (
+      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "AUTHENTIC_RECORD" && v.verdict !== "EXISTENCE_CONFIRMED" && (
         <RecheckPanel
           initial={{ case_name: v.case_name ?? "", reporter: v.reporter ?? "", claim: v.claim }}
           prompt={
             v.verdict === "FABRICATED_PRECEDENT"
               ? "Nothing matched. If the case name or citation has a typo, correct it and verify again."
-              : "Check that the case, citation and claim below are what your brief actually says, fix any slip, and verify again."
+              : v.verdict === "UNVERIFIED_REFERENCE"
+                ? "Only non-official sources mention this. Correct the case name or citation if there is a typo, then verify again."
+                : "Check that the case, citation and claim below are what your brief actually says, fix any slip, and verify again."
           }
           onVerify={onRecheck}
         />

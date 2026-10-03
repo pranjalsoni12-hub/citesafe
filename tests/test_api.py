@@ -190,11 +190,18 @@ def test_admin_runs_any_size_without_charge(env):
     assert ev[0]["units_charged"] == 0 and ev[0]["units_left"] is None and ev[-1]["total"] == 20
 
 
-def test_over_the_safety_cap_is_rejected_even_for_admin(env, monkeypatch):
+def test_safety_cap_guards_ordinary_accounts_but_admin_has_none(env, monkeypatch):
     monkeypatch.setattr(userdb, "MAX_CITATIONS", 5)
     c, _ = env
     ev, _ = stream(c, login(c, ADMIN), brief_of(6))
-    assert ev[-1]["type"] == "error" and ev[-1]["status"] == 413
+    assert ev[-1]["type"] == "completed" and ev[-1]["total"] == 6          # admin: no cap at all
+    ev, _ = stream(c, login(c, ALICE), brief_of(6))
+    assert ev[-1]["type"] == "error" and ev[-1]["status"] == 413           # ordinary account: abuse guard
+
+
+def test_nine_citations_cost_a_paid_user_two_briefs():
+    from src.userdb import units_for
+    assert units_for(8) == 1 and units_for(9) == 2 and units_for(16) == 2 and units_for(17) == 3
 
 
 def test_concurrent_reservations_never_overdraw(tmp_path):
@@ -665,7 +672,7 @@ def test_a_compilation_charges_primary_rows_only_and_exposes_the_exact_schema(en
     schema = c.get(f"/api/history/{run_id}/authorities", headers=h).json()
     assert set(schema) == {"total_primary_authorities", "total_secondary_citations", "authorities"}
     primary = schema["authorities"][11]
-    assert set(primary) == {"entry_type", "serial_no", "canonical_title", "citation", "court_forum", "decision_date",
+    assert set(primary) == {"entry_type", "serial_no", "case_name", "citation", "court_forum", "decision_date",
                             "page_found", "claimed_proposition_summary", "secondary_citations_embedded"}
     sec = primary["secondary_citations_embedded"][0]
     assert set(sec) == {"entry_type", "cited_as", "citation", "found_in_primary_case", "page_number", "quoted_context",
@@ -693,7 +700,7 @@ def test_secondary_citations_are_never_scored_called_fabricated_or_remembered(en
 def test_plain_text_briefs_are_flat_and_say_so(env):
     c, _ = env
     ev, _ = stream(c, login(c, ALICE))
-    assert ev[0]["hierarchy"] == "flat" and "No table of authorities detected" in ev[0]["notes"][0]
+    assert ev[0]["hierarchy"] == "flat" and ev[0]["notes"] == []   # no banner-worthy diagnostics
 
 
 def test_vendor_citation_not_indexed_is_a_qualifier_not_a_fourth_verdict(env):
@@ -838,7 +845,7 @@ def test_analysis_endpoint_lists_primary_and_embedded_authorities(env):
     assert set(da) == {"document_type", "hitl_status", "primary_subject_area", "total_authorities_detected"}
     assert da["document_type"] == "CATEGORY_B_COMPILATION" and da["hitl_status"] == "NONE" and da["total_authorities_detected"] == 14
     first = a["authorities"][0]
-    assert {"serial_no", "canonical_title", "raw_text_in_draft", "found_on_pages", "appearance_type", "embedded_under_case",
+    assert {"serial_no", "case_name", "raw_text_in_draft", "found_on_pages", "appearance_type", "embedded_under_case",
             "statutory_acronyms_resolved", "reporter_info", "search_queries", "preliminary_verdict"} <= set(first)
     assert set(first["search_queries"]) == {"tier_1_citation", "tier_2_expanded_party", "tier_3_contextual"}
     assert first["reporter_info"] == {"citation": "2023 SCC OnLine Del 5658", "reporter_type": "PROPRIETARY",

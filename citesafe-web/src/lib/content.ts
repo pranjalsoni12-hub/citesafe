@@ -50,7 +50,7 @@ export const TIERS = [
     price: "Pay-as-you-go",
     period: "1 brief (maximum 8 citations per brief)",
     features: [
-      "Canonical court matching",
+      "Official court record matching",
       "Proprietary reporter resolution (ITR, SCC, MANU)",
       "Downloadable Citation Verification Report",
       "Instant turnaround",
@@ -96,37 +96,27 @@ export const METRICS = [
 
 export const VERDICT_META = {
   VERIFIED_GOOD_LAW: { label: "Verified Good Law", cls: "verified" },
+  AUTHENTIC_RECORD: { label: "Authentic Record", cls: "verified" },
   MISQUOTED_JUDGMENT: { label: "Misquoted Judgment", cls: "misquoted" },
+  UNVERIFIED_REFERENCE: { label: "Unverified Reference", cls: "misquoted" },
   FABRICATED_PRECEDENT: { label: "Fabricated Precedent", cls: "fabricated" },
   EXISTENCE_CONFIRMED: { label: "Exists on IndianKanoon", cls: "verified" },
 } as const;
 
-/** Tailwind class sets per verdict (spelled out so the compiler can see every class). */
+/** Three tones only. Class names are spelled out so the Tailwind compiler can see every one. */
+const TONE = {
+  green: { bar: "border-l-emerald-600", badge: "badge-green", text: "text-[#15803D]", bg: "bg-[#DCFCE7]" },
+  amber: { bar: "border-l-amber-500", badge: "badge-amber", text: "text-[#B45309]", bg: "bg-[#FEF3C7]" },
+  red: { bar: "border-l-red-600", badge: "badge-red", text: "text-[#B91C1C]", bg: "bg-[#FEE2E2]" },
+} as const;
+
 export const VERDICT_STYLE = {
-  VERIFIED_GOOD_LAW: {
-    bar: "border-l-emerald-600",
-    badge: "bg-[#DCFCE7] text-[#15803D] border-[#86EFAC]",
-    text: "text-[#15803D]",
-    bg: "bg-[#DCFCE7]",
-  },
-  MISQUOTED_JUDGMENT: {
-    bar: "border-l-amber-500",
-    badge: "bg-[#FEF3C7] text-[#B45309] border-[#FCD34D]",
-    text: "text-[#B45309]",
-    bg: "bg-[#FEF3C7]",
-  },
-  EXISTENCE_CONFIRMED: {
-    bar: "border-l-emerald-600",
-    badge: "bg-[#DCFCE7] text-[#15803D] border-[#86EFAC]",
-    text: "text-[#15803D]",
-    bg: "bg-[#DCFCE7]",
-  },
-  FABRICATED_PRECEDENT: {
-    bar: "border-l-red-600",
-    badge: "bg-[#FEE2E2] text-[#B91C1C] border-[#FCA5A5]",
-    text: "text-[#B91C1C]",
-    bg: "bg-[#FEE2E2]",
-  },
+  VERIFIED_GOOD_LAW: TONE.green,
+  AUTHENTIC_RECORD: TONE.green,
+  EXISTENCE_CONFIRMED: TONE.green,
+  MISQUOTED_JUDGMENT: TONE.amber,
+  UNVERIFIED_REFERENCE: TONE.amber,
+  FABRICATED_PRECEDENT: TONE.red,
 } as const;
 
 /** Product tour shown to guests: real screenshots of the real app on a real verified sample brief. */

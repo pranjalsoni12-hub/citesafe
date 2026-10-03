@@ -61,11 +61,14 @@ def summarize(verdicts: List[Dict[str, Any]], mode: str = "full") -> Dict[str, A
     they report how many authorities were confirmed to exist."""
     n = len(verdicts)
     if mode == "existence_only":
-        return {"mode": mode, "score": None, "good": n, "misquoted": 0, "fabricated": 0, "confirmed": n}
+        unverified = sum(1 for v in verdicts if v["verdict"] == "UNVERIFIED_REFERENCE")
+        return {"mode": mode, "score": None, "good": n - unverified, "unverified": unverified, "misquoted": 0,
+                "fabricated": 0, "confirmed": n - unverified}
     score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[v["verdict"]] for v in verdicts) / n)
     count = lambda k: sum(1 for v in verdicts if v["verdict"] == k)  # noqa: E731
-    return {"score": score, "good": count("VERIFIED_GOOD_LAW"), "misquoted": count("MISQUOTED_JUDGMENT"),
-            "fabricated": count("FABRICATED_PRECEDENT")}
+    return {"score": score, "good": count("VERIFIED_GOOD_LAW") + count("AUTHENTIC_RECORD"),
+            "authentic": count("AUTHENTIC_RECORD"), "unverified": count("UNVERIFIED_REFERENCE"),
+            "misquoted": count("MISQUOTED_JUDGMENT"), "fabricated": count("FABRICATED_PRECEDENT")}
 
 
 def make_title(text: str, citations: int) -> str:
@@ -114,7 +117,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
                                 "document_analysis": analysis["document_analysis"],
                                 "authorities": analysis["authorities"]})
             return
-        if n > userdb.MAX_CITATIONS:
+        if n > userdb.MAX_CITATIONS and not user.is_admin:  # abuse guard for ordinary accounts; admin has no cap
             await channel.emit({"type": "error", "status": 413,
                                 "message": f"This brief has {n} citations; the limit per run is {userdb.MAX_CITATIONS}."})
             return

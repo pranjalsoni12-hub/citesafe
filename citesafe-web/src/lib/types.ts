@@ -1,4 +1,10 @@
-export type VerdictKind = "VERIFIED_GOOD_LAW" | "MISQUOTED_JUDGMENT" | "FABRICATED_PRECEDENT" | "EXISTENCE_CONFIRMED";
+export type VerdictKind =
+  | "VERIFIED_GOOD_LAW"
+  | "AUTHENTIC_RECORD"
+  | "MISQUOTED_JUDGMENT"
+  | "UNVERIFIED_REFERENCE"
+  | "FABRICATED_PRECEDENT"
+  | "EXISTENCE_CONFIRMED";
 
 export type RunMode = "full" | "existence_only";
 
@@ -56,7 +62,7 @@ export interface SecondaryCitation {
 export interface PrimaryAuthority {
   entry_type: "PRIMARY";
   serial_no: number;
-  canonical_title: string;
+  case_name: string;
   citation: string | null;
   court_forum: string | null;
   decision_date: string | null;
@@ -119,6 +125,8 @@ export interface RunSummary {
   confirmed?: number;
   score: number | null;
   good: number;
+  authentic?: number;
+  unverified?: number;
   misquoted: number;
   fabricated: number;
 }

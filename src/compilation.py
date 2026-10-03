@@ -14,7 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.context import context_name
 from src.documents import Document, pages_from_text
-from src.extractor import _BOUNDARY, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations
+from src.extractor import (_BOUNDARY, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations,
+                           scrub_noise)
 from src.retriever import split_parties
 from src.types import RawCitation
 
@@ -399,7 +400,7 @@ def _parse_with_toa(doc: Document, rows: List[_Row], toa_pages: List[int]) -> Op
         authorities.append({
             "entry_type": "PRIMARY",
             "serial_no": f["serial"],
-            "canonical_title": f["title"],
+            "case_name": f["title"],
             "citation": f["citation"],
             "court_forum": f["court"],
             "decision_date": f["date"],
@@ -451,16 +452,18 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
         snippets = [c["raw_text"] for c in cites]
         sources = ["model" for _ in cites]
     primaries, authorities = [], []
-    for i, (c, pg, snip, src) in enumerate(zip(cites, pages, snippets, sources), start=1):
+    kept = [(scrub_noise(c), pg, snip, src) for c, pg, snip, src in zip(cites, pages, snippets, sources)]
+    kept = [k for k in kept if k[0] is not None]
+    for i, (c, pg, snip, src) in enumerate(kept, start=1):
         c = RawCitation(**{**c, "serial_no": i})  # type: ignore[typeddict-item]
         primaries.append(c)
         meta[c["id"]] = {"serial": i, "raw_snippet": snip, "pages": pg, "appearance": "PRIMARY_AUTHORITY",
                          "name_source": src, "proposition_source": "body"}
         authorities.append({
-            "entry_type": "PRIMARY", "serial_no": i, "canonical_title": c["case_name"] or c["raw_text"],
+            "entry_type": "PRIMARY", "serial_no": i, "case_name": c["case_name"] or c["raw_text"],
             "citation": c["reporter"], "court_forum": c["court"], "decision_date": None, "page_found": pg,
             "claimed_proposition_summary": c["claimed_holding"], "secondary_citations_embedded": []})
-    notes = ["No table of authorities detected; every citation was treated as a primary authority."]
+    notes: List[str] = []  # no Table of Authorities is normal in practice: nothing to tell the user
     return Parsed("flat", primaries, {"total_primary_authorities": len(authorities),
                                      "total_secondary_citations": 0, "authorities": authorities}, notes, meta)
 
@@ -567,7 +570,7 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
                      "pages": [], "brief_pages": [_page_of(s_, spans)], "appearance": "PRIMARY_AUTHORITY",
                      "name_source": "brief", "proposition_source": "brief"}
         auth_by_serial[next_serial] = {
-            "entry_type": "PRIMARY", "serial_no": next_serial, "canonical_title": c["case_name"] or c["raw_text"],
+            "entry_type": "PRIMARY", "serial_no": next_serial, "case_name": c["case_name"] or c["raw_text"],
             "citation": c["reporter"], "court_forum": c["court"], "decision_date": None, "page_found": [],
             "claimed_proposition_summary": c["claimed_holding"], "secondary_citations_embedded": []}
         next_serial += 1

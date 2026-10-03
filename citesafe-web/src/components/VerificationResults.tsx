@@ -13,11 +13,11 @@ import { VerdictCard } from "./VerdictCard";
 const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } };
 
 const REASON_HELP: Record<string, string> = {
-  "IndianKanoon lookup failed": "The IndianKanoon lookup failed",
+  "IndianKanoon lookup failed": "The court-records lookup failed",
   "AI verification failed": "The AI check failed",
   "Unexpected error": "An unexpected error occurred",
   "Could not confirm: check this citation":
-    "Not found on IndianKanoon. This is not proof it does not exist (vendor reporters are often not indexed): check it",
+    "Not found in public court records. This is not proof it does not exist (vendor reporters are often not indexed): check it",
 };
 
 /**
@@ -51,7 +51,9 @@ export function VerificationResults({
   const counts = countVerdicts(verdicts.filter((v) => v.verdict !== "EXISTENCE_CONFIRMED"));
   const counters: { kind: VerdictKind; n: number }[] = [
     { kind: "VERIFIED_GOOD_LAW", n: counts.verified },
+    ...(counts.authentic ? [{ kind: "AUTHENTIC_RECORD" as const, n: counts.authentic }] : []),
     { kind: "MISQUOTED_JUDGMENT", n: counts.misquoted },
+    ...(counts.unverified ? [{ kind: "UNVERIFIED_REFERENCE" as const, n: counts.unverified }] : []),
     { kind: "FABRICATED_PRECEDENT", n: counts.fabricated },
   ];
   const ordered = finished
@@ -70,7 +72,7 @@ export function VerificationResults({
         <div className="border-y border-stone-200 py-8">
           <h2 className="text-xl font-semibold">Citation Existence Check</h2>
           <p className="mt-1 text-sm text-stone-500">
-            {verdicts.length} of {total} authorit{total === 1 ? "y" : "ies"} confirmed on IndianKanoon. No score:
+            {verdicts.length} of {total} authorit{total === 1 ? "y" : "ies"} confirmed. No score:
             propositions were not evaluated because no brief was supplied.
           </p>
           {onExport && (
@@ -89,9 +91,9 @@ export function VerificationResults({
               <p className={cn("font-serif text-2xl", VERDICT_STYLE.EXISTENCE_CONFIRMED.text)}>{verdicts.length}</p>
               <p className={cn("text-[11px] font-semibold", VERDICT_STYLE.EXISTENCE_CONFIRMED.text)}>Exist on IndianKanoon</p>
             </div>
-            <div className="rounded-xl bg-[#FEF3C7] p-3 text-center">
-              <p className="font-serif text-2xl text-[#B45309]">{unresolved.length}</p>
-              <p className="text-[11px] font-semibold text-[#B45309]">Could not confirm</p>
+            <div className={cn("rounded-xl p-3 text-center", VERDICT_STYLE.MISQUOTED_JUDGMENT.bg)}>
+              <p className={cn("font-serif text-2xl", VERDICT_STYLE.MISQUOTED_JUDGMENT.text)}>{unresolved.length}</p>
+              <p className={cn("text-[11px] font-semibold", VERDICT_STYLE.MISQUOTED_JUDGMENT.text)}>Could not confirm</p>
             </div>
           </div>
         </div>
@@ -119,7 +121,7 @@ export function VerificationResults({
                   Export Verified PDF Report
                 </button>
               )}
-              <div className="mt-4 grid grid-cols-3 gap-3">
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 {counters.map(({ kind, n }) => (
                   <div key={kind} className={cn("rounded-xl p-3 text-center", VERDICT_STYLE[kind].bg)}>
                     <p className={cn("font-serif text-2xl", VERDICT_STYLE[kind].text)}>{n}</p>

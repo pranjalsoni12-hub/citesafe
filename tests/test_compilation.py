@@ -26,18 +26,18 @@ def test_the_table_of_authorities_gives_exactly_the_primary_rows(parsed):
 
 def test_cells_stay_bound_to_their_row_even_when_a_cell_wraps(parsed):
     one = auth(parsed, 1)         # title wraps onto two lines AND the citation wraps ("... Del" / "5658")
-    assert one["canonical_title"] == "National Highways Authority of India v. Ashoka Buildcon Ltd."
+    assert one["case_name"] == "National Highways Authority of India v. Ashoka Buildcon Ltd."
     assert one["citation"] == "2023 SCC OnLine Del 5658" and one["decision_date"] == "13.09.2023"
     assert one["claimed_proposition_summary"].startswith("Quantification of compensation for non-commencement")
     assert one["court_forum"] == "Delhi High Court"
     ten = auth(parsed, 10)
-    assert ten["canonical_title"].endswith("Oil & Natural Gas Commission of India") and ten["citation"] == "(2010) 11 SCC 296"
+    assert ten["case_name"].endswith("Oil & Natural Gas Commission of India") and ten["citation"] == "(2010) 11 SCC 296"
     assert ten["claimed_proposition_summary"] == "Limited scope of interference with arbitral awards."
 
 
 def test_embedded_citations_belong_to_their_parent_with_page_context_and_role(parsed):
     twelve = auth(parsed, 12)
-    assert twelve["canonical_title"] == "National Highways Authority of India v. PNC-BEL (JV)"
+    assert twelve["case_name"] == "National Highways Authority of India v. PNC-BEL (JV)"
     sec = {s["cited_as"][:10]: s for s in twelve["secondary_citations_embedded"]}
     sumitomo, builders = sec["Sumitomo H"], sec["Associate "]
     assert sumitomo["entry_type"] == "SECONDARY" and sumitomo["status_flag"] == "INTERNAL_REFERENCE_OK"
@@ -67,14 +67,14 @@ def test_a_row_may_break_across_a_page_without_losing_its_cells():
     serials = [a["serial_no"] for a in parsed.authorities["authorities"]]
     assert serials == list(range(1, 58))
     for a in parsed.authorities["authorities"]:
-        assert a["canonical_title"] and a["citation"], a["serial_no"]      # nothing lost at the page seam
+        assert a["case_name"] and a["citation"], a["serial_no"]      # nothing lost at the page seam
     assert auth(parsed, 12)["citation"] == "2019 SCC OnLine Del 9461"
 
 
-def test_without_a_table_every_citation_is_primary_and_the_user_is_told():
+def test_without_a_table_every_citation_is_primary_and_nothing_is_announced():
     parsed = parse_compilation(load_document("c.pdf", build_compilation_pdf(with_toa=False)))
     assert parsed.hierarchy == "flat" and parsed.authorities["total_secondary_citations"] == 0
-    assert "No table of authorities detected" in parsed.notes[0]
+    assert parsed.notes == []   # a missing Table of Authorities is normal practice, not a diagnostic to show
     assert parsed.authorities["total_primary_authorities"] >= 12
     assert all(a["page_found"] for a in parsed.authorities["authorities"])
 

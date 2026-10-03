@@ -319,3 +319,23 @@ def extract_citations_with_fallback(text: str, client=None) -> List[RawCitation]
     if found:
         return found
     return gemini_extract_citations(text, client=client)
+
+
+# ---------- noise: headings and defined terms that are not citations ----------
+
+_NOISE_NAMES = {"morth", "arbitral tribunal", "conditions precedent", "the tribunal", "the court", "the authority",
+                "the contract", "the agreement", "the claimant", "the respondent", "the petitioner", "concession agreement",
+                "force majeure", "right of way", "appointed date", "independent engineer"}
+_PARTY_PAIR = re.compile(r"\bv(?:s|\.|ersus)?\.?\s", re.I)
+
+
+def scrub_noise(c: RawCitation) -> Optional[RawCitation]:
+    """A genuine citation, or None. An entry needs a reporter citation or an 'X v. Y' pair of parties; a heading or
+    defined term (MoRTH, Arbitral Tribunal, Conditions Precedent...) is never a case name."""
+    name = (c.get("case_name") or "").strip()
+    noisy = name.lower().strip(" .,:;") in _NOISE_NAMES
+    if c.get("reporter"):
+        return RawCitation(**{**c, "case_name": ""}) if noisy else c  # type: ignore[typeddict-item]
+    if noisy or not _PARTY_PAIR.search(name + " "):
+        return None
+    return c

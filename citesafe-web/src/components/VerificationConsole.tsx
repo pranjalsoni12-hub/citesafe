@@ -6,7 +6,6 @@ import { ArrowLeft, FileText, History, LoaderCircle, Upload, X } from "lucide-re
 import {
   ApiError,
   downloadReport,
-  getInsights,
   getRun,
   verifyCitation,
   verifyStream,
@@ -17,7 +16,6 @@ import { cn } from "@/lib/cn";
 import type {
   Authorities,
   DocumentAnalysis,
-  Insights,
   RecheckValues,
   Run,
   RunMode,
@@ -96,7 +94,6 @@ export function VerificationConsole() {
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [exporting, setExporting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [insights, setInsights] = useState<Insights | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [apiProblem, setApiProblem] = useState<string | null>(null);
   const pendingRun = useRef(false);
@@ -200,7 +197,6 @@ export function VerificationConsole() {
       setRunId(null);
       runIdRef.current = null;
       setRestoring(false);
-      setInsights(null);
       setView("start");
     };
     window.addEventListener(SIGNED_OUT_EVENT, reset);
@@ -319,7 +315,6 @@ export function VerificationConsole() {
           }
         }
         if (!cancelled) setRestoring(false);
-        getInsights(tok).then((i) => !cancelled && setInsights(i)).catch(() => undefined);
       } catch (e) {
         if (!cancelled) fail(e, "Could not load your saved briefs.");
       }
@@ -403,7 +398,6 @@ export function VerificationConsole() {
           setRunId(e.run_id);
           setView("report");
           rememberRun(e.run_id);
-          if (e.hierarchy === "flat" && file && e.notes?.length) setNotice(e.notes[0]); // only worth saying about uploads
           void refreshUser();
           break;
         case "authorities":
@@ -534,8 +528,7 @@ export function VerificationConsole() {
           </button>
         ) : (
           <p className="text-sm text-stone-600">
-            {token ? (insights?.welcome ?? "") : ""}
-            {unitsText && <span className="ml-2 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700 ring-1 ring-stone-200">{unitsText}</span>}
+            {unitsText && <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700 ring-1 ring-stone-200">{unitsText}</span>}
           </p>
         )}
         <div className="flex items-center gap-4">
@@ -594,15 +587,13 @@ export function VerificationConsole() {
           ) : (
             <>
               <Upload className="text-stone-500" />
-              <p className="mt-2 text-sm font-medium">Drag and drop a brief here</p>
-              <p className="text-xs text-stone-500">PDF, DOCX or TXT, up to 10 MB</p>
-              <button
-                type="button"
-                onClick={() => inputRef.current?.click()}
-                className="mt-3 rounded-full border border-stone-300 bg-white px-4 py-1.5 text-sm hover:bg-stone-100"
-              >
-                Choose file
-              </button>
+              <p className="mt-3 text-sm font-medium">
+                Drag &amp; drop your brief or{" "}
+                <button type="button" onClick={() => inputRef.current?.click()} className="underline underline-offset-2">
+                  Choose file
+                </button>
+              </p>
+              <p className="mt-1 text-xs text-stone-500">(PDF, DOCX up to 10 MB)</p>
             </>
           )}
           <input
@@ -615,7 +606,6 @@ export function VerificationConsole() {
               e.target.value = "";
             }}
           />
-          {file && <p className="mt-2 text-xs text-stone-500">The file is verified instead of the pasted text.</p>}
         </div>
 
         <div>
@@ -626,7 +616,7 @@ export function VerificationConsole() {
             id="draft"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Or paste the text of your brief, petition or written submissions…"
+            placeholder="Or paste the text of your brief, petition, or written submissions..."
             className="h-52 w-full resize-y rounded-2xl border border-stone-300 bg-white p-4 text-sm outline-none focus:border-stone-900"
           />
         </div>

@@ -11,7 +11,7 @@ from src.extractor import is_vendor_citation
 from src.graph import Deps, check_existence, vet_citation
 from src.retriever import citation_variants
 from src.types import RawCitation, VerificationResult
-from src.ui_helpers import STATUS_META
+from src.ui_helpers import ALL_STATUS_META as STATUS_META
 
 CONCURRENCY = 4
 PING_S = 10.0
@@ -77,6 +77,16 @@ def existence_dict(citation: RawCitation, retrieval: Dict) -> Dict:
     basis = {"CITATION": "by its citation", "PARTY_NAMES": "by its party names",
              "PARTY_YEAR_FORUM": "by party names, year and forum"}.get(retrieval.get("match_basis") or "", "")
     confirmed = retrieval.get("citation_confirmed")
+    status = retrieval.get("status")  # AUTHENTIC_RECORD / UNVERIFIED_REFERENCE when found off IndianKanoon
+    if status:
+        return {
+            "id": citation["id"], "verdict": status, "citation": citation["raw_text"],
+            "case_name": citation["case_name"], "reporter": citation["reporter"],
+            "title": retrieval.get("canonical_title") or citation["case_name"], "claim": "", "actual_holding": None,
+            "reason": retrieval.get("note") or STATUS_META[status]["explain"], "url": retrieval.get("canonical_url"),
+            "court": retrieval.get("docsource"), "serial_no": citation.get("serial_no"), "match_basis": None,
+            "citation_confirmed": None, "vendor_citation": is_vendor_citation(citation["reporter"]), "match_note": None,
+        }
     return {
         "id": citation["id"], "verdict": "EXISTENCE_CONFIRMED", "citation": citation["raw_text"],
         "case_name": citation["case_name"], "reporter": citation["reporter"],

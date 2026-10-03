@@ -276,3 +276,13 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - **Fabricated rule (supersedes the Zero-hit rule)**: Fabricated Precedent only if every tier finds nothing AND (the citation has an open/neutral form IndianKanoon indexes, OR the citation is structurally impossible: future year, pre-reporter year, volume/page 0). Zero hits on a vendor-only citation, or a name with no citation, is not a verdict: it is reported as unresolved "Could not confirm: check this citation" (recheckable, never scored). Verdicts remain exactly three. Judge/bench cross-checks are not performed (benches are not extracted).
 - **Naked citations** take their party name from the three sentences either side, or the sentence holding their `[n]` footnote marker (`name_source = "context"`).
 - **`GET /api/history/{run_id}/analysis`**: `document_analysis` + flat `authorities[]` (`appearance_type` PRIMARY_AUTHORITY | EMBEDDED_SECONDARY_REFERENCE, `statutory_acronyms_resolved`, `reporter_info`, `search_queries` tier 1-3, `preliminary_verdict`).
+
+
+## Phase 17: Self-healing lookup, five statuses, alias cache
+- `src/fallback.py`: runs only after the IndianKanoon waterfall finds nothing. Domain-restricted search (DuckDuckGo adapter, same queries a Google CSE would take): an `indiankanoon.org/doc/{id}/` link -> fetch the full text and verify as normal; an official portal or trusted reporter -> re-query IndianKanoon by `title:` -> else `AUTHENTIC_RECORD` with the source link; any other site -> `UNVERIFIED_REFERENCE`. A result must match the party names and carry the citation string or year.
+- `citation_aliases` table (src/db.py): normalized citation -> case name, Kanoon doc id, source url, kind. Checked before any search. Kanoon hits never expire, Authentic Record 30 days, Unverified Reference 7 days; Fabricated and failures are never stored.
+- Score weights: Verified 1, Authentic Record 1, Unverified Reference 0.5, Misquoted 0.25, Fabricated 0 (`src/graph.py` SCORE_WEIGHTS, mirrored in `citesafe-web/src/lib/score.ts`).
+- A citation with no quotation marks or attributive phrase ('held that', 'observed that'...) is not tested for Misquoted: located = Verified Good Law with a note, no LLM call.
+- Limits: 8 citations = 1 brief (unit); more = further units; admins have no cap; ordinary users keep a 300-citation abuse guard. Non-citation noise (MoRTH, Arbitral Tribunal...) is filtered before counting.
+- API JSON uses `case_name` (not `canonical_title`) for authority titles; no user-facing text says "canonical".
+- Web fallback search: set GOOGLE_CSE_KEY and GOOGLE_CSE_CX (Google Programmable Search, free tier 100 queries/day) for reliable results; without them the DuckDuckGo adapter is used, which returned nothing for site:-restricted queries when tested live.

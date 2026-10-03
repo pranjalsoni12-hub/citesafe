@@ -137,6 +137,37 @@ def _ddg_search(query: str, max_results: int = MAX_RESULTS) -> List[Dict]:
         raise SearchUnavailable(str(e)) from e
 
 
+GOOGLE_CSE_URL = "https://www.googleapis.com/customsearch/v1"
+
+
+def google_cse_configured() -> bool:
+    return bool(config.secret("GOOGLE_CSE_KEY") and config.secret("GOOGLE_CSE_CX"))
+
+
+def _google_cse_search(query: str, max_results: int = MAX_RESULTS) -> List[Dict]:
+    """Google Programmable Search (free tier: 100 queries/day), mapped to the DuckDuckGo result shape.
+    Raises SearchUnavailable if it keeps failing."""
+    key, cx = config.secret("GOOGLE_CSE_KEY"), config.secret("GOOGLE_CSE_CX")
+    url = GOOGLE_CSE_URL + "?" + urllib.parse.urlencode({"key": key, "cx": cx, "q": query, "num": min(10, max_results)})
+
+    def call() -> List[Dict]:
+        _pace()
+        with urllib.request.urlopen(url, timeout=20, context=_ssl_context()) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        return [{"href": i.get("link", ""), "title": i.get("title", ""), "body": i.get("snippet", "")}
+                for i in (data.get("items") or [])]
+
+    try:
+        return retry_call(call, "Google Search")
+    except APIUnavailable as e:
+        raise SearchUnavailable(str(e)) from e
+
+
+def web_search(query: str) -> List[Dict]:
+    """Raw web search for the fallback loop: Google Programmable Search when configured, else DuckDuckGo."""
+    return _google_cse_search(query) if google_cse_configured() else _ddg_search(query)
+
+
 def _ik_query(query: str) -> str:
     """Drop the DuckDuckGo-only `site:` operator; IndianKanoon's own search doesn't use it."""
     return re.sub(r"^\s*site:\S+\s*", "", query).strip()

@@ -81,7 +81,7 @@ ABOUT_LITIGATOR = {
     "title": "The Litigator Behind CiteSafe",
     "text": ("7+ years of commercial litigation practice before the Delhi High Court and the Supreme Court "
              "of India. Built because citation verification requires deterministic grounding against "
-             "canonical records, not probabilistic guessing."),
+             "official records, not probabilistic guessing."),
 }
 ABOUT_PRIVACY = {
     "title": "Zero-Retention Privilege",

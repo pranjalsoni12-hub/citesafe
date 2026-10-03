@@ -108,6 +108,34 @@ def year_plausible(title: str, cited_year: Optional[int]) -> bool:
     return cited_year - MAX_REPORTING_LAG <= judged <= cited_year + YEAR_SLACK
 
 
+_QUOTE_CHARS = re.compile(r"[\u201c\u201d\"]")
+_ATTRIBUTION = re.compile(
+    r"\b(held|holds|holding|observed|observes|ruled|rules|laid down|lays down|recognis(?:ed|es)|recogniz(?:ed|es)|"
+    r"affirmed|reaffirmed|reiterated|clarified|noted|opined|declared|decided|determined|concluded|stated|"
+    r"was of the view|took the view|propounded|enunciated|ratio|principle that|it was held|has been held)\b", re.I)
+BARE_NOTE = "Citation confirmed. The brief quotes no holding for it, so the proposition was not tested."
+
+
+_LEAD_INS = re.compile(r"\b(see|cf|vide|refer(?:red)?|relied|reliance|placed|upon|also|para(?:graph)?s?|at|ibid|supra|infra|"
+                       r"judgment|judgement|case|decision|the|in|of|to|and|on|a|an)\b", re.I)
+MIN_PROPOSITION_WORDS = 4
+
+
+def tests_proposition(citation: RawCitation) -> bool:
+    """Only text that quotes a judgment, says what it held, or states a real proposition can be Misquoted. A bare
+    reference (a Table of Authorities entry, 'See X v. Y', 'refer to ...') is checked for existence only."""
+    claim = citation.get("claimed_holding") or ""
+    if _QUOTE_CHARS.search(claim) or _ATTRIBUTION.search(claim):
+        return True
+    rest = claim
+    for piece in (citation.get("case_name"), citation.get("raw_text"), citation.get("reporter")):
+        if piece:
+            rest = rest.replace(piece, " ")
+    rest = re.sub(r"\([^)]*\)|\[[^\]]*\]|[\d.,;:/()\-]+", " ", rest)  # citations, years, page refs
+    words = [w for w in _LEAD_INS.sub(" ", rest).split() if len(w) > 2]
+    return len(words) >= MIN_PROPOSITION_WORDS
+
+
 def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
     return VerificationResult(
         citation_id=citation["id"],
@@ -178,6 +206,7 @@ def verify_citation(
     retrieval: RetrievalResult,
     client=None,
     source: str = "LIVE_SCRAPE",
+    test_proposition: bool = True,
 ) -> VerificationResult:
     """Compare a citation to its retrieved authority and assign one of the three verdicts.
 
@@ -212,6 +241,8 @@ def verify_citation(
             citation_confirmed=retrieval.get("citation_confirmed"),
         )
 
+    if not test_proposition:  # a bare reference: nothing was claimed about the holding, so nothing can be misquoted
+        return result("VERIFIED_GOOD_LAW", 0.9, BARE_NOTE)
     j = judge(citation, retrieval, client, excerpt)  # may raise APIUnavailable: no verdict, retry later
     status = "VERIFIED_GOOD_LAW" if j.holding_supported else "MISQUOTED_JUDGMENT"
     return result(status, j.confidence, j.notes, j.supporting_quote, j.actual_holding)

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from src import crypto, db
 
 UNIT_CITATIONS = 8  # one draft unit covers up to 8 citations
-MAX_CITATIONS = 300  # safety cap per run, not a quota (admin included)
+MAX_CITATIONS = 300  # abuse guard per run for ordinary accounts (not a quota); admins have no cap
 MAX_RECHECKS = 10  # human re-verifications per run
 
 

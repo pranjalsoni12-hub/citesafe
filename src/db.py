@@ -86,6 +86,17 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS idx_runs_user_created ON runs(user_email, created_at);
 
+CREATE TABLE IF NOT EXISTS citation_aliases (
+    citation_key TEXT PRIMARY KEY,
+    raw_citation TEXT NOT NULL,
+    case_name TEXT,
+    kanoon_doc_id TEXT,
+    source_url TEXT,
+    kind TEXT NOT NULL,
+    title TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS inquiries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -287,3 +298,48 @@ def list_inquiries(db_path=None) -> list:
     finally:
         conn.close()
     return [dict(r) for r in rows]
+
+
+# ---------- citation aliases: where a citation was already resolved (public data, shared by all users) ----------
+
+ALIAS_TTL_DAYS = {"KANOON": None, "AUTHENTIC": 30, "UNVERIFIED": 7}  # None = never expires
+
+
+def alias_key(raw_citation: str) -> str:
+    return hashlib.sha256(normalize_text(raw_citation).encode()).hexdigest()
+
+
+def put_alias(raw_citation: str, kind: str, *, case_name: Optional[str] = None, kanoon_doc_id: Optional[str] = None,
+              source_url: Optional[str] = None, title: Optional[str] = None, db_path=None) -> None:
+    """Remember a resolved citation. Only found results are stored: never Fabricated, never a failed lookup."""
+    if kind not in ALIAS_TTL_DAYS or not normalize_text(raw_citation):
+        return
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO citation_aliases (citation_key, raw_citation, case_name, kanoon_doc_id, source_url, kind, title) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(citation_key) DO UPDATE SET case_name = excluded.case_name, "
+                "kanoon_doc_id = excluded.kanoon_doc_id, source_url = excluded.source_url, kind = excluded.kind, "
+                "title = excluded.title, created_at = CURRENT_TIMESTAMP",
+                (alias_key(raw_citation), raw_citation, case_name, kanoon_doc_id, source_url, kind, title))
+    finally:
+        conn.close()
+
+
+def get_alias(raw_citation: str, db_path=None) -> Optional[dict]:
+    """The stored resolution for this citation, or None (also when it has expired)."""
+    if not normalize_text(raw_citation):
+        return None
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute("SELECT *, (julianday('now') - julianday(created_at)) AS age_days "
+                           "FROM citation_aliases WHERE citation_key = ?", (alias_key(raw_citation),)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    ttl = ALIAS_TTL_DAYS.get(row["kind"])
+    if ttl is not None and row["age_days"] > ttl:
+        return None
+    return dict(row)

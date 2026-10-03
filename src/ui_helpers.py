@@ -22,9 +22,23 @@ STATUS_META: Dict[str, dict] = {
                                       "made in the brief."},
     "FABRICATED_PRECEDENT": {"label": "Fabricated Precedent", "cls": "red", "rank": 0,
                              "bg": TOKENS["fabricated_bg"], "border": TOKENS["fabricated_bar"], "fg": TOKENS["fabricated_fg"],
-                             "meaning": "No matching judgment found on IndianKanoon.",
+                             "meaning": "No record found on IndianKanoon, court portals or legal digests.",
                              "explain": "No matching judgment was found on IndianKanoon for this citation."},
 }
+
+# Statuses of the web product only (the legacy Streamlit app keeps exactly the three above).
+EXTRA_STATUS_META: Dict[str, dict] = {
+    "AUTHENTIC_RECORD": {"label": "Authentic Record", "cls": "green", "rank": 2,
+                         "bg": TOKENS["verified_bg"], "border": TOKENS["verified_bar"], "fg": TOKENS["verified_fg"],
+                         "meaning": "Found on an official court portal or trusted legal reporter.",
+                         "explain": "Authentic judicial authority verified in court records/digests; full transcript "
+                                    "unindexed on Kanoon for automated line-by-line quote check."},
+    "UNVERIFIED_REFERENCE": {"label": "Unverified Reference", "cls": "orange", "rank": 1,
+                             "bg": TOKENS["misquoted_bg"], "border": TOKENS["misquoted_bar"], "fg": TOKENS["misquoted_fg"],
+                             "meaning": "Found only on non-official web commentary: needs manual review.",
+                             "explain": "Mentioned only on non-official web sources. Check it against the official report."},
+}
+ALL_STATUS_META: Dict[str, dict] = {**STATUS_META, **EXTRA_STATUS_META}
 FREE_UNLOCKED_CARDS = 5  # temporary user-testing limit
 SOURCE_DISPLAY_CHARS = 2500
 _IK_DOC = re.compile(r"^https://indiankanoon\.org/doc/\d+/$")
@@ -194,7 +208,7 @@ digraph G {
   brief [label="Legal brief", fillcolor="#F1F5F9"];
   extractor [label="citation_extractor\\nregex -> Gemini fallback", color="#0055A1"];
   cache [label="cache_resolver\\nSQLite precedent_cache", color="#0055A1"];
-  retriever [label="canonical_retriever\\nIndianKanoon API -> DuckDuckGo", color="#0055A1"];
+  retriever [label="case_retriever\\nIndianKanoon API -> DuckDuckGo", color="#0055A1"];
   verifier [label="semantic_verifier\\ntitle gate + Gemini (T=0)", color="#0055A1"];
   compiler [label="report_compiler\\nscore + cache write", color="#0F1A57"];
   ui [label="Streamlit UI\\n3 verdicts", fillcolor="#F1F5F9"];
@@ -219,7 +233,7 @@ NODE_SPECS: Dict[str, dict] = {
     "cache_resolver": {
         "does": "SHA-256 key over normalised case name + reporter. A hit skips the search and reuses the stored IndianKanoon URL and judgment text.",
         "fallback": "The cache stores case identity and text, not verdicts, so the claimed proposition is still checked on every run."},
-    "canonical_retriever": {
+    "case_retriever": {
         "does": "Strict query with parties + reporter, then one relaxed retry with each party quoted separately. Only indiankanoon.org/doc/<id>/ results are accepted, the title gate rejects unrelated pages, and the full judgment text is fetched for the verifier. Zero matches after the relaxed retry means Fabricated Precedent.",
         "fallback": "IndianKanoon API calls retry up to 3 times with backoff, then fall back to DuckDuckGo. If search stays unreachable the citation gets no verdict - you see an 'API connection interrupted' warning with a Retry button, never a guess."},
     "semantic_verifier": {

@@ -15,17 +15,12 @@ function when(iso: string): string {
 }
 
 function ScoreBadge({ run }: { run: Run }) {
-  if (run.status === "running") {
-    return <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#B45309]">In progress</span>;
-  }
-  if (run.status !== "completed") {
-    return <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#B45309]">{run.status}</span>;
-  }
-  if (run.score == null) {
-    return <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-semibold text-stone-600 ring-1 ring-stone-200">No score</span>;
-  }
-  const tone = run.score >= 80 ? "bg-[#DCFCE7] text-[#15803D]" : run.score >= 50 ? "bg-[#FEF3C7] text-[#B45309]" : "bg-[#FEE2E2] text-[#B91C1C]";
-  return <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", tone)}>{run.score}/100</span>;
+  const pill = "rounded-full border px-2.5 py-0.5 text-xs font-semibold";
+  if (run.status === "running") return <span className={cn(pill, "badge-amber")}>In progress</span>;
+  if (run.status !== "completed") return <span className={cn(pill, "badge-amber")}>{run.status}</span>;
+  if (run.score == null) return <span className="text-xs text-stone-500">No score</span>;
+  const tone = run.score >= 80 ? "badge-green" : run.score >= 50 ? "badge-amber" : "badge-red";
+  return <span className={cn(pill, tone)}>{run.score}/100</span>;
 }
 
 /** Past reports as a table in a modal: pick a row to open that report in full. */

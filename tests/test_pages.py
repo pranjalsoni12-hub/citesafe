@@ -105,7 +105,7 @@ def test_vet_page_runs_the_same_widget(tmp_path):
     at = make(tmp_path)
     at.switch_page("views/vet.py").run()
     assert not at.exception
-    at.text_area(key="brief").set_value("Lalita Kumari v. Govt. of U.P., (2014) 2 SCC 1.").run()
+    at.text_area(key="brief").set_value("The Supreme Court held that police may refuse to register an FIR in Lalita Kumari v. Govt. of U.P., (2014) 2 SCC 1.").run()
     next(t for t in at.button if t.label == "Audit Brief").click().run()
     assert not at.exception
     assert at.session_state["audit"]["verified"][0]["status"] == "MISQUOTED_JUDGMENT"
