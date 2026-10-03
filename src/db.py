@@ -141,6 +141,12 @@ def init_db(db_path=None) -> None:
     try:
         with conn:
             conn.executescript(SCHEMA)
+        for table in ("citation_aliases", "precedent_cache"):  # older databases: add the forum column (idempotent)
+            try:
+                with conn:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN docsource TEXT")
+            except sqlite3.OperationalError:
+                pass
     finally:
         conn.close()
 
@@ -167,6 +173,7 @@ def insert_precedent(
     holding_summary: Optional[str] = None,
     is_good_law: bool = True,
     db_path=None,
+    docsource: Optional[str] = None,
 ) -> str:
     """Insert a precedent, or refresh it and bump hit_count if it exists."""
     key = make_cache_key(case_name, reporter)
@@ -177,18 +184,19 @@ def insert_precedent(
                 """
                 INSERT INTO precedent_cache
                     (cache_key, case_name, reporter, canonical_title, canonical_url,
-                     holding_summary, is_good_law)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                     holding_summary, is_good_law, docsource)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     canonical_title = excluded.canonical_title,
                     canonical_url = excluded.canonical_url,
                     holding_summary = excluded.holding_summary,
                     is_good_law = excluded.is_good_law,
+                    docsource = excluded.docsource,
                     hit_count = hit_count + 1,
                     last_verified_at = CURRENT_TIMESTAMP
                 """,
                 (key, case_name, reporter, canonical_title, canonical_url,
-                 holding_summary, int(is_good_law)),
+                 holding_summary, int(is_good_law), docsource),
             )
     finally:
         conn.close()
@@ -310,7 +318,8 @@ def alias_key(raw_citation: str) -> str:
 
 
 def put_alias(raw_citation: str, kind: str, *, case_name: Optional[str] = None, kanoon_doc_id: Optional[str] = None,
-              source_url: Optional[str] = None, title: Optional[str] = None, db_path=None) -> None:
+              source_url: Optional[str] = None, title: Optional[str] = None, docsource: Optional[str] = None,
+              db_path=None) -> None:
     """Remember a resolved citation. Only found results are stored: never Fabricated, never a failed lookup."""
     if kind not in ALIAS_TTL_DAYS or not normalize_text(raw_citation):
         return
@@ -318,11 +327,11 @@ def put_alias(raw_citation: str, kind: str, *, case_name: Optional[str] = None, 
     try:
         with conn:
             conn.execute(
-                "INSERT INTO citation_aliases (citation_key, raw_citation, case_name, kanoon_doc_id, source_url, kind, title) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(citation_key) DO UPDATE SET case_name = excluded.case_name, "
+                "INSERT INTO citation_aliases (citation_key, raw_citation, case_name, kanoon_doc_id, source_url, kind, title, docsource) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(citation_key) DO UPDATE SET case_name = excluded.case_name, "
                 "kanoon_doc_id = excluded.kanoon_doc_id, source_url = excluded.source_url, kind = excluded.kind, "
-                "title = excluded.title, created_at = CURRENT_TIMESTAMP",
-                (alias_key(raw_citation), raw_citation, case_name, kanoon_doc_id, source_url, kind, title))
+                "title = excluded.title, docsource = excluded.docsource, created_at = CURRENT_TIMESTAMP",
+                (alias_key(raw_citation), raw_citation, case_name, kanoon_doc_id, source_url, kind, title, docsource))
     finally:
         conn.close()
 
@@ -343,3 +352,21 @@ def get_alias(raw_citation: str, db_path=None) -> Optional[dict]:
     if ttl is not None and row["age_days"] > ttl:
         return None
     return dict(row)
+
+
+def delete_alias(raw_citation: str, db_path=None) -> None:
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM citation_aliases WHERE citation_key = ?", (alias_key(raw_citation),))
+    finally:
+        conn.close()
+
+
+def delete_precedent(cache_key: str, db_path=None) -> None:
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM precedent_cache WHERE cache_key = ?", (cache_key,))
+    finally:
+        conn.close()

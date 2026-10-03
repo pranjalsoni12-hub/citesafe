@@ -292,3 +292,5 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - `src/evidence.py`: `forum_plausible`, `classify_evidence` (JUDGMENT_FULL_TEXT / OFFICIAL_RECORD / MENTION_ONLY / NONE) and `decide_missing` (FABRICATED / NOT_CONFIRMED). Used by `graph._retrieve_one` and `fallback.resolve` so first pass and fallback agree.
 - `sanitize_case_name` (src/extractor.py) is the single validator for case names; a sentence never reaches a query. A Table of Authorities needs a heading or column header; numbered paragraphs are never rows.
 - Each verdict carries an `evidence` block; `scripts/probe.py` explains any decision. Regression corpus: `tests/regression/`.
+
+- Cache gates (`src/cachecheck.py`): `citation_aliases` and `precedent_cache` hits are re-validated on read with the same title/year/forum gates as a fresh search and purged if they fail; every API start sweeps both tables the same way. `scripts/purge_caches.py [--db] [--match] [--all] [--yes]` clears by hand; `scripts/probe.py --db` reproduces a poisoned cache.

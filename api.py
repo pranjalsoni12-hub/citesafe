@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from src import auth, config, db, memory, runs, userdb
+from src import cachecheck, auth, config, db, memory, runs, userdb
 from src.auth import AuthError, User
 from src.documents import MAX_CHARS, Document, DocumentError, load_document, pages_from_text
 from src.graph import Deps, check_existence, vet_citation
@@ -48,6 +48,11 @@ def get_google_verifier() -> Callable[[str], Dict[str, Any]]:
 async def lifespan(app: FastAPI):
     deps = app.dependency_overrides.get(get_deps, get_deps)()
     await run_in_threadpool(db.ensure_db, deps.get("db_path"))
+    purged = await run_in_threadpool(cachecheck.sweep, deps.get("db_path"))
+    n_purged = sum(len(v) for v in purged.values())
+    if n_purged:
+        print(f"[startup] removed {n_purged} stale cache entr{'y' if n_purged == 1 else 'ies'} that fail the current "
+              "matching rules (year, forum, parties)", flush=True)
     repaired = await run_in_threadpool(userdb.interrupt_stale_runs, deps.get("db_path"))
     if repaired:
         print(f"[startup] marked {repaired} unfinished run(s) as interrupted and refunded their units", flush=True)

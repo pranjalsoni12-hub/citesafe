@@ -12,7 +12,7 @@ from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import db, evidence, fallback, vetcache
+from src import cachecheck, db, evidence, fallback, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
@@ -82,7 +82,12 @@ def _cached_retrieval(c: RawCitation, deps: Deps) -> Optional[RetrievalResult]:
     if not c["case_name"]:
         return None
     can_fetch = deps.doc_fn is not None or bool(_retriever.get_ik_token())
-    row = db.get_precedent(db.make_cache_key(c["case_name"], c["reporter"]), deps.db_path)
+    key = db.make_cache_key(c["case_name"], c["reporter"])
+    row = db.get_precedent(key, deps.db_path)
+    if row is not None and not cachecheck.entry_ok(c["case_name"], c["reporter"], row["canonical_title"], row.get("docsource"), c["court"]):
+        cachecheck.note_rejection(f"precedent cache: {row['canonical_title']!r} fails the gates for {c['reporter']}")
+        db.delete_precedent(key, deps.db_path)   # an old mistake must not outlive a rule change
+        return None
     if row is not None and can_fetch and len(row["holding_summary"] or "") < MIN_CACHED_TEXT:
         return None  # snippet-only entry: refetch the real judgment (persisting then overwrites it)
     if row is None:
@@ -100,7 +105,13 @@ def _alias_get(c: RawCitation, deps: Deps) -> Optional[dict]:
     if not c["reporter"]:
         return None
     try:
-        return db.get_alias(c["reporter"], deps.db_path)
+        alias = db.get_alias(c["reporter"], deps.db_path)
+        if alias and alias["kind"] == "KANOON" and not cachecheck.entry_ok(
+                c["case_name"], c["reporter"], alias["title"], alias.get("docsource"), c["court"]):
+            cachecheck.note_rejection(f"alias cache: {alias['title']!r} fails the gates for {c['reporter']}")
+            db.delete_alias(c["reporter"], deps.db_path)
+            return None
+        return alias
     except Exception:
         return None
 
@@ -198,7 +209,7 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
         return "unresolved", "error", False
     if r["found"] and r["query_used"] != "alias":
         _alias_put(c, "KANOON", deps, kanoon_doc_id=_doc_id(r["canonical_url"]), title=r["canonical_title"],
-                   source_url=r["canonical_url"])
+                   source_url=r["canonical_url"], docsource=r.get("docsource"))
     if not r["found"]:
         tried = r["query_used"].count(" | ") + 1
         problem = structural_problem(c["reporter"])
@@ -257,7 +268,7 @@ def _persist(c: RawCitation, v: VerificationResult, retrieval: Optional[dict], d
         db.insert_precedent(
             c["case_name"], c["reporter"], canonical_title=v["canonical_title"],
             canonical_url=v["canonical_url"], holding_summary=_cacheable_text(retrieval, v),
-            is_good_law=True, db_path=deps.db_path)
+            is_good_law=True, db_path=deps.db_path, docsource=v.get("court"))
 
 
 def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
