@@ -14,8 +14,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.context import context_name
 from src.documents import Document, pages_from_text
+from src.doctype import pleading_markers
 from src.extractor import (_BOUNDARY, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations,
-                           scrub_noise)
+                           scrub_noise, sanitize_case_name, _PARTY)
 from src.retriever import split_parties
 from src.types import RawCitation
 
@@ -23,6 +24,7 @@ STATUS_OK = "INTERNAL_REFERENCE_OK"
 ROLE_APPROVAL, ROLE_DISTINGUISHED = "Cited with approval", "Distinguished"
 ROLE_OVERRULED, ROLE_REFERRED = "Overruled / doubted", "Referred to by the Bench"
 
+_STARTS_WITH_PARTIES = re.compile(rf"^{_PARTY}\s+(?:v\.?|vs\.?|versus)\s+")
 _V = re.compile(r"\s(?:v\.?|vs\.?|versus)\s", re.I)
 _SERIAL = re.compile(r"^(\d{1,3})\s*[.):\-]?\s*(?:\|\s*)?(\S.*)$")
 _HEADER = re.compile(r"(?i)\b(s(?:r|erial)?\.?\s*no\.?|case\s*(?:title|name)|citation|decided\s*on|"
@@ -127,6 +129,8 @@ def _find_rows(doc: Document) -> Tuple[List[_Row], List[int]]:
     last_serial = 0
     columns: Optional[Tuple[List[int], List[str]]] = None
     done = False
+    heading_seen = False  # a real Table of Authorities announces itself; numbered paragraphs do not
+    pleading = bool(pleading_markers(doc.text))
 
     def touch(row: _Row, number: int) -> None:
         if number not in row.pages:
@@ -145,6 +149,7 @@ def _find_rows(doc: Document) -> Tuple[List[_Row], List[int]]:
                 columns = header
                 continue
             if re.match(r"(?i)^\s*(table of authorities|list of authorities|index|compilation)\b", raw):
+                heading_seen = True
                 continue
             if columns:  # column-bound parsing: serial in column 0, every other cell stays in its own column
                 starts, roles = columns
@@ -175,7 +180,10 @@ def _find_rows(doc: Document) -> Tuple[List[_Row], List[int]]:
                 if m:
                     serial = int(m.group(1))
                     expected = serial <= 3 if not rows else serial == last_serial + 1
-                    if expected and _V.search(" " + m.group(2) + " "):
+                    # a numbered PARAGRAPH is not a row: without a heading a row must be short with the parties up front,
+                    # and a pleading (petition, written submissions...) never gets rows inferred from its numbering
+                    row_like = heading_seen or (not pleading and len(line) <= 140 and bool(_STARTS_WITH_PARTIES.match(m.group(2))))
+                    if expected and row_like and _V.search(" " + m.group(2) + " "):
                         current = _Row(serial, [[m.group(2)]], [page.number], ["title"])
                         rows.append(current)
                         last_serial = serial
@@ -400,7 +408,7 @@ def _parse_with_toa(doc: Document, rows: List[_Row], toa_pages: List[int]) -> Op
         authorities.append({
             "entry_type": "PRIMARY",
             "serial_no": f["serial"],
-            "case_name": f["title"],
+            "case_name": sanitize_case_name(f["title"]),
             "citation": f["citation"],
             "court_forum": f["court"],
             "decision_date": f["date"],
@@ -409,7 +417,7 @@ def _parse_with_toa(doc: Document, rows: List[_Row], toa_pages: List[int]) -> Op
             "secondary_citations_embedded": secondaries,
         })
         primaries.append(RawCitation(
-            id=f"c{idx}", raw_text=f["citation"] or f["title"], case_name=f["title"], reporter=f["citation"],
+            id=f"c{idx}", raw_text=f["citation"] or f["title"], case_name=sanitize_case_name(f["title"]), reporter=f["citation"],
             year=f["year"], court=f["court"], claimed_holding=proposition, serial_no=f["serial"]))  # type: ignore[typeddict-item]
         meta[f"c{idx}"] = {"serial": f["serial"], "raw_snippet": f["raw"], "pages": pages_found or f["toa_pages"],
                            "appearance": "PRIMARY_AUTHORITY", "name_source": "table",

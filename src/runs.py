@@ -10,7 +10,9 @@ from src.auth import User
 from src.analysis import HITL_MESSAGE, build_analysis
 from src.compilation import merge_with_brief, parse_compilation
 from src.documents import Document, pages_from_text
+from src.extractor import sanitize_case_name
 from src.graph import Deps, SCORE_WEIGHTS
+from src.types import RawCitation
 from src.resilience import APIUnavailable
 from src.vetstream import PING_S, vet_all
 
@@ -100,6 +102,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             parsed = await asyncio.to_thread(parse_compilation, doc, d.client)
             if brief is not None:
                 parsed = await asyncio.to_thread(merge_with_brief, parsed, brief, d.client)
+            parsed.citations = [RawCitation(**{**c, "case_name": sanitize_case_name(c["case_name"])})  # type: ignore[typeddict-item]
+                                for c in parsed.citations]
             citations = parsed.citations
         except APIUnavailable:
             await channel.emit({"type": "error", "status": 503, "message": "API connection interrupted; please retry."})

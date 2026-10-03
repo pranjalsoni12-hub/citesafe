@@ -23,6 +23,8 @@ export interface Verdict {
   vendor_citation?: boolean;
   /** Qualifier such as "Verified via party search (vendor citation not indexed)"; the verdict itself is unchanged. */
   match_note?: string | null;
+  /** Why this status was given: what kind of evidence, and which forums were compared. */
+  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null };
   verdict: VerdictKind;
   citation: string;
   case_name: string;

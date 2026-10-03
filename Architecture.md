@@ -286,3 +286,9 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - Limits: 8 citations = 1 brief (unit); more = further units; admins have no cap; ordinary users keep a 300-citation abuse guard. Non-citation noise (MoRTH, Arbitral Tribunal...) is filtered before counting.
 - API JSON uses `case_name` (not `canonical_title`) for authority titles; no user-facing text says "canonical".
 - Web fallback search: Serper.dev (Google results). Set SERPER_API_KEY (Railway variable / local .env); without it the fallback is off and behaviour is as before it existed. DuckDuckGo is no longer used for the fallback (it returned nothing for site:-restricted queries when tested live).
+
+
+## Phase 18: Evidence integrity and the outcome truth table
+- `src/evidence.py`: `forum_plausible`, `classify_evidence` (JUDGMENT_FULL_TEXT / OFFICIAL_RECORD / MENTION_ONLY / NONE) and `decide_missing` (FABRICATED / NOT_CONFIRMED). Used by `graph._retrieve_one` and `fallback.resolve` so first pass and fallback agree.
+- `sanitize_case_name` (src/extractor.py) is the single validator for case names; a sentence never reaches a query. A Table of Authorities needs a heading or column header; numbered paragraphs are never rows.
+- Each verdict carries an `evidence` block; `scripts/probe.py` explains any decision. Regression corpus: `tests/regression/`.

@@ -124,10 +124,12 @@ def test_an_unrelated_page_cannot_make_a_fake_case_authentic(tmp_path):
     assert kind == "verdict" and v["status"] == "FABRICATED_PRECEDENT"      # open citation, nothing anywhere
 
 
-def test_vendor_only_with_no_evidence_stays_could_not_confirm(tmp_path):
-    vendor = cit(name="Quasar Traders v. CIT", reporter="2011 SCC OnLine Del 1234")
-    kind, payload, _ = vet_citation(vendor, deps(tmp_path, web=Web()))
-    assert kind == "unresolved" and payload == "not_confirmed"
+def test_vendor_citation_with_no_evidence_anywhere_is_fabricated(tmp_path):
+    vendor = cit(name="National Freight Corridors Ltd. v. Union of India", reporter="2024 SCC OnLine Del 9911",
+                 claim="The respondents cannot rely on the purported decision.")
+    web = Web()
+    kind, v, _ = vet_citation(vendor, deps(tmp_path, web=web))
+    assert kind == "verdict" and v["status"] == "FABRICATED_PRECEDENT" and web.queries     # the web check really ran
 
 
 def test_no_web_search_injected_in_tests_means_the_old_behaviour(tmp_path):
@@ -137,8 +139,10 @@ def test_no_web_search_injected_in_tests_means_the_old_behaviour(tmp_path):
 
 def test_naked_citation_must_appear_literally(tmp_path):
     naked = cit(name="", reporter=OPEN_CITE, claim="Privacy is a fundamental right.")
-    ok = Web(web_hit(PORTAL_URL, "Puttaswamy judgment - Supreme Court of India", "reported at (2017) 10 SCC 1"))
+    ok = Web(web_hit(PORTAL_URL, "Puttaswamy judgment (2017) 10 SCC 1 - Supreme Court of India", "reported at (2017) 10 SCC 1"))
     assert vet_citation(naked, deps(tmp_path / "one", web=ok))[1]["status"] == "AUTHENTIC_RECORD"
+    mention = Web(web_hit(PORTAL_URL, "Some other judgment - Supreme Court of India", "relying on (2017) 10 SCC 1 the Court"))
+    assert vet_citation(naked, deps(tmp_path / "three", web=mention))[1]["status"] == "UNVERIFIED_REFERENCE"
     nope = Web(web_hit(PORTAL_URL, "Another judgment - Supreme Court of India", "(2013) 4 SCC 1"))
     assert vet_citation(naked, deps(tmp_path / "two", web=nope))[1]["status"] == "FABRICATED_PRECEDENT"
 

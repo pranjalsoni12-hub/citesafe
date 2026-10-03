@@ -125,10 +125,18 @@ def c_of(name, reporter, year=None):
             "claimed_holding": "x", "serial_no": 1}
 
 
-def test_zero_hits_on_a_vendor_only_citation_is_not_fabricated():
-    kind, payload, _ = _retrieve_one(c_of("Foo Ltd. v. CIT", "(2011) 332 ITR 167 (Del)", 2011), Deps(search_fn=lambda q: []))
-    assert (kind, payload) == ("unresolved", "not_confirmed")
-    kind, payload, _ = _retrieve_one(c_of("Foo v. Bar", "MANU/SC/0540/2010", 2010), Deps(search_fn=lambda q: []))
+def test_zero_hits_on_a_vendor_citation_is_fabricated_once_the_web_check_ran_too():
+    # an injected search world is closed: IndianKanoon and the web check both returned nothing
+    for name, rep, yr in (("Foo Ltd. v. CIT", "(2011) 332 ITR 167 (Del)", 2011), ("Foo v. Bar", "MANU/SC/0540/2010", 2010)):
+        kind, payload, _ = _retrieve_one(c_of(name, rep, yr), Deps(search_fn=lambda q: []))
+        assert kind == "verdict" and payload["status"] == "FABRICATED_PRECEDENT"
+
+
+def test_a_vendor_citation_is_only_could_not_confirm_when_the_web_check_could_not_run(monkeypatch):
+    from src import retriever
+    monkeypatch.setattr(retriever, "default_search", lambda q: [])
+    monkeypatch.setattr(retriever, "web_search_configured", lambda: False)
+    kind, payload, _ = _retrieve_one(c_of("Foo Ltd. v. CIT", "(2011) 332 ITR 167 (Del)", 2011), Deps())
     assert (kind, payload) == ("unresolved", "not_confirmed")
 
 

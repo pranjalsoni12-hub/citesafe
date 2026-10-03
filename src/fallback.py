@@ -10,6 +10,7 @@ import re
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
+from src import evidence
 from src.acronyms import expand_name
 from src.retriever import citation_variants, parse_results
 from src.verifier import title_matches
@@ -119,16 +120,26 @@ def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
             break
     relevant_hits = [r for r in results if relevant(r, case_name, variants, year)]
 
-    # 1. an indiankanoon.org document: the full judgment, verified as normal
+    def about(r: Dict) -> bool:
+        """Is the page TITLED with this case? A page whose snippet merely mentions it proves nothing more than a mention."""
+        title = clean_title(r.get("title") or "", case_name)
+        if case_name:
+            return title_matches(case_name, title)
+        return any(_norm(v) and _norm(v) in _norm(r.get("title") or "") for v in variants)
+
+    def kind_of(r: Dict) -> str:
+        return evidence.classify_page(classify(r.get("href") or r.get("url") or ""), about(r))
+
+    # 1. an indiankanoon.org document titled with this case: the full judgment, verified as normal
     for r in relevant_hits:
         m = _DOC_ID.search(r.get("href") or r.get("url") or "")
-        if m:
+        if m and kind_of(r) == evidence.JUDGMENT_FULL_TEXT:
             hit = parse_results([{**r, "href": f"https://indiankanoon.org/doc/{m.group(1)}/"}])
             if hit and (accept is None or accept(hit[0])):
                 return "kanoon", hit[0]
 
-    # 2. court portals and trusted reporters: take the clean title back to IndianKanoon
-    official = [r for r in relevant_hits if classify(r.get("href") or r.get("url") or "") in ("OFFICIAL", "TRUSTED")]
+    # 2. court portals and trusted reporters titled with this case: take the clean title back to IndianKanoon
+    official = [r for r in relevant_hits if kind_of(r) == evidence.OFFICIAL_RECORD]
     for r in official[:2]:
         name = clean_title(r.get("title") or "", case_name)
         for hit in parse_results(kanoon_title_search(f'title: "{name}"') or []):
@@ -137,16 +148,15 @@ def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
     if official:
         r = official[0]
         url = r.get("href") or r.get("url") or ""
-        page = clean_title(r.get("title") or "", case_name)
-        return "authentic", {"source_url": url, "title": _shown(case_name, page),
+        return "authentic", {"source_url": url, "title": clean_title(r.get("title") or "", case_name),
                              "domain": domain_of(url), "note": AUTHENTIC_NOTE}
 
-    # 3. anything else that is clearly about this case
+    # 3. everything else that mentions this citation is a lead, never a confirmation
     if relevant_hits:
         r = relevant_hits[0]
         url = r.get("href") or r.get("url") or ""
         page = clean_title(r.get("title") or "", case_name)
-        about = page if (page and not title_matches(case_name, page)) else ""
-        return "unverified", {"source_url": url, "title": _shown(case_name, page), "domain": domain_of(url),
-                              "note": unverified_note(url, about)}
+        mention = page if (page and not about(r)) else ""
+        return "unverified", {"source_url": url, "title": case_name or page, "domain": domain_of(url),
+                              "note": unverified_note(url, mention)}
     return None

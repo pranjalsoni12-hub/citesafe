@@ -169,6 +169,11 @@ def execute_search_fallback(query: str, num_results: int = 5) -> List[Dict]:
 web_search = execute_search_fallback
 
 
+def web_search_configured() -> bool:
+    """Can the fallback web check run at all? (A SERPER_API_KEY is set.)"""
+    return bool(config.secret("SERPER_API_KEY"))
+
+
 def _ik_query(query: str) -> str:
     """Drop the DuckDuckGo-only `site:` operator; IndianKanoon's own search doesn't use it."""
     return re.sub(r"^\s*site:\S+\s*", "", query).strip()

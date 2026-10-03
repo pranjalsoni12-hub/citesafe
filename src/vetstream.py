@@ -10,6 +10,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 from src.extractor import is_vendor_citation
 from src.graph import Deps, check_existence, vet_citation
 from src.retriever import citation_variants
+from src.evidence import JUDGMENT_FULL_TEXT, MENTION_ONLY, NONE, OFFICIAL_RECORD, evidence_block
 from src.types import RawCitation, VerificationResult
 from src.ui_helpers import ALL_STATUS_META as STATUS_META
 
@@ -18,6 +19,9 @@ PING_S = 10.0
 UNRESOLVED_REASONS = {"lookup": "IndianKanoon lookup failed", "llm": "AI verification failed",
                       "error": "Unexpected error",
                       "not_confirmed": "Could not confirm: check this citation"}
+
+_CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMENT_FULL_TEXT, "AUTHENTIC_RECORD": OFFICIAL_RECORD,
+          "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
 Emit = Callable[[Dict], Awaitable[None]]
 
@@ -69,6 +73,8 @@ def verdict_dict(citation: RawCitation, result: VerificationResult) -> Dict:
         "vendor_citation": is_vendor_citation(citation["reporter"]),
         "match_note": match_note(result["status"], citation["reporter"], result.get("citation_confirmed"),
                                  result.get("match_basis")),
+        "evidence": evidence_block(_CLASS[result["status"]], basis=result.get("match_basis"), cited_court=citation["court"],
+                                   hit_forum=result.get("court"), source=result.get("canonical_url")),
     }
 
 

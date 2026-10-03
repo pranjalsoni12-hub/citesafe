@@ -12,13 +12,13 @@ from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import db, fallback, vetcache
+from src import db, evidence, fallback, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
-from src.extractor import extract_sections, structural_problem
-from src.retriever import SearchUnavailable, citation_in_text, exact_citation, fetch_doc_text, retrieve_canonical
+from src.extractor import extract_sections, sanitize_case_name, structural_problem
+from src.retriever import SearchUnavailable, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
 from src.verifier import citation_year, tests_proposition, title_matches, verify_citation, year_plausible, zero_hit_result
 
@@ -131,10 +131,19 @@ def _unindexed_result(c: RawCitation, kind: str, info: dict) -> VerificationResu
 
 
 def _web_search(deps: Deps):
-    """The fallback's web search: injected, else DuckDuckGo, but never the network when tests inject search_fn."""
+    """The fallback's web search: injected, else Serper when a key is set, else None (the check cannot run).
+    Never the network when tests inject search_fn."""
     if deps.web_search_fn is not None:
         return deps.web_search_fn
-    return None if deps.search_fn is not None else _retriever.web_search
+    if deps.search_fn is not None:
+        return None
+    return _retriever.web_search if _retriever.web_search_configured() else None
+
+
+def _clean(c: RawCitation) -> RawCitation:
+    """The one place a case name is validated before any search: a sentence never becomes a query."""
+    name = sanitize_case_name(c["case_name"])
+    return c if name == c["case_name"] else RawCitation(**{**c, "case_name": name})  # type: ignore[typeddict-item]
 
 
 def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
@@ -142,10 +151,14 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     ('unresolved', reason); `relaxed` = the party-name query was needed.
 
     Never raises: one citation's failure must not take the others down."""
+    c = _clean(c)
     name = c["case_name"]
     year = citation_year(c)
-    accept = ((lambda h, n=name: title_matches(n, h["title"]) and year_plausible(h["title"], year))
-              if name else None)
+    def _forum_ok(h: dict) -> bool:
+        return evidence.forum_plausible(c["court"], c["reporter"], h.get("docsource"))   # the forum comes from docsource only: party names say "Commission", "Board"...
+
+    accept = ((lambda h, n=name: title_matches(n, h["title"]) and year_plausible(h["title"], year) and _forum_ok(h))
+              if name else (lambda h: _forum_ok(h)))
     alias = _alias_get(c, deps)
     if alias and alias["kind"] in ("AUTHENTIC", "UNVERIFIED"):
         return "verdict", _unindexed_result(c, alias["kind"], {
@@ -160,8 +173,10 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
         else:
             r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year, court=c["court"],
                                    sections=extract_sections(c["claimed_holding"]))
+        ws = _web_search(deps)
+        # An injected search world is closed (nothing else to ask); otherwise the web check runs only if configured.
+        web_ran = ws is not None or deps.search_fn is not None
         if not r["found"] and (c["reporter"] or name):
-            ws = _web_search(deps)
             if ws is not None:  # self-healing: court portals and legal digests, before anyone says Fabricated
                 try:
                     found = fallback.resolve(name, c["reporter"], year, ws, deps.search_fn or _retriever.default_search,
@@ -187,13 +202,15 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     if not r["found"]:
         tried = r["query_used"].count(" | ") + 1
         problem = structural_problem(c["reporter"])
-        # Fabricated needs a citation IndianKanoon would actually index (open reporter / neutral citation) or an
-        # impossible format. Zero hits on a vendor-only citation (MANU, SCC OnLine, ITR, Taxman...) or on a
-        # name with no citation at all proves nothing: the person is asked to check it instead.
-        if not problem and not exact_citation(c["reporter"]):
+        # Fabricated only when IndianKanoon AND the web check both found nothing (evidence.decide_missing); if the web
+        # check could not run, or there is no citation at all, the person is asked to check it instead.
+        variants = citation_variants(c["reporter"])   # docket numbers and the like are no reporter citation at all
+        kind = "open" if exact_citation(c["reporter"]) else ("vendor" if variants else "none")
+        if evidence.decide_missing(web_ran, kind, bool(problem)) == evidence.NOT_CONFIRMED:
             return "unresolved", "not_confirmed", r["relaxed"]
-        note = (f"No matching judgment found on IndianKanoon (searched {tried} way{'s' if tried != 1 else ''}: "
-                "citation, party names with acronyms expanded, party + section + forum)."
+        note = (f"No matching judgment found on IndianKanoon, court portals or legal digests (searched {tried} way"
+                f"{'s' if tried != 1 else ''}: citation, party names with acronyms expanded, party + section + forum, "
+                "and a web search restricted to court and legal-reporter sites)."
                 + (f" The citation itself is not valid: {problem}." if problem else ""))
         return "verdict", zero_hit_result(c, note), r["relaxed"]
     fetch = deps.doc_fn or fetch_doc_text

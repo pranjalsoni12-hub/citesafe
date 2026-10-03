@@ -56,7 +56,11 @@ _PARTY = rf"{_TOK}(?:\s+{_TOK}){{0,9}}"
 _NAME_RE = re.compile(
     rf"(?P<p1>{_PARTY})\s+(?:v\.?|vs\.?|Vs\.?|versus)\s+(?P<p2>{_PARTY})$"
 )
-_LEAD_STOP = {"See", "Also", "Cf", "Cf.", "Vide", "In", "Per", "Compare", "Following", "And"}
+_LEAD_STOP = {"See", "Also", "Cf", "Cf.", "Vide", "In", "Per", "Compare", "Following", "And", "However", "Moreover",
+              "Furthermore", "Thus", "Hence", "Finally", "Firstly", "Secondly", "Thirdly", "Similarly", "Accordingly",
+              "Therefore", "Further", "Additionally", "Recently", "Subsequently", "Lastly", "Notably", "Indeed",
+              "Reliance", "Relying", "Reference", "Refer", "As", "Per", "Under", "Even", "Again"}
+_CONNECTORS = {"of", "and", "&", "for", "by"}  # lowercase glue words a party name never starts with
 _TRAIL_RE = re.compile(
     r"(?:,?\s*(?:reported\s+(?:in|at)|reported|cited\s+as|decided\s+in|at))$", re.I
 )
@@ -199,7 +203,7 @@ def _case_name(text: str, masked: str, start: int, lower: int) -> str:
     if not m:
         return ""
     p1 = m.group("p1").split()
-    while p1 and p1[0] in _LEAD_STOP:
+    while p1 and (p1[0] in _LEAD_STOP or p1[0] in _CONNECTORS):
         p1.pop(0)
     if not p1:
         return ""
@@ -339,3 +343,40 @@ def scrub_noise(c: RawCitation) -> Optional[RawCitation]:
     if noisy or not _PARTY_PAIR.search(name + " "):
         return None
     return c
+
+
+# ---------- one validator for case names: a sentence must never reach a search query ----------
+
+_PAIR_RE = re.compile(rf"(?P<p1>{_PARTY})\s+(?:v\.?|vs\.?|Vs\.?|versus)\s+(?P<p2>{_PARTY})")
+MAX_NAME_WORDS = 14
+
+
+def party_pair(text: str) -> str:
+    """The LAST 'X v. Y' pair in `text` ('Furthermore, in CIT v. Sunbeam Auto Ltd.' -> 'CIT v. Sunbeam Auto Ltd.'),
+    with lead-in words dropped; '' if there is none."""
+    best = None
+    for m in _PAIR_RE.finditer(text):
+        best = m
+    if best is None:
+        return ""
+    p1 = text[best.start("p1"): best.end("p1")].split()
+    while p1 and (p1[0] in _LEAD_STOP or p1[0] in _CONNECTORS):
+        p1.pop(0)
+    p2 = text[best.start("p2"): best.end("p2")].split()
+    return f"{' '.join(p1)} v. {' '.join(p2)}" if p1 and p2 else ""
+
+
+def sanitize_case_name(name: Optional[str]) -> str:
+    """A clean case name, or ''. Already-clean names pass through unchanged; a sentence, a lead-in or a paragraph is
+    cut down to its last 'X v. Y' pair; anything else that is not a short name is dropped (never sent to a search)."""
+    name = _collapse(name or "")
+    if not name:
+        return ""
+    first = name.split()[0]
+    has_boundary = bool(_BOUNDARY.search(_mask(name, [])))
+    if len(name.split()) <= MAX_NAME_WORDS and not has_boundary and first not in _LEAD_STOP and not re.match(r"^\d+\s*[.)]", name):
+        return name
+    pair = party_pair(name)
+    if pair:
+        return pair
+    return name if len(name.split()) <= 8 and not has_boundary and first not in _LEAD_STOP else ""
