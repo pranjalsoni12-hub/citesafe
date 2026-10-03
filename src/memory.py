@@ -75,6 +75,8 @@ def build_fact(run: Dict[str, Any]) -> Dict[str, Any]:
 
 def _get_client():
     global _client
+    if os.environ.get("CITESAFE_DISABLE_MEMORY") == "1":  # demos and local runs that must not touch real memory
+        return None
     with _client_lock:
         if _client is None:
             key = config.secret("MEM0_API_KEY")

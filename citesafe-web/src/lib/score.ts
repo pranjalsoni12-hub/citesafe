@@ -5,12 +5,14 @@ const WEIGHTS: Record<VerdictKind, number> = {
   VERIFIED_GOOD_LAW: 1,
   MISQUOTED_JUDGMENT: 0.25,
   FABRICATED_PRECEDENT: 0,
+  EXISTENCE_CONFIRMED: 1,
 };
 
 export const SEVERITY: Record<VerdictKind, number> = {
   FABRICATED_PRECEDENT: 0,
   MISQUOTED_JUDGMENT: 1,
   VERIFIED_GOOD_LAW: 2,
+  EXISTENCE_CONFIRMED: 2,
 };
 
 /** Integrity score over the citations that have a verdict (100 when there are none). */

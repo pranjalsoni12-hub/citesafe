@@ -91,10 +91,10 @@ def refund_units(email: str, units: int, db_path=None) -> None:
 # ---------- runs ----------
 
 def create_run(user_email: str, brief: str, title: str, citations_total: int, units_charged: int,
-               domain: Optional[str] = None, db_path=None) -> str:
+               domain: Optional[str] = None, db_path=None, extra: Optional[dict] = None) -> str:
     user_email = user_email.strip().lower()
     run_id = uuid.uuid4().hex
-    state = {"verdicts": [], "unresolved": [], "summary": None}
+    state = {"verdicts": [], "unresolved": [], "summary": None, **(extra or {})}
     conn = db.get_connection(db_path)
     try:
         with conn:

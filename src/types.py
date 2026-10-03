@@ -15,6 +15,7 @@ class RawCitation(TypedDict):
     year: Optional[int]
     court: Optional[str]
     claimed_holding: str
+    serial_no: Optional[int]  # row number in the Table of Authorities (or running index when there is none)
 
 
 class VerificationResult(TypedDict):
@@ -29,6 +30,8 @@ class VerificationResult(TypedDict):
     actual_holding: Optional[str]
     source: Literal["CACHE", "LIVE_SCRAPE"]
     court: Optional[str]  # source court/forum of the retrieved judgment (IndianKanoon docsource), if known
+    match_basis: Optional[Literal["CITATION", "PARTY_NAMES", "PARTY_YEAR_FORUM"]]  # which search attempt found it
+    citation_confirmed: Optional[bool]  # the cited string appears in the judgment's text (None = not checked)
 
 
 class RetrievalResult(TypedDict):
@@ -40,6 +43,8 @@ class RetrievalResult(TypedDict):
     query_used: str
     relaxed: bool
     hit_count: int
+    match_basis: Optional[str]
+    citation_confirmed: Optional[bool]
 
 
 class AuditState(TypedDict):

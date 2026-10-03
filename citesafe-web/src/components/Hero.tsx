@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { EYEBROW } from "@/lib/content";
+import { VetWorkspace } from "@/components/VetWorkspace";
 
 const fade = (delay: number) => ({
   initial: { opacity: 0, y: 12 },
@@ -11,29 +11,30 @@ const fade = (delay: number) => ({
 
 export function Hero() {
   return (
-    <section className="mx-auto max-w-5xl px-4 pb-4 pt-16 sm:px-6 sm:pt-24">
-      <motion.p
-        {...fade(0)}
-        className="mb-4 inline-flex items-center rounded-full border border-stone-300 bg-stone-100/90 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-stone-900"
-      >
-        {EYEBROW}
-      </motion.p>
-      <motion.p {...fade(0.1)} className="mb-3 font-serif text-xl leading-snug text-stone-600 md:text-2xl">
-        Your junior trusted ChatGPT. ChatGPT hallucinated with total confidence.
-      </motion.p>
+    <section className="mx-auto max-w-5xl px-4 pb-16 pt-20 sm:px-6 sm:pt-28">
       <motion.h1
-        {...fade(0.2)}
-        className="mb-8 max-w-3xl font-serif text-3xl font-medium leading-tight text-[#0F0E0D] md:text-5xl"
+        {...fade(0)}
+        className="mb-8 max-w-4xl font-serif text-4xl font-bold uppercase leading-[1.1] tracking-tight text-[#0F0E0D] md:text-6xl"
       >
-        Verify every precedent against original judgments before you sign your brief.
+        Built by a Litigator to Eliminate AI-Hallucinated Citations
       </motion.h1>
-      <motion.div {...fade(0.3)} className="mt-2">
+      <motion.p {...fade(0.1)} className="mb-10 max-w-3xl text-lg text-stone-700 md:text-xl">
+        ChatGPT invents fake case law with total confidence. Verify every judgment and citation against original
+        court records before you sign your brief.
+      </motion.p>
+      <motion.div {...fade(0.2)}>
         <a
-          href="#vet"
-          className="inline-block rounded-full bg-[#111] px-7 py-3.5 text-sm font-medium text-white transition-transform hover:-translate-y-0.5"
+          href="#verify"
+          className="inline-block rounded-full bg-[#111] px-8 py-4 text-sm font-medium text-white transition-transform hover:-translate-y-0.5"
         >
-          Vet Citations Now →
+          Verify Citations
         </a>
+        <p className="mt-4 text-sm text-stone-500">
+          PDF &amp; DOCX • High Courts &amp; Supreme Court of India • 1 brief = maximum 8 citations
+        </p>
+      </motion.div>
+      <motion.div {...fade(0.3)} id="verify" className="mt-14 scroll-mt-24">
+        <VetWorkspace compact />
       </motion.div>
     </section>
   );

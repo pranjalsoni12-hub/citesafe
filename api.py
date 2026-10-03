@@ -17,12 +17,12 @@ from starlette.concurrency import run_in_threadpool
 
 from src import auth, config, db, memory, runs, userdb
 from src.auth import AuthError, User
-from src.documents import MAX_CHARS, DocumentError, extract_text
-from src.graph import Deps, vet_citation
+from src.documents import MAX_CHARS, Document, DocumentError, load_document, pages_from_text
+from src.graph import Deps, check_existence, vet_citation
 from src.llm import get_client
 from src.report_pdf import build_pdf
 from src.types import RawCitation
-from src.vetstream import PING_S, verdict_dict
+from src.vetstream import PING_S, existence_dict, verdict_dict
 
 config.load_dotenv()
 
@@ -123,6 +123,11 @@ class Counts(BaseModel):
 
 class Verdict(BaseModel):
     id: str = ""
+    serial_no: Optional[int] = None
+    match_basis: Optional[str] = None
+    citation_confirmed: Optional[bool] = None
+    vendor_citation: bool = False
+    match_note: Optional[str] = None
     verdict: str
     citation: str
     case_name: str = ""
@@ -160,27 +165,48 @@ class RecheckIn(BaseModel):
 
 # ---------- vetting ----------
 
-async def _read_text(request: Request) -> str:
+async def _upload_document(f) -> Document:
+    if f is None or not hasattr(f, "read"):
+        raise HTTPException(422, "Upload a PDF, DOCX or TXT file.")
+    try:
+        return load_document(f.filename, await f.read())
+    except DocumentError as e:
+        raise HTTPException(400, str(e))
+
+
+async def _read_request(request: Request):
+    """(document, accompanying brief or None, mode). Uploaded files keep their page numbers."""
     ctype = request.headers.get("content-type", "")
     if ctype.startswith("multipart/form-data"):
         form = await request.form()
         f = form.get("file")
-        if f is None or not hasattr(f, "read"):
+        if (f is None or not hasattr(f, "read")) and isinstance(form.get("text"), str) and form.get("text").strip():
+            if len(form["text"]) > MAX_CHARS:
+                raise HTTPException(413, f"Text is longer than {MAX_CHARS:,} characters.")
+            doc = pages_from_text(form["text"])        # pasted text plus an uploaded brief
+        elif f is None or not hasattr(f, "read"):
             raise HTTPException(422, "Upload a PDF, DOCX or TXT file in the 'file' field.")
+        else:
+            doc = await _upload_document(f)
+        brief = await _upload_document(form.get("brief")) if form.get("brief") not in (None, "") else None
+        mode = str(form.get("mode") or "full")
+    else:
         try:
-            return extract_text(f.filename, await f.read())
-        except DocumentError as e:
-            raise HTTPException(400, str(e))
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(422, "Send JSON {\"text\": ...} or a multipart 'file'.")
-    text = body.get("text") if isinstance(body, dict) else None
-    if not isinstance(text, str):
-        raise HTTPException(422, "'text' must be a string.")
-    if len(text) > MAX_CHARS:
-        raise HTTPException(413, f"Text is longer than {MAX_CHARS:,} characters.")
-    return text
+            body = await request.json()
+        except Exception:
+            raise HTTPException(422, "Send JSON {\"text\": ...} or a multipart 'file'.")
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str):
+            raise HTTPException(422, "'text' must be a string.")
+        if len(text) > MAX_CHARS:
+            raise HTTPException(413, f"Text is longer than {MAX_CHARS:,} characters.")
+        doc = pages_from_text(text)
+        brief_text = body.get("brief_text")
+        brief = pages_from_text(brief_text) if isinstance(brief_text, str) and brief_text.strip() else None
+        mode = str(body.get("mode") or "full")
+    if mode not in ("full", "existence_only"):
+        raise HTTPException(422, "mode must be 'full' or 'existence_only'.")
+    return doc, brief, mode
 
 
 @app.post("/api/vet-stream")
@@ -188,10 +214,10 @@ async def vet_stream(request: Request, user: User = Depends(current_user), deps:
     """Server-Sent Events: run_started, progress, citation_resolved / citation_unresolved as each citation
     finishes, then completed (or quota_exceeded / error). `: ping` comments keep proxies from dropping a slow
     connection. The run itself continues if the connection drops; its results are in /api/history/{run_id}."""
-    text = await _read_text(request)
-    if not text.strip():
+    doc, brief, mode = await _read_request(request)
+    if not doc.text.strip():
         raise HTTPException(422, "No text to vet.")
-    channel = runs.start_run(user, text, deps)
+    channel = runs.start_run(user, doc, deps, brief, mode)
 
     async def events():
         yield ": open\n\n"
@@ -206,16 +232,19 @@ async def vet_stream(request: Request, user: User = Depends(current_user), deps:
 @app.post("/api/vet", response_model=VetResponse)
 async def vet(request: Request, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> VetResponse:
     """Non-streaming variant: same quota, same stored run, one JSON answer."""
-    text = await _read_text(request)
-    if not text.strip():
+    doc, brief, mode = await _read_request(request)
+    if not doc.text.strip():
         raise HTTPException(422, "No text to vet.")
-    channel = runs.start_run(user, text, deps)
+    channel = runs.start_run(user, doc, deps, brief, mode)
     last: Dict[str, Any] = {}
     async for event in channel.iterate(PING_S):
         if event is None:
             continue
-        if event["type"] in ("completed", "quota_exceeded", "error"):
+        if event["type"] in ("completed", "quota_exceeded", "error", "needs_brief_context"):
             last = event
+    if last.get("type") == "needs_brief_context":
+        raise HTTPException(409, {"code": "needs_brief_context", "message": last["message"],
+                                  "document_analysis": last["document_analysis"]})
     if last.get("type") == "quota_exceeded":
         raise HTTPException(402, {"code": "quota_exceeded", **{k: last[k] for k in ("needed", "available", "citations")}})
     if last.get("type") == "error":
@@ -250,10 +279,17 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
                            year=None, court=None, claimed_holding=claim)
     d = Deps(search_fn=deps.get("search_fn"), client=deps.get("client"), db_path=db_path, doc_fn=deps.get("doc_fn"))
     await run_in_threadpool(db.ensure_db, db_path)
-    kind, payload, _ = await run_in_threadpool(vet_citation, citation, d, fresh=body.fresh)
-    if kind != "verdict":
-        return {"status": "unresolved", "reason": payload, "name": case_name or reporter}
-    verdict = verdict_dict(citation, payload)
+    existence = bool(run and run.get("mode") == "existence_only")
+    if existence:  # an existence-only run never calls the model, a recheck included
+        kind, payload = await run_in_threadpool(check_existence, citation, d)
+        verdict = existence_dict(citation, payload) if kind == "exists" else None
+        if verdict is None:
+            return {"status": "unresolved", "reason": payload, "name": case_name or reporter}
+    else:
+        kind, payload, _ = await run_in_threadpool(vet_citation, citation, d, fresh=body.fresh)
+        if kind != "verdict":
+            return {"status": "unresolved", "reason": payload, "name": case_name or reporter}
+        verdict = verdict_dict(citation, payload)
     summary = None
     if run is not None:
         state = runs.apply_recheck(run, cid, verdict)
@@ -280,6 +316,24 @@ async def _owned_run(run_id: str, user: User, deps: dict) -> Dict[str, Any]:
 @app.get("/api/history/{run_id}")
 async def history_item(run_id: str, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
     return await _owned_run(run_id, user, deps)
+
+
+@app.get("/api/history/{run_id}/authorities")
+async def history_authorities(run_id: str, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
+    """The parsed structure of the brief in the documented schema: primary authorities with their embedded
+    secondary citations (page, context, role)."""
+    run = await _owned_run(run_id, user, deps)
+    return run.get("authorities") or {"total_primary_authorities": 0, "total_secondary_citations": 0, "authorities": []}
+
+
+@app.get("/api/history/{run_id}/analysis")
+async def history_analysis(run_id: str, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
+    """document_analysis (type, HITL status, subject area) plus every authority: primary or embedded secondary,
+    its acronyms, reporter type, the three search queries and a preliminary verdict."""
+    run = await _owned_run(run_id, user, deps)
+    return run.get("analysis") or {"document_analysis": {"document_type": None, "hitl_status": "NONE",
+                                                         "primary_subject_area": None, "total_authorities_detected": 0},
+                                   "authorities": []}
 
 
 @app.delete("/api/history/{run_id}")

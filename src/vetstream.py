@@ -7,14 +7,17 @@ import asyncio
 import re
 from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 
-from src.graph import Deps, vet_citation
+from src.extractor import is_vendor_citation
+from src.graph import Deps, check_existence, vet_citation
+from src.retriever import citation_variants
 from src.types import RawCitation, VerificationResult
 from src.ui_helpers import STATUS_META
 
 CONCURRENCY = 4
 PING_S = 10.0
 UNRESOLVED_REASONS = {"lookup": "IndianKanoon lookup failed", "llm": "AI verification failed",
-                      "error": "Unexpected error"}
+                      "error": "Unexpected error",
+                      "not_confirmed": "Could not confirm: check this citation"}
 
 Emit = Callable[[Dict], Awaitable[None]]
 
@@ -26,6 +29,24 @@ def clean_claim(claim: str, case_name: str) -> str:
     if case_name:
         out = re.sub(r"[\s,;:.\-]*" + re.escape(case_name) + r"[\s,;:.\-]*$", "", out).strip()
     return (out.rstrip(" ,;:") + ("." if out and out[-1] not in ".!?" else "")) if out else claim
+
+
+def match_note(verdict: str, reporter: Optional[str], confirmed: Optional[bool], basis: Optional[str] = None) -> Optional[str]:
+    """Qualifier for how a case was identified. Verdicts stay exactly three; this only says how it was found.
+
+    * the judgment's header lists the same reporter but a different volume/page -> "check the reporter reference";
+    * a vendor-only citation (SCC OnLine, MANU, ITR, Taxman...) matched by party names -> "via party search".
+    """
+    if verdict == "FABRICATED_PRECEDENT":
+        return None
+    variants = citation_variants(reporter)
+    vendor_only = bool(variants) and all(is_vendor_citation(v) for v in variants)
+    if confirmed is False:
+        return "Citation string not found in this judgment: check the reporter reference"
+    if vendor_only and basis in ("PARTY_NAMES", "PARTY_YEAR_FORUM") and confirmed is not True:
+        word = {"VERIFIED_GOOD_LAW": "Verified", "EXISTENCE_CONFIRMED": "Found"}.get(verdict, "Matched")
+        return f"{word} via party search (vendor citation not indexed)"
+    return None
 
 
 def verdict_dict(citation: RawCitation, result: VerificationResult) -> Dict:
@@ -42,11 +63,35 @@ def verdict_dict(citation: RawCitation, result: VerificationResult) -> Dict:
         "reason": result.get("discrepancy_notes") or STATUS_META[result["status"]]["explain"],
         "url": result.get("canonical_url"),
         "court": result.get("court"),
+        "serial_no": citation.get("serial_no"),
+        "match_basis": result.get("match_basis"),
+        "citation_confirmed": result.get("citation_confirmed"),
+        "vendor_citation": is_vendor_citation(citation["reporter"]),
+        "match_note": match_note(result["status"], citation["reporter"], result.get("citation_confirmed"),
+                                 result.get("match_basis")),
+    }
+
+
+def existence_dict(citation: RawCitation, retrieval: Dict) -> Dict:
+    """An existence-only result: the authority exists on IndianKanoon (nothing is said about its proposition)."""
+    basis = {"CITATION": "by its citation", "PARTY_NAMES": "by its party names",
+             "PARTY_YEAR_FORUM": "by party names, year and forum"}.get(retrieval.get("match_basis") or "", "")
+    confirmed = retrieval.get("citation_confirmed")
+    return {
+        "id": citation["id"], "verdict": "EXISTENCE_CONFIRMED", "citation": citation["raw_text"],
+        "case_name": citation["case_name"], "reporter": citation["reporter"],
+        "title": retrieval.get("canonical_title") or citation["case_name"], "claim": "",
+        "actual_holding": None, "reason": f"Found on IndianKanoon{(' ' + basis) if basis else ''}.",
+        "url": retrieval.get("canonical_url"), "court": retrieval.get("docsource"),
+        "serial_no": citation.get("serial_no"), "match_basis": retrieval.get("match_basis"),
+        "citation_confirmed": confirmed, "vendor_citation": is_vendor_citation(citation["reporter"]),
+        "match_note": match_note("EXISTENCE_CONFIRMED", citation["reporter"], confirmed, retrieval.get("match_basis")),
     }
 
 
 def unresolved_dict(citation: RawCitation, reason_code: str) -> Dict:
-    return {"id": citation["id"], "citation": citation["raw_text"], "name": citation_label(citation),
+    return {"id": citation["id"], "serial_no": citation.get("serial_no"), "citation": citation["raw_text"],
+            "name": citation_label(citation),
             "case_name": citation["case_name"], "reporter": citation["reporter"],
             "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
             "reason": UNRESOLVED_REASONS.get(reason_code, "Error")}
@@ -57,7 +102,7 @@ def citation_label(c: RawCitation) -> str:
 
 
 async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
-                  concurrency: Optional[int] = None) -> Tuple[List[Dict], List[Dict]]:
+                  concurrency: Optional[int] = None, mode: str = "full") -> Tuple[List[Dict], List[Dict]]:
     """Vet every citation under a semaphore; emit progress / citation_resolved / citation_unresolved events.
     Returns (verdict dicts, unresolved dicts)."""
     total = len(citations)
@@ -72,9 +117,13 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             started += 1
             await emit({"type": "progress", "current": started, "total": total, "citation": c["raw_text"],
                         "message": f"Evaluating {citation_label(c)}..."})
-            kind, payload, _ = await asyncio.to_thread(vet_citation, c, deps)
+            if mode == "existence_only":
+                kind, payload = await asyncio.to_thread(check_existence, c, deps)
+                kind = "verdict" if kind == "exists" else kind
+            else:
+                kind, payload, _ = await asyncio.to_thread(vet_citation, c, deps)
         if kind == "verdict":
-            v = verdict_dict(c, payload)
+            v = existence_dict(c, payload) if mode == "existence_only" else verdict_dict(c, payload)
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
         else:

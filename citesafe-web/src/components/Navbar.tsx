@@ -10,14 +10,9 @@ import { cn } from "@/lib/cn";
 import { GoogleSignInButton } from "./GoogleSignInButton";
 
 const LINKS = [
-  { href: "/", label: "Home" },
-  { href: "/vet", label: "Vet Citations" },
+  { href: "/#features", label: "Features" },
   { href: "/pricing", label: "Pricing" },
-  { href: "/about", label: "About" },
-  { href: "/contact", label: "Contact" },
 ];
-
-const CTA = "rounded-full bg-[#111] px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-black";
 
 function UserMenu() {
   const { user, signOut } = useAuth();
@@ -86,7 +81,7 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-stone-200/50 bg-stone-50/80 backdrop-blur-md">
+    <header className="sticky top-0 z-50 border-b border-stone-200/50 bg-white">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <Link href="/" className="flex items-center gap-3" onClick={() => setOpen(false)}>
           {/* The logo artwork is the "CiteSafe" wordmark itself. */}
@@ -101,21 +96,21 @@ export function Navbar() {
               aria-current={pathname === l.href ? "page" : undefined}
               className={cn(
                 "rounded-full px-3 py-1.5 text-sm transition-colors hover:text-ink",
-                pathname === l.href ? "font-semibold text-ink" : "text-stone-500",
+                pathname === l.href ? "font-semibold text-ink" : "text-stone-900",
               )}
             >
               {l.label}
             </Link>
           ))}
           <div className="ml-3 flex items-center gap-3">
+            <Link href="/vet" className="rounded-full bg-[#111] px-5 py-2 text-sm font-medium text-white">
+              Verify Citations
+            </Link>
             {status === "authed" ? (
               <UserMenu />
             ) : status === "guest" ? (
               <GoogleSignInButton size="medium" />
             ) : null}
-            <Link href="/vet" className={CTA}>
-              Vet Brief
-            </Link>
           </div>
         </nav>
 
@@ -137,15 +132,15 @@ export function Navbar() {
               key={l.href}
               href={l.href}
               onClick={() => setOpen(false)}
-              className={cn("rounded-md px-3 py-2 text-sm", pathname === l.href ? "font-semibold" : "text-stone-500")}
+              className={cn("rounded-md px-3 py-2 text-sm", pathname === l.href ? "font-semibold" : "text-stone-900")}
             >
               {l.label}
             </Link>
           ))}
-          <div className="px-3 py-2">{status === "authed" ? <UserMenu /> : status === "guest" ? <GoogleSignInButton size="medium" /> : null}</div>
-          <Link href="/vet" onClick={() => setOpen(false)} className={cn(CTA, "mt-1 text-center")}>
-            Vet Brief
+          <Link href="/vet" onClick={() => setOpen(false)} className="mx-3 rounded-full bg-[#111] px-4 py-2 text-center text-sm font-medium text-white">
+            Verify Citations
           </Link>
+          <div className="px-3 py-2">{status === "authed" ? <UserMenu /> : status === "guest" ? <GoogleSignInButton size="medium" /> : null}</div>
         </nav>
       )}
     </header>

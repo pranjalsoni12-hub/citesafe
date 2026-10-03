@@ -204,7 +204,7 @@ def test_run_benchmark_end_to_end(dbp):
     assert rep["hallucination_precision"] == rep["hallucination_recall"] == 1.0
     assert rep["ratio_misalignment_f1"] == 1.0
     assert rep["faithfulness_score"] == 1.0
-    assert rep["query_relaxation_rate"] == 0.25  # only the fabricated record retried
+    assert rep["query_relaxation_rate"] == 0.75  # the fake index only knows names: found by the party-name attempt
     assert rep["cache_hit_ratio"] == 0.25  # T4 reuses T1's cached case
     assert rep["avg_latency_ms"] > 0
 

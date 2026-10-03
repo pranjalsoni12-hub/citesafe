@@ -1,9 +1,16 @@
+import Link from "next/link";
+
 export function Footer() {
   return (
     <footer className="mt-16 border-t border-stone-200">
       <div className="mx-auto max-w-6xl px-4 py-8 text-sm text-stone-500 sm:px-6">
         <p className="font-serif text-lg text-stone-900">CiteSafe</p>
-        <p className="mt-1">
+        <nav aria-label="Footer" className="mt-3 flex gap-5 text-stone-700">
+          <Link href="/">Home</Link>
+          <Link href="/about">About</Link>
+          <Link href="/contact">Contact</Link>
+        </nav>
+        <p className="mt-3">
           Legal citation integrity for Indian law. Ground truth comes from IndianKanoon, never from a model&apos;s
           memory. CiteSafe is a verification aid, not legal advice: read the judgment before you cite it.
         </p>

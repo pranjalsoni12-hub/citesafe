@@ -5,9 +5,11 @@ import asyncio
 import re
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
-from src import db, memory, userdb
+from src import db, doctype, memory, userdb
 from src.auth import User
-from src.extractor import extract_citations_with_fallback
+from src.analysis import HITL_MESSAGE, build_analysis
+from src.compilation import merge_with_brief, parse_compilation
+from src.documents import Document, pages_from_text
 from src.graph import Deps, SCORE_WEIGHTS
 from src.resilience import APIUnavailable
 from src.vetstream import PING_S, vet_all
@@ -54,9 +56,12 @@ class RunChannel:
                 return
 
 
-def summarize(verdicts: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Score (same weights as src.graph) and counts over resolved verdicts."""
+def summarize(verdicts: List[Dict[str, Any]], mode: str = "full") -> Dict[str, Any]:
+    """Score (same weights as src.graph) and counts over resolved verdicts. Existence-only runs have no score:
+    they report how many authorities were confirmed to exist."""
     n = len(verdicts)
+    if mode == "existence_only":
+        return {"mode": mode, "score": None, "good": n, "misquoted": 0, "fabricated": 0, "confirmed": n}
     score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[v["verdict"]] for v in verdicts) / n)
     count = lambda k: sum(1 for v in verdicts if v["verdict"] == k)  # noqa: E731
     return {"score": score, "good": count("VERIFIED_GOOD_LAW"), "misquoted": count("MISQUOTED_JUDGMENT"),
@@ -75,18 +80,24 @@ def register(task: asyncio.Task) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-async def run_worker(channel: RunChannel, user: User, text: str, deps: Dict[str, Any]) -> None:
-    """Extract, reserve quota, vet concurrently, persist, remember. Never raises; always closes the channel."""
+async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[str, Any],
+                     brief: Optional[Document] = None, mode: str = "full") -> None:
+    """Parse, classify, (pause for a brief if needed), reserve quota, vet concurrently, persist, remember.
+    Never raises; always closes the channel."""
     db_path = deps.get("db_path")
     d = Deps(search_fn=deps.get("search_fn"), client=deps.get("client"), db_path=db_path, doc_fn=deps.get("doc_fn"))
     run_id: Optional[str] = None
     charged = 0
     lock = asyncio.Lock()
-    state: Dict[str, Any] = {"verdicts": [], "unresolved": [], "summary": None}
+    state: Dict[str, Any] = {"verdicts": [], "unresolved": [], "summary": None, "mode": mode}
+    text = doc.text
     try:
         await asyncio.to_thread(db.init_db, db_path)
         try:
-            citations = await asyncio.to_thread(extract_citations_with_fallback, text, d.client)
+            parsed = await asyncio.to_thread(parse_compilation, doc, d.client)
+            if brief is not None:
+                parsed = await asyncio.to_thread(merge_with_brief, parsed, brief, d.client)
+            citations = parsed.citations
         except APIUnavailable:
             await channel.emit({"type": "error", "status": 503, "message": "API connection interrupted; please retry."})
             return
@@ -94,6 +105,14 @@ async def run_worker(channel: RunChannel, user: User, text: str, deps: Dict[str,
         if n == 0:
             await channel.emit({"type": "completed", "run_id": None, "score": 100, "total": 0, "good_law": 0,
                                 "misquoted": 0, "fabricated": 0, "unresolved": []})
+            return
+        category = doctype.classify(doc, parsed.hierarchy, n)
+        # A standalone compilation has no pleading to test a proposition against: ask the human, charge nothing.
+        if category["document_type"] == doctype.CATEGORY_B and brief is None and mode != "existence_only":
+            analysis = build_analysis(parsed, category, paused=True)
+            await channel.emit({"type": "needs_brief_context", "message": HITL_MESSAGE, "total": n,
+                                "document_analysis": analysis["document_analysis"],
+                                "authorities": analysis["authorities"]})
             return
         if n > userdb.MAX_CITATIONS:
             await channel.emit({"type": "error", "status": 413,
@@ -108,11 +127,16 @@ async def run_worker(channel: RunChannel, user: User, text: str, deps: Dict[str,
                 return
             charged = units
         domain = memory.infer_domain(text)
-        run_id = await asyncio.to_thread(userdb.create_run, user.email, text, make_title(text, n), n, charged,
-                                         domain, db_path)
+        state.update({"authorities": parsed.authorities, "hierarchy": parsed.hierarchy, "notes": parsed.notes,
+                      "analysis": build_analysis(parsed, category)})
+        run_id = await asyncio.to_thread(
+            userdb.create_run, user.email, text, make_title(text, n), n, charged, domain, db_path,
+            {k: state[k] for k in ("authorities", "hierarchy", "notes", "analysis", "mode")})
         left = None if user.is_admin else await asyncio.to_thread(userdb.units_available, user.email, db_path)
         await channel.emit({"type": "run_started", "run_id": run_id, "total": n, "units_charged": charged,
-                            "units_left": left})
+                            "units_left": left, "hierarchy": parsed.hierarchy, "notes": parsed.notes, "mode": mode,
+                            "document_type": category["document_type"]})
+        await channel.emit({"type": "authorities", "data": parsed.authorities})
         await channel.emit({"type": "progress", "current": 0, "total": n, "citation": "",
                             "message": f"Found {n} citation{'s' if n != 1 else ''}."})
 
@@ -127,20 +151,25 @@ async def run_worker(channel: RunChannel, user: User, text: str, deps: Dict[str,
                     await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
             await channel.emit(event)
 
-        verdicts, unresolved = await vet_all(citations, d, emit)
+        verdicts, unresolved = await vet_all(citations, d, emit, mode=mode)
         order = {c["id"]: i for i, c in enumerate(citations)}
         state["verdicts"].sort(key=lambda v: order.get(v["id"], 0))
         state["unresolved"].sort(key=lambda u: order.get(u["id"], 0))
-        summary = summarize(state["verdicts"])
+        summary = summarize(state["verdicts"], mode)
         if not state["verdicts"] and charged:  # nothing could be checked: don't charge for it
             await asyncio.to_thread(userdb.refund_units, user.email, charged, db_path)
             charged = 0
         state["summary"] = summary
+        found = {v["id"] for v in state["verdicts"] if v["verdict"] != "FABRICATED_PRECEDENT"}
+        state["analysis"] = build_analysis(parsed, category, {c["id"]: ("exists" if c["id"] in found else "suspect")
+                                                               for c in citations})
         await asyncio.to_thread(userdb.save_state, run_id, user.email, state, status="completed",
                                 score=summary["score"], counts=summary, db_path=db_path)
         await channel.emit({"type": "completed", "run_id": run_id, "score": summary["score"], "total": n,
                             "good_law": summary["good"], "misquoted": summary["misquoted"],
-                            "fabricated": summary["fabricated"], "unresolved": [u["name"] for u in state["unresolved"]]})
+                            "fabricated": summary["fabricated"], "mode": mode,
+                            "confirmed": summary.get("confirmed"),
+                            "unresolved": [u["name"] for u in state["unresolved"]]})
         # memory last, and only after the user already has their results
         final = await asyncio.to_thread(userdb.get_run, run_id, user.email, db_path)
         if final:
@@ -166,15 +195,19 @@ async def _abort(run_id: Optional[str], user: User, charged: int, db_path, statu
         if run_id:
             run = await asyncio.to_thread(userdb.get_run, run_id, user.email, db_path)
             if run:
-                state = {"verdicts": run["verdicts"], "unresolved": run["unresolved"], "summary": run["summary"]}
+                state = {k: run.get(k) for k in ("verdicts", "unresolved", "summary", "authorities", "hierarchy", "notes",
+                                                 "analysis", "mode")}
                 await asyncio.to_thread(userdb.save_state, run_id, user.email, state, status=status, db_path=db_path)
     except Exception:
         pass
 
 
-def start_run(user: User, text: str, deps: Dict[str, Any]) -> RunChannel:
+def start_run(user: User, source: Any, deps: Dict[str, Any], brief: Any = None, mode: str = "full") -> RunChannel:
+    """`source` is a Document (uploaded file, with pages) or plain text; `brief` the optional accompanying pleading."""
+    doc = source if isinstance(source, Document) else pages_from_text(str(source))
+    brief_doc = None if brief is None else (brief if isinstance(brief, Document) else pages_from_text(str(brief)))
     channel = RunChannel()
-    register(asyncio.create_task(run_worker(channel, user, text, deps)))
+    register(asyncio.create_task(run_worker(channel, user, doc, deps, brief_doc, mode)))
     return channel
 
 
@@ -186,4 +219,6 @@ def apply_recheck(run: Dict[str, Any], citation_id: str, verdict: Optional[Dict[
         verdicts.append(verdict)
     order = {v["id"]: i for i, v in enumerate(run["verdicts"] + run["unresolved"])}
     verdicts.sort(key=lambda v: order.get(v["id"], 10_000))
-    return {"verdicts": verdicts, "unresolved": unresolved, "summary": summarize(verdicts)}
+    return {"verdicts": verdicts, "unresolved": unresolved, "summary": summarize(verdicts, run.get("mode") or "full"),
+            "authorities": run.get("authorities"), "hierarchy": run.get("hierarchy"), "notes": run.get("notes") or [],
+            "analysis": run.get("analysis"), "mode": run.get("mode") or "full"}

@@ -35,6 +35,12 @@ _COURT_CODES = {
 # (kind, pattern). Order is irrelevant; overlaps are resolved by position/length.
 _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("SCC_ONLINE", re.compile(r"\b\d{4}\s+SCC\s+OnLine\s+[A-Za-z&]{2,6}\s+\d+")),
+    ("ITR", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*ITR\s+\d+(?:\s*\([A-Za-z]+\))?")),
+    ("CTR", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*CTR\s+\d+(?:\s*\([A-Za-z]+\))?")),
+    ("TAXMAN", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*taxmann\.com\s*\d+(?:\s*\([A-Za-z]+\))?|\b\d+\s+Taxman\s+\d+", re.I)),
+    ("DLT", re.compile(r"\b\d{4}\s*\(\d+\)\s*DLT\s+\d+|\(\d{4}\)\s*\d+\s*DLT\s+\d+")),
+    ("COMPCAS", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*Comp\.?\s*Cas\.?\s+\d+(?:\s*\([A-Za-z]+\))?")),
+    ("MANU", re.compile(r"\bMANU\s*/\s*[A-Z]{2,5}\s*/\s*\d{3,6}\s*/\s*\d{4}")),  # Manupatra vendor id
     ("SCC", re.compile(r"\(\d{4}\)\s*\d+\s*SCC(?:\s*\([A-Za-z]+\))?\s+\d+")),
     ("AIR", re.compile(r"\bAIR\s+\d{4}\s+[A-Za-z&]{2,6}(?:\s*\([A-Za-z]+\))?\s+\d+")),
     ("SCR", re.compile(r"[\[(]\d{4}[\])]\s*(?:Supp\.?\s*)?(?:\(?\d+\)?\s+)?SCR\s+\d+")),
@@ -81,6 +87,14 @@ def _infer_court(kind: str, matched: str) -> Optional[str]:
     if kind == "SCC_ONLINE":
         code = matched.split()[-2]
         return _COURT_CODES.get(code.lower())
+    if kind in ("ITR", "CTR", "TAXMAN", "COMPCAS", "DLT"):
+        code = re.search(r"\(([A-Za-z]{2,6})\)\s*$", matched)
+        if kind == "DLT":
+            return "Delhi High Court"
+        return _COURT_CODES.get(code.group(1).lower()) if code else None
+    if kind == "MANU":
+        code = re.split(r"\s*/\s*", matched)[1]
+        return SC_NAME if code == "SC" else _COURT_CODES.get(code.lower())
     if kind == "AIR":
         code = re.match(r"AIR\s+\d{4}\s+([A-Za-z&]{2,6})", matched).group(1)
         return _COURT_CODES.get(code.lower())
@@ -89,6 +103,50 @@ def _infer_court(kind: str, matched: str) -> Optional[str]:
             if word.lower() in _COURT_CODES:
                 return _COURT_CODES[word.lower()]
     return None
+
+
+VENDOR_RE = re.compile(r"SCC\s+OnLine|\bMANU\s*/|\bITR\b|\bCTR\b|taxmann|\bTaxman\b|\bDLT\b|Comp\.?\s*Cas", re.I)
+
+
+def is_vendor_citation(citation: Optional[str]) -> bool:
+    """True for commercial-vendor identifiers (SCC OnLine, Manupatra MANU/...), which open-access
+    IndianKanoon rarely indexes verbatim."""
+    return bool(citation and VENDOR_RE.search(citation))
+
+
+def citation_year_value(citation: Optional[str]) -> Optional[int]:
+    return _year(citation or "")
+
+
+def structural_problem(citation: Optional[str], today_year: Optional[int] = None) -> Optional[str]:
+    """Why a citation string is structurally impossible (not merely unfound), or None. Deliberately narrow:
+    only facts we are sure of (future years, years before a reporter existed, zero volume or page)."""
+    import datetime
+    now = today_year or datetime.date.today().year
+    for part in re.split(r"\s*/\s*", citation or ""):
+        year = _year(part)
+        if year and year > now:
+            return f"the year {year} is in the future"
+        if year and year < 1860:
+            return f"the year {year} predates Indian law reports"
+        if re.search(r"\bSCC\b(?!\s+OnLine)", part) and year and year < 1969:
+            return "SCC began in 1969"
+        if re.search(r"\bINSC\b", part) and year and year < 2023:
+            return "Supreme Court neutral citations (INSC) began in 2023"
+        nums = re.findall(r"(?<![\d:])\d+(?![\d:])", re.sub(r"[\[(]\d{4}[\])]|\b\d{4}\b", "", part))
+        if nums and (int(nums[0]) == 0 or int(nums[-1]) == 0):
+            return "volume or page 0 does not exist"
+    return None
+
+
+def extract_sections(text: str) -> List[str]:
+    """Statutory sections mentioned in `text`, in order ('Section 263', 'Section 37(1)')."""
+    seen: List[str] = []
+    for m in re.finditer(r"\b(?:Sections?|Sec\.|S\.)\s*(\d+[A-Z]{0,2}(?:\(\d+\))?)", text or ""):
+        label = f"Section {m.group(1)}"
+        if label not in seen:
+            seen.append(label)
+    return seen
 
 
 def is_reported_format(reporter: Optional[str]) -> bool:
@@ -174,9 +232,14 @@ def _holding(text: str, masked: str, cs: int, ce: int, name: str) -> str:
 
 def extract_citations(text: str) -> List[RawCitation]:
     """Regex extraction of Indian citations in document order."""
+    return [c for c, _, _ in extract_with_offsets(text)]
+
+
+def extract_with_offsets(text: str) -> List[Tuple[RawCitation, int, int]]:
+    """Like extract_citations, with each citation's (start, end) character span in `text`."""
     matches = _find_matches(text)
     masked = _mask(text, matches)
-    out: List[RawCitation] = []
+    out: List[Tuple[RawCitation, int, int]] = []
     prev_end = 0
     prev_name = ""
     for idx, (s, e, kind) in enumerate(matches, start=1):
@@ -185,7 +248,7 @@ def extract_citations(text: str) -> List[RawCitation]:
         gap = text[prev_end:s]
         if not name and out and re.fullmatch(r"[\s:;,/]*(?:and|also)?[\s:;,/]*", gap):
             name = prev_name  # parallel citation of the same case
-        out.append(RawCitation(
+        out.append((RawCitation(
             id=f"c{idx}",
             raw_text=raw,
             case_name=name,
@@ -193,7 +256,7 @@ def extract_citations(text: str) -> List[RawCitation]:
             year=_year(raw),
             court=_infer_court(kind, raw),
             claimed_holding=_holding(text, masked, s, e, name),
-        ))
+        ), s, e))
         prev_end, prev_name = e, name
     return out
 

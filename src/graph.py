@@ -16,7 +16,8 @@ from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
-from src.retriever import SearchUnavailable, fetch_doc_text, retrieve_canonical
+from src.extractor import extract_sections, structural_problem
+from src.retriever import SearchUnavailable, citation_in_text, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
 from src.verifier import citation_year, title_matches, verify_citation, year_plausible, zero_hit_result
 
@@ -84,7 +85,8 @@ def _cached_retrieval(c: RawCitation, deps: Deps) -> Optional[RetrievalResult]:
         return None
     return RetrievalResult(
         found=True, canonical_url=row["canonical_url"], canonical_title=row["canonical_title"],
-        snippet=row["holding_summary"], docsource=None, query_used="cache", relaxed=False, hit_count=1)
+        snippet=row["holding_summary"], docsource=None, query_used="cache", relaxed=False, hit_count=1,
+        match_basis=None, citation_confirmed=None)
 
 
 def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
@@ -97,13 +99,24 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     accept = ((lambda h, n=name: title_matches(n, h["title"]) and year_plausible(h["title"], year))
               if name else None)
     try:
-        r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year)
+        r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year, court=c["court"],
+                               sections=extract_sections(c["claimed_holding"]))
     except SearchUnavailable:  # an outage is not evidence the case doesn't exist
         return "unresolved", "lookup", False
     except Exception:
         return "unresolved", "error", False
     if not r["found"]:
-        return "verdict", zero_hit_result(c, "No matching judgment found on IndianKanoon."), r["relaxed"]
+        tried = r["query_used"].count(" | ") + 1
+        problem = structural_problem(c["reporter"])
+        # Fabricated needs a citation IndianKanoon would actually index (open reporter / neutral citation) or an
+        # impossible format. Zero hits on a vendor-only citation (MANU, SCC OnLine, ITR, Taxman...) or on a
+        # name with no citation at all proves nothing: the person is asked to check it instead.
+        if not problem and not exact_citation(c["reporter"]):
+            return "unresolved", "not_confirmed", r["relaxed"]
+        note = (f"No matching judgment found on IndianKanoon (searched {tried} way{'s' if tried != 1 else ''}: "
+                "citation, party names with acronyms expanded, party + section + forum)."
+                + (f" The citation itself is not valid: {problem}." if problem else ""))
+        return "verdict", zero_hit_result(c, note), r["relaxed"]
     try:  # richer evidence than the search snippet
         text = (deps.doc_fn or fetch_doc_text)(r["canonical_url"])
     except APIUnavailable:  # API configured but failing: don't judge on a title-only snippet
@@ -111,7 +124,7 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     except Exception:
         text = None
     if text:
-        r = {**r, "snippet": text}
+        r = {**r, "snippet": text, "citation_confirmed": citation_in_text(c["reporter"], text)}
     return "retrieval", r, r["relaxed"]
 
 
@@ -136,6 +149,24 @@ def _persist(c: RawCitation, v: VerificationResult, retrieval: Optional[dict], d
             c["case_name"], c["reporter"], canonical_title=v["canonical_title"],
             canonical_url=v["canonical_url"], holding_summary=_cacheable_text(retrieval, v),
             is_good_law=True, db_path=deps.db_path)
+
+
+def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
+    """Existence check only (no LLM): ('exists', RetrievalResult) | ('unresolved', reason). A zero-hit is reported
+    as 'not_confirmed' (never as a verdict) because without a proposition there is nothing to be Fabricated or
+    Misquoted against. Never raises."""
+    try:
+        cached = _cached_retrieval(c, deps)
+        if cached is not None and cached.get("canonical_url"):
+            return "exists", cached
+        kind, payload, _ = _retrieve_one(c, deps)
+        if kind == "retrieval":
+            return "exists", payload
+        if kind == "verdict":
+            return "unresolved", "not_confirmed"
+        return "unresolved", payload
+    except Exception:
+        return "unresolved", "error"
 
 
 def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:

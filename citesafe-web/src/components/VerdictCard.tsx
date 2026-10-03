@@ -4,10 +4,15 @@ import { useState } from "react";
 import { Check, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
-import type { RecheckValues, VerdictKind } from "@/lib/types";
+import type { RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
 
-const ICON = { VERIFIED_GOOD_LAW: Check, MISQUOTED_JUDGMENT: TriangleAlert, FABRICATED_PRECEDENT: OctagonAlert };
+const ICON = {
+  VERIFIED_GOOD_LAW: Check,
+  MISQUOTED_JUDGMENT: TriangleAlert,
+  FABRICATED_PRECEDENT: OctagonAlert,
+  EXISTENCE_CONFIRMED: Check,
+};
 
 export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
   const Icon = ICON[verdict];
@@ -25,6 +30,8 @@ export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
 
 export interface CardData {
   verdict: VerdictKind;
+  serial_no?: number | null;
+  match_note?: string | null;
   citation: string;
   case_name?: string;
   reporter?: string | null;
@@ -65,11 +72,47 @@ function Reason({ text }: { text: string }) {
 }
 
 /** One verdict. All values render as plain React text, never as HTML. */
+function EmbeddedCitations({ items }: { items: SecondaryCitation[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-4 border-t border-stone-200 pt-3">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="text-sm font-medium text-stone-700 underline underline-offset-2"
+      >
+        Cited inside this judgment ({items.length})
+      </button>
+      {open && (
+        <ul className="mt-3 space-y-3">
+          {items.map((s, i) => (
+            <li key={`${s.citation}-${i}`} className="rounded-lg bg-stone-50 p-3 text-sm">
+              <p className="font-medium text-ink">{s.cited_as}</p>
+              <p className="text-xs text-stone-600">
+                {s.citation} · page {s.page_number} ·{" "}
+                <span className="rounded-full bg-stone-200 px-2 py-0.5 font-medium text-stone-700">{s.role}</span>
+              </p>
+              <p className="mt-1 text-stone-600">{s.quoted_context}</p>
+              <p className="mt-1 text-[11px] text-stone-500">
+                Recorded from the text, not independently verified, and not counted in the score.
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function VerdictCard({
   v,
   onRecheck,
+  embedded,
 }: {
   v: CardData;
+  /** Citations found inside this judgment (secondary): shown, never verified. */
+  embedded?: SecondaryCitation[];
   /** When given, flagged cards offer "check and verify again". Resolves to an error message or null. */
   onRecheck?: (values: RecheckValues) => Promise<string | null>;
 }) {
@@ -81,9 +124,17 @@ export function VerdictCard({
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-lg font-semibold leading-snug">{v.citation}</h3>
+        <h3 className="text-lg font-semibold leading-snug">
+          {v.serial_no ? <span className="mr-2 text-sm font-normal text-stone-500">Sr. No. {v.serial_no}</span> : null}
+          {v.citation}
+        </h3>
         <VerdictBadge verdict={v.verdict} />
       </div>
+      {v.match_note && (
+        <p className="mt-2 inline-block rounded-md bg-[#FEF3C7] px-2.5 py-1 text-xs font-medium text-[#B45309]">
+          {v.match_note}
+        </p>
+      )}
       {v.title && v.verdict !== "FABRICATED_PRECEDENT" && (
         <p className="mt-1 text-sm text-stone-500">{v.title}</p>
       )}
@@ -116,9 +167,11 @@ export function VerdictCard({
       )}
 
       {v.verdict !== "FABRICATED_PRECEDENT" && <Reason text={v.reason} />}
-      {v.verdict === "VERIFIED_GOOD_LAW" && v.url && <SourceLink url={v.url} />}
+      {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
 
-      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && (
+      {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
+
+      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "EXISTENCE_CONFIRMED" && (
         <RecheckPanel
           initial={{ case_name: v.case_name ?? "", reporter: v.reporter ?? "", claim: v.claim }}
           prompt={

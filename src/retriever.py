@@ -310,7 +310,7 @@ def parse_results(raw: List[Dict]) -> List[Dict]:
     return hits
 
 
-def _result(query: str, relaxed: bool, hits: List[Dict]) -> RetrievalResult:
+def _result(query: str, relaxed: bool, hits: List[Dict], basis: Optional[str] = None) -> RetrievalResult:
     top = hits[0] if hits else None
     return RetrievalResult(
         found=bool(top),
@@ -321,7 +321,115 @@ def _result(query: str, relaxed: bool, hits: List[Dict]) -> RetrievalResult:
         query_used=query,
         relaxed=relaxed,
         hit_count=len(hits),
+        match_basis=basis if top else None,
+        citation_confirmed=None,
     )
+
+
+def citation_variants(reporter: Optional[str]) -> List[str]:
+    """Every citation string inside `reporter` ('(2010) 11 SCC 296 / MANU/SC/0540/2010' -> both), non-vendor first."""
+    from src.extractor import extract_with_offsets, is_vendor_citation
+    found = [c["raw_text"] for c, _, _ in extract_with_offsets(reporter or "")]
+    return sorted(dict.fromkeys(found), key=is_vendor_citation)
+
+
+def exact_citation(reporter: Optional[str]) -> Optional[str]:
+    """The citation to search verbatim (Attempt 1): the first non-vendor one. Vendor identifiers (SCC OnLine,
+    MANU/...) are rarely indexed verbatim by open platforms, so they are never used for Attempt 1."""
+    from src.extractor import is_vendor_citation
+    for c in citation_variants(reporter):
+        if not is_vendor_citation(c):
+            return c
+    return None
+
+
+def _reporter_family(variant: str) -> str:
+    """'(2010) 11 SCC 296' -> 'SCC'; 'AIR 1963 SC 1295' -> 'AIR'; '(2011) 332 ITR 167 (Del)' -> 'ITR'."""
+    m = re.search(r"\b(SCC|AIR|SCR|ITR|CTR|DLT|ILR|INSC|DHC)\b", variant)
+    return m.group(1) if m else ""
+
+
+def citation_in_text(reporter: Optional[str], text: Optional[str], head_chars: int = 6000) -> Optional[bool]:
+    """Does the judgment's header ('Equivalent citations: ...') carry the cited citation?
+
+    True: it lists exactly this citation. False: it lists the same reporter (e.g. SCC) but not this volume/page,
+    which contradicts the citation. None: nothing to compare (no citation, only a search snippet, or the header
+    simply does not list that reporter: IndianKanoon omits many SCC / vendor citations, which proves nothing).
+    """
+    variants = citation_variants(reporter)
+    if not variants or not text or len(text) < 2000:
+        return None
+    raw_head = text[:head_chars]
+    head = re.sub(r"[^a-z0-9]", "", raw_head.lower())
+    if any(re.sub(r"[^a-z0-9]", "", v.lower()) in head for v in variants):
+        return True
+    families = {_reporter_family(v) for v in variants} - {""}
+    if any(re.search(rf"\b{fam}\b", raw_head) for fam in families):
+        return False
+    return None
+
+
+def ik_doctype(court: Optional[str]) -> Optional[str]:
+    """IndianKanoon API forum filter for a court name (unknown forum -> no filter)."""
+    c = (court or "").lower()
+    if "supreme" in c:
+        return "supremecourt"
+    if "delhi" in c:
+        return "delhi"
+    if "bombay" in c:
+        return "bombay"
+    if "high court" in c:
+        return "highcourts"
+    return None
+
+
+def build_citation_query(reporter: str) -> str:
+    return f'site:indiankanoon.org "{reporter}"'
+
+
+def _sides(case_name: str) -> List[str]:
+    return split_parties(case_name) or [case_name]
+
+
+def party_query_variants(case_name: str) -> List[str]:
+    """Tier-2 queries: the party names as written, then (only when an acronym was resolved) spelled out."""
+    from src.acronyms import expand_name
+    sides = _sides(case_name)
+    variants = [sides]
+    expanded = [expand_name(s) for s in sides]
+    if any(len(e) > 1 for e in expanded):
+        for combo in zip(*[(e + [e[-1]] * 3)[1:4] if len(e) > 1 else [e[0]] * 3 for e in expanded]):
+            if list(combo) not in variants:
+                variants.append(list(combo))
+    queries = ["site:indiankanoon.org " + " ".join(f'"{p}"' for p in v) for v in variants]
+    return list(dict.fromkeys(queries))[:3]  # as written + at most two expanded forms (each is a paced call)
+
+
+def private_party(case_name: str) -> str:
+    """The party that is not a statutory authority (no acronym): 'Gabriel India Ltd.' in 'Gabriel India v. CIT'."""
+    from src.acronyms import expand_name
+    sides = _sides(case_name)
+    for side in sides:
+        if len(expand_name(side)) == 1:
+            return side
+    return sides[0]
+
+
+def plan_queries(case_name: str, reporter: Optional[str], year: Optional[int] = None, court: Optional[str] = None,
+                 sections: Optional[List[str]] = None) -> Dict[str, Optional[str]]:
+    """The three waterfall queries as human-readable strings (for the analysis JSON)."""
+    from src.acronyms import expand_name
+    exact = exact_citation(reporter)
+    sides = _sides(case_name)
+    shown = []
+    for side in sides:
+        forms = expand_name(side)
+        shown.append(f'"{forms[0]}"' if len(forms) == 1 else
+                     f'("{forms[0]}" OR ' + " OR ".join(f'"{f}"' for f in forms[1:]) + ")")
+    parts = [private_party(case_name)] + ([sections[0]] if sections else []) + ([court] if court else []) \
+        + ([str(year)] if year else [])
+    return {"tier_1_citation": exact, "tier_2_expanded_party": " AND ".join(shown),
+            "tier_3_contextual": " ".join(f'"{p}"' for p in parts)}
 
 
 def retrieve_canonical(
@@ -330,13 +438,20 @@ def retrieve_canonical(
     search_fn: Optional[Callable[[str], List[Dict]]] = None,
     accept: Optional[Callable[[Dict], bool]] = None,
     year: Optional[int] = None,
+    court: Optional[str] = None,
+    sections: Optional[List[str]] = None,
 ) -> RetrievalResult:
-    """Strict search, then at most one relaxed retry (party names only).
+    """The search waterfall; the first tier with an acceptable hit wins.
 
-    `accept` filters parsed hits (e.g. a title-match gate); a query whose hits
-    are all rejected counts as zero-hit.
+    1. the exact reporter citation (skipped for proprietary/vendor reporters: MANU/, SCC OnLine, ITR, Taxman...);
+    2. both party names as written, then with acronyms spelled out (CIT -> Commissioner of Income Tax);
+    3. the private party + the statutory section + forum + year.
+    `accept` filters parsed hits (title-match gate, plausible year). A case is reported as not found only when
+    every query ran and found nothing; if a query errored and nothing was found, SearchUnavailable is raised
+    (a failed search is not evidence that a case does not exist).
     """
     search = search_fn or default_search
+    api = search_fn is None and ik_api_active()
 
     def run(q: str) -> List[Dict]:
         hits = parse_results(search(q))
@@ -346,28 +461,39 @@ def retrieve_canonical(
             hits = sorted(hits, key=lambda h: abs(year - (title_year(h["title"]) or year)))
         return hits
 
-    if search_fn is None and case_name and ik_api_active():
-        # IndianKanoon's own search never matched the strict citation-string query in live tests, so with
-        # the API go straight to the party names (one call instead of two) and keep strict as the fallback.
-        relaxed_q = build_relaxed_query(case_name)
-        if year:  # IndianKanoon date operators: only judgments from the years that can sit in that volume
-            relaxed_q += f" fromdate:1-1-{year - 5} todate:31-12-{year}"
+    queries: List[str] = []
+    errors = 0
+
+    def attempt(q: str) -> List[Dict]:
+        nonlocal errors
+        queries.append(q)
         try:
-            hits = run(relaxed_q)
+            return run(q)
         except SearchUnavailable:
-            hits = []
+            errors += 1
+            return []
+
+    exact = exact_citation(reporter)
+    if exact:  # Tier 1
+        q1 = build_citation_query(exact)
+        hits = attempt(q1)
         if hits:
-            return _result(relaxed_q, True, hits)
-        strict = build_strict_query(case_name, reporter)
-        return _result(strict, False, run(strict))
-    strict = build_strict_query(case_name, reporter)
-    try:
-        hits = run(strict)
-    except SearchUnavailable:
-        if not case_name:
-            raise
-        hits = []  # the strict lookup errored: still try the party-name query before giving up
-    if hits or not case_name:
-        return _result(strict, False, hits)
-    relaxed = build_relaxed_query(case_name)
-    return _result(relaxed, True, run(relaxed))
+            return _result(q1, False, hits, "CITATION")
+    if case_name:
+        for q2 in party_query_variants(case_name):  # Tier 2
+            if api and year:  # IndianKanoon date operators
+                q2 += f" fromdate:1-1-{year - 5} todate:31-12-{year + 3}"
+            hits = attempt(q2)
+            if hits:
+                return _result(q2, True, hits, "PARTY_NAMES")
+        if year or court or sections:  # Tier 3
+            q3 = f'site:indiankanoon.org "{private_party(case_name)}"'
+            q3 += f' "{sections[0]}"' if sections else ""
+            doctype = ik_doctype(court) if api else None
+            q3 += f" doctypes: {doctype}" if doctype else (f" {court}" if court and not api else "")
+            hits = attempt(q3)
+            if hits:
+                return _result(q3, True, hits, "PARTY_YEAR_FORUM")
+    if errors:
+        raise SearchUnavailable(f"{errors} of {len(queries)} search attempts failed")
+    return _result(" | ".join(queries) or build_strict_query(case_name, reporter), bool(case_name), [], None)

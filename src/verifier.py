@@ -14,6 +14,7 @@ from src.excerpts import select_excerpt
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
+from src.acronyms import expand_name
 from src.retriever import title_year, split_parties
 from src.types import RawCitation, RetrievalResult, VerificationResult
 
@@ -55,24 +56,34 @@ def _token_in(token: str, pool: set) -> bool:
 
 
 def title_matches(case_name: str, title: str) -> bool:
-    """True if the retrieved title plausibly names the cited parties."""
+    """True if the retrieved title plausibly names the cited parties. Acronyms are expanded on both sides
+    ('Gabriel India v. CIT' matches 'Gabriel India Ltd vs Commissioner Of Income Tax')."""
     if not case_name or not title:
         return False
-    pool = set(_tokens(clean_title(title)))
+    cleaned = clean_title(title)
+    pool = set()
+    for variant in expand_name(cleaned):
+        pool.update(_tokens(variant))
     parties = split_parties(case_name) or [case_name]
     checked = 0
     for party in parties:
-        sig = _significant(party)
-        if not sig:
+        passed = None
+        for variant in expand_name(party):
+            sig = _significant(variant)
+            if not sig:
+                continue
+            ok = sum(1 for t in sig if _token_in(t, pool)) * 2 >= len(sig)
+            passed = ok if passed is None else (passed or ok)
+        if passed is None:
             continue
         checked += 1
-        hits = sum(1 for t in sig if _token_in(t, pool))
-        if hits * 2 < len(sig):
+        if not passed:
             return False
     return checked > 0
 
 
 _YEAR_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
+YEAR_SLACK = 3  # a judgment may post-date the cited volume year by this much (mis-cited years)
 MAX_REPORTING_LAG = 5  # years between judgment and the volume that reports it (generous)
 
 
@@ -85,7 +96,8 @@ def citation_year(citation: RawCitation) -> Optional[int]:
 
 
 def year_plausible(title: str, cited_year: Optional[int]) -> bool:
-    """A judgment decided in year J can only be reported in volume year Y with Y-5 <= J <= Y. Titles from
+    """A judgment decided in year J is normally reported in volume year Y with Y-5 <= J <= Y; the upper end is
+    relaxed by YEAR_SLACK years because cited years are often off (volume year vs decision year). Titles from
     IndianKanoon end with the decision date ('... on 13 October, 2022'); no date or no cited year = no objection.
     This stops a same-named later case (e.g. a 2022 bail order) standing in for a 1997 landmark."""
     if not cited_year:
@@ -93,7 +105,7 @@ def year_plausible(title: str, cited_year: Optional[int]) -> bool:
     judged = title_year(title)
     if judged is None:
         return True
-    return cited_year - MAX_REPORTING_LAG <= judged <= cited_year
+    return cited_year - MAX_REPORTING_LAG <= judged <= cited_year + YEAR_SLACK
 
 
 def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
@@ -109,6 +121,8 @@ def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
         actual_holding=None,
         source="LIVE_SCRAPE",
         court=None,
+        match_basis=None,
+        citation_confirmed=None,
     )
 
 
@@ -194,6 +208,8 @@ def verify_citation(
             actual_holding=holding or None,
             source=source,
             court=retrieval.get("docsource"),
+            match_basis=retrieval.get("match_basis"),
+            citation_confirmed=retrieval.get("citation_confirmed"),
         )
 
     j = judge(citation, retrieval, client, excerpt)  # may raise APIUnavailable: no verdict, retry later

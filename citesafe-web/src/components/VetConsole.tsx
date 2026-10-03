@@ -14,12 +14,28 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
-import type { Insights, RecheckValues, Run, UnresolvedCitation, Verdict, VetEvent } from "@/lib/types";
+import type {
+  Authorities,
+  DocumentAnalysis,
+  Insights,
+  RecheckValues,
+  Run,
+  RunMode,
+  UnresolvedCitation,
+  Verdict,
+  VetEvent,
+} from "@/lib/types";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { QuotaModal, type QuotaInfo } from "./QuotaModal";
 import { VetResults } from "./VetResults";
 
 const ALLOWED = [".pdf", ".docx", ".txt"];
+
+interface Hitl {
+  message: string;
+  total: number;
+  analysis: DocumentAnalysis;
+}
 const MAX_BYTES = 10 * 1024 * 1024;
 const ACTIVE_RUN_KEY = "citesafe.activeRun";
 const POLL_MS = 2500;
@@ -70,6 +86,11 @@ export function VetConsole() {
   const [verdicts, setVerdicts] = useState<Verdict[]>([]);
   const [unresolved, setUnresolved] = useState<UnresolvedCitation[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
+  const [authorities, setAuthorities] = useState<Authorities | null>(null);
+  const [runMode, setRunMode] = useState<RunMode>("full");
+  const [hitl, setHitl] = useState<Hitl | null>(null);
+  const [briefFile, setBriefFile] = useState<File | null>(null);
+  const briefInputRef = useRef<HTMLInputElement>(null);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [exporting, setExporting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -97,6 +118,8 @@ export function VetConsole() {
     setRunId(run.run_id);
     setVerdicts(run.verdicts ?? []);
     setUnresolved(run.unresolved ?? []);
+    setAuthorities(run.authorities ?? null);
+    setRunMode(run.mode ?? "full");
     setFinished(run.status !== "running");
     const done = (run.verdicts?.length ?? 0) + (run.unresolved?.length ?? 0);
     setProgress(run.status === "running" ? { current: Math.min(done + 1, run.citations_total), total: run.citations_total, name: "" } : null);
@@ -208,7 +231,7 @@ export function VetConsole() {
     setFile(f);
   }
 
-  async function run() {
+  async function run(opts: { brief?: File | null; mode?: RunMode } = {}) {
     stopPolling();
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -219,6 +242,9 @@ export function VetConsole() {
     setNotice(null);
     setVerdicts([]);
     setUnresolved([]);
+    setAuthorities(null);
+    setHitl(null);
+    setRunMode(opts.mode ?? "full");
     setRunId(null);
     runIdRef.current = null;
     setProgress({ current: 0, total: 0, name: "" });
@@ -227,11 +253,20 @@ export function VetConsole() {
 
     const onEvent = (e: VetEvent) => {
       switch (e.type) {
+        case "needs_brief_context":
+          stopped = true;
+          setHitl({ message: e.message, total: e.total, analysis: e.document_analysis });
+          break;
         case "run_started":
+          setRunMode(e.mode ?? "full");
           runIdRef.current = e.run_id;
           setRunId(e.run_id);
           rememberRun(e.run_id);
+          if (e.hierarchy === "flat" && file && e.notes?.length) setNotice(e.notes[0]); // only worth saying about uploads
           void refreshUser();
+          break;
+        case "authorities":
+          setAuthorities(e.data);
           break;
         case "progress":
           setProgress({ current: e.current, total: e.total, name: nameFrom(e.message, e.citation) });
@@ -262,7 +297,7 @@ export function VetConsole() {
     };
 
     try {
-      await vetStream({ text, file }, tok, onEvent, controller.signal);
+      await vetStream({ text, file, brief: opts.brief ?? null, mode: opts.mode }, tok, onEvent, controller.signal);
       if (!completed && !stopped && runIdRef.current) {
         setNotice("The connection ended early. Picking up your saved progress…");
         follow(runIdRef.current);
@@ -326,6 +361,15 @@ export function VetConsole() {
   }
 
   const canRun = !busy && (file !== null || text.trim().length > 0);
+
+  function pickBrief(f: File | undefined | null) {
+    if (!f) return;
+    const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
+    if (!ALLOWED.includes(ext)) return setError("Unsupported file type. Upload a PDF, DOCX or TXT file.");
+    if (f.size > MAX_BYTES) return setError("File is larger than 10 MB.");
+    setError(null);
+    setBriefFile(f);
+  }
   const unitsText = user?.is_admin
     ? "Admin · unlimited"
     : user?.units_left != null
@@ -418,12 +462,12 @@ export function VetConsole() {
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
           type="button"
-          onClick={run}
+          onClick={() => run()}
           disabled={!canRun}
           className="inline-flex items-center gap-2 rounded-full bg-[#111] px-6 py-3 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
         >
           {busy && <LoaderCircle size={16} className="animate-spin" />}
-          {busy ? "Vetting…" : "Vet Citations Now →"}
+          {busy ? "Verifying…" : "Verify Citations & Brief →"}
         </button>
         {streaming && (
           <button type="button" onClick={cancel} className="text-sm text-stone-600 underline underline-offset-2">
@@ -434,6 +478,66 @@ export function VetConsole() {
 
       {busy && !finished && progress && (
         <ProgressDashboard progress={progress} done={verdicts.length + unresolved.length} />
+      )}
+
+      {hitl && (
+        <div role="region" aria-label="Brief needed" className="mt-6 rounded-2xl border border-[#FCD34D] bg-[#FFFBEB] p-6">
+          <h2 className="text-xl text-ink">Standalone Judgment Compilation detected</h2>
+          <p className="mt-2 text-sm text-stone-700">{hitl.message}</p>
+          <p className="mt-2 text-xs text-stone-500">
+            {hitl.total} authorities found
+            {hitl.analysis.primary_subject_area ? ` · ${hitl.analysis.primary_subject_area}` : ""}. Nothing has been
+            used or charged.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {briefFile ? (
+              <span className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm">
+                <FileText size={16} />
+                <span className="max-w-48 truncate">{briefFile.name}</span>
+                <button type="button" aria-label="Remove brief" onClick={() => setBriefFile(null)}>
+                  <X size={16} />
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => briefInputRef.current?.click()}
+                className="rounded-full border border-stone-900 bg-white px-5 py-2 text-sm font-medium hover:bg-stone-100"
+              >
+                Upload Accompanying Brief / Petition (Recommended)
+              </button>
+            )}
+            <input
+              ref={briefInputRef}
+              type="file"
+              accept=".pdf,.docx,.txt"
+              className="hidden"
+              onChange={(e) => {
+                pickBrief(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            {briefFile && (
+              <button
+                type="button"
+                onClick={() => run({ brief: briefFile })}
+                className="rounded-full bg-[#111] px-5 py-2 text-sm font-medium text-white"
+              >
+                Verify with this brief →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => run({ mode: "existence_only" })}
+              className="rounded-full border border-stone-300 bg-white px-5 py-2 text-sm hover:bg-stone-100"
+            >
+              Proceed with Citation Existence Checks Only
+            </button>
+            <button type="button" onClick={() => setHitl(null)} className="text-sm text-stone-500 underline">
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
 
       {notice && (
@@ -456,6 +560,8 @@ export function VetConsole() {
           onRecheckUnresolved={(id, values) => recheck(id, values, true)}
           onExport={finished && runId ? exportPdf : undefined}
           exporting={exporting}
+          authorities={authorities}
+          mode={runMode}
         />
       ) : null}
 
@@ -476,6 +582,7 @@ export function VetConsole() {
             setRunId(null);
             setVerdicts([]);
             setUnresolved([]);
+            setAuthorities(null);
             setFinished(false);
           }
         }}

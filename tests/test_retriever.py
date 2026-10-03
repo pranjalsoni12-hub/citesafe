@@ -64,9 +64,10 @@ def test_zero_hits_relaxes_exactly_once():
     r = retrieve_canonical("A v. B", "(2010) 5 SCC 100", search)
     assert r["found"] and r["relaxed"]
     assert search.queries == [
-        'site:indiankanoon.org "A v. B" "(2010) 5 SCC 100"',
-        'site:indiankanoon.org "A" "B"',
+        'site:indiankanoon.org "(2010) 5 SCC 100"',      # attempt 1: the exact citation
+        'site:indiankanoon.org "A" "B"',                  # attempt 2: both party names
     ]
+    assert r["match_basis"] == "PARTY_NAMES" 
 
 
 def test_both_zero_is_not_found_with_max_one_retry():

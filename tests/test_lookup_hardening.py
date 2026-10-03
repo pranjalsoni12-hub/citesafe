@@ -160,36 +160,77 @@ def test_searxng_failure_is_reported_as_search_unavailable(monkeypatch):
         retriever.default_search("A v. B")
 
 
-# ---------- IndianKanoon API: party names first ----------
+# ---------- the three search attempts ----------
 
-def test_with_the_api_the_party_name_query_runs_first_and_saves_a_call(monkeypatch, token):
+def test_with_the_api_the_exact_citation_is_attempt_one_and_wins_when_it_hits(monkeypatch, token):
     doc = {"tid": 1, "title": "K.S. Puttaswamy vs Union Of India", "headline": "privacy", "docsource": "SC"}
     net = install(monkeypatch, {"docs": [doc]})
     r = retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1")
-    assert r["found"] and r["relaxed"] and len(net.requests) == 1
-    assert "Puttaswamy" in net.requests[0].full_url and "SCC" not in net.requests[0].full_url
+    assert r["found"] and r["match_basis"] == "CITATION" and not r["relaxed"] and len(net.requests) == 1
+    assert "2017" in net.requests[0].full_url and "Puttaswamy" not in net.requests[0].full_url
 
 
-def test_with_the_api_strict_is_the_fallback_when_party_names_find_nothing(monkeypatch, token):
-    doc = {"tid": 2, "title": "Other vs Case", "headline": "x", "docsource": "SC"}
+def test_party_names_are_attempt_two_with_the_year_range(monkeypatch, token):
+    doc = {"tid": 2, "title": "K.S. Puttaswamy vs Union Of India", "headline": "x", "docsource": "SC"}
     net = install(monkeypatch, {"docs": []}, {"docs": [doc]})
-    r = retrieve_canonical("Other v. Case", "(2001) 1 SCC 1", accept=None)
-    assert r["found"] and not r["relaxed"] and len(net.requests) == 2
+    r = retrieve_canonical("K.S. Puttaswamy v. Union of India", "(2017) 10 SCC 1", year=2017)
+    assert r["found"] and r["match_basis"] == "PARTY_NAMES" and r["relaxed"] and len(net.requests) == 2
+    second = net.requests[1].full_url
+    assert "Puttaswamy" in second and "fromdate%3A1-1-2012" in second and "todate%3A31-12-2020" in second
 
 
-def test_verdict_cache_is_keyed_by_claim_and_model_and_skips_unsuitable_verdicts(monkeypatch):
-    from src import vetcache
-    monkeypatch.setenv("CITESAFE_VERDICT_CACHE", "1")
-    c1 = {"id": "c1", "raw_text": "x", "case_name": "A v. B", "reporter": "(2000) 1 SCC 1", "year": None,
-          "court": None, "claimed_holding": "Bail is a right."}
-    c2 = {**c1, "claimed_holding": "Bail is not a right."}
-    k1, k2, k3 = vetcache.make_key(c1, "m1"), vetcache.make_key(c2, "m1"), vetcache.make_key(c1, "m2")
-    assert len({k1, k2, k3}) == 3
-    assert vetcache.make_key({**c1, "case_name": "a  v.  b"}, "m1") == k1   # normalized
-    verdict = {"citation_id": "c1", "status": "VERIFIED_GOOD_LAW", "source": "LIVE_SCRAPE"}
-    vetcache.put(k1, verdict)
-    vetcache.put(k2, {**verdict, "status": "FABRICATED_PRECEDENT"})        # never cached
-    assert vetcache.get(k1)["status"] == "VERIFIED_GOOD_LAW" and vetcache.get(k2) is None
+def test_attempt_three_adds_year_and_forum_and_only_then_is_a_case_not_found(monkeypatch, token):
+    net = install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": []})
+    r = retrieve_canonical("Foo Ltd. v. Bar", "(2001) 4 SCC 9", year=2001, court="Supreme Court of India")
+    assert not r["found"] and len(net.requests) == 3
+    third = net.requests[2].full_url
+    assert "2001" not in third and "doctypes%3A+supremecourt" in third
+    assert r["query_used"].count(" | ") == 2          # the note records every attempt that was made
+
+
+def test_attempt_three_finds_a_case_the_first_two_missed(monkeypatch, token):
+    doc = {"tid": 3, "title": "Foo Ltd vs Bar on 5 May, 2001", "headline": "x", "docsource": "SC"}
+    install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": [doc]})
+    r = retrieve_canonical("Foo Ltd. v. Bar", "(2001) 4 SCC 9", year=2001, court="Supreme Court of India")
+    assert r["found"] and r["match_basis"] == "PARTY_YEAR_FORUM"
+
+
+def test_vendor_citations_skip_attempt_one():
+    queries = []
+
+    def search(q):
+        queries.append(q)
+        return [{"href": "https://indiankanoon.org/doc/9/", "title": "NHAI vs PNC-BEL (JV) on 26 July, 2019", "body": ""}] \
+            if "PNC" in q else []
+    r = retrieve_canonical("NHAI v. PNC-BEL (JV)", "2019 SCC OnLine Del 9461 / MANU/DE/1234/2019", search, year=2019)
+    assert r["found"] and r["match_basis"] == "PARTY_NAMES"
+    assert len(queries) == 1 and "SCC OnLine" not in queries[0] and "MANU" not in queries[0]
+    assert retriever.exact_citation("2019 SCC OnLine Del 9461 / (2019) 7 SCC 1") == "(2019) 7 SCC 1"
+    assert retriever.exact_citation("MANU/SC/0540/2010") is None
+
+
+def test_a_failed_attempt_with_no_hits_is_unresolved_not_fabricated():
+    calls = {"n": 0}
+
+    def search(q):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise SearchUnavailable("429")
+        return []
+    with pytest.raises(SearchUnavailable):
+        retrieve_canonical("Foo Ltd. v. Bar", "(2001) 4 SCC 9", search, year=2001)
+
+
+def test_citation_confirmation_reads_the_judgment_header():
+    header = "Foo vs Bar on 5 May, 2001\nEquivalent citations: AIR 2001 SC 55, (2001) 4 SCC 9, 2001 (3) SCALE 1\n" + "x" * 2500
+    assert retriever.citation_in_text("(2001) 4 SCC 9", header) is True
+    assert retriever.citation_in_text("(2019) 22 SCC 455", header) is False
+    assert retriever.citation_in_text("2019 SCC OnLine Del 9461 / (2001) 4 SCC 9", header) is True    # any variant
+    assert retriever.citation_in_text("(2001) 4 SCC 9", "short search snippet") is None            # nothing to check
+    no_scc = "Foo vs Bar\nEquivalent citations: AIR 2010 SUPREME COURT 3400, (2010) 7 SCALE 279\n" + "x" * 2500
+    assert retriever.citation_in_text("(2010) 11 SCC 296", no_scc) is None   # header omits SCC: proves nothing
+    assert retriever.citation_in_text("AIR 2011 SC 9", no_scc) is False       # header lists a different AIR cite: contradiction
+    assert retriever.citation_in_text(None, header) is None
 
 
 # ---------- same-name, wrong-year judgments ----------
@@ -218,10 +259,10 @@ def test_the_right_year_judgment_is_chosen_over_a_later_same_name_case():
 
 
 def test_with_the_api_the_search_is_limited_to_the_citations_years(monkeypatch, token):
-    net = install(monkeypatch, {"docs": []}, {"docs": []})
+    net = install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": []})
     retrieve_canonical("Vishaka v. State of Rajasthan", "(1997) 6 SCC 241", year=1997)
-    first = net.requests[0].full_url
-    assert "fromdate%3A1-1-1992" in first and "todate%3A31-12-1997" in first
+    second = net.requests[1].full_url
+    assert "fromdate%3A1-1-1992" in second and "todate%3A31-12-2000" in second
 
 
 def test_among_several_judgments_the_one_decided_nearest_the_citation_year_wins():

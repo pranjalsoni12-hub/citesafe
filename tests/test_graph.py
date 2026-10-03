@@ -64,7 +64,7 @@ def test_fabricated_red_and_not_cached(dbp):
     conn.close()
 
 
-def test_unreported_district_court_citation_without_hits_is_fabricated(dbp):
+def test_unreported_district_court_docket_without_hits_is_not_called_fabricated(dbp):
     text = "The Saket District Court in Rao vs Gupta (CS 45/2019) held that rent is due."
     payload = [{"raw_text": "Rao vs Gupta (CS 45/2019)", "case_name": "Rao v. Gupta",
                 "reporter": "CS 45/2019", "year": 2019, "court": "District Court, Saket",
@@ -75,8 +75,8 @@ def test_unreported_district_court_citation_without_hits_is_fabricated(dbp):
             return type("R", (), {"text": json.dumps(payload)})()
 
     s = run(text=text, search=Search(), client=ExtractClient(), dbp=dbp)
-    (v,) = s["verified"]
-    assert v["status"] == "FABRICATED_PRECEDENT" and s["audit_score"] == 0.0
+    # IndianKanoon does not index district-court dockets under a reporter, so absence proves nothing: no verdict
+    assert s["verified"] == [] and s["unresolved"] == ["c1"]
 
 
 def test_unrelated_first_hit_is_skipped(dbp):

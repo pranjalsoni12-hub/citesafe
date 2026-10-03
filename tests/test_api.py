@@ -252,7 +252,7 @@ def test_stream_emits_run_progress_items_and_completion(env):
     assert r.headers["content-type"].startswith("text/event-stream") and r.headers["x-accel-buffering"] == "no"
     ev, _ = sse(r)
     types = [e["type"] for e in ev]
-    assert types[0] == "run_started" and types[1] == "progress" and ev[1]["total"] == 3
+    assert types[:3] == ["run_started", "authorities", "progress"] and ev[2]["total"] == 3
     assert types.count("citation_resolved") == 3 and types[-1] == "completed"
     resolved = [e["data"] for e in ev if e["type"] == "citation_resolved"]
     assert {v["verdict"] for v in resolved} == {"FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "VERIFIED_GOOD_LAW"}
@@ -618,3 +618,257 @@ def test_domain_heuristic_does_not_confuse_arbitrary_with_arbitration():
     assert memory.infer_domain("The arbitration clause under Section 11 of the Act.") == "an arbitration matter"
     assert memory.infer_domain("A writ petition under Article 226.") == "a writ petition"
     assert memory.infer_domain("Nothing recognisable here.") is None
+
+
+# ---------- authority hierarchy ----------
+
+def compilation_pdf():
+    from tests.compilation_fixture import build_compilation_pdf
+    return build_compilation_pdf()
+
+
+BRIEF_FOR_COMPILATION = (b"IN THE HIGH COURT OF DELHI\nWRIT PETITION (C) 1 OF 2024\nPRAYER\nIt is prayed that the petition be allowed. "
+                         b"As held in K.S. Puttaswamy, privacy is a fundamental right. Under Section 37 the review is narrow, "
+                         b"see National Highways Authority of India v. PNC-BEL (JV).")
+
+
+def compilation_search(q):
+    """Finds every case of the generated compilation by its first party (so vendor-citation rows resolve too)."""
+    from tests.compilation_fixture import ROWS
+    out = []
+    low = q.lower()
+    for n, title, cite, date, prop in ROWS:
+        first = title.split(" v. ")[0].lower().split()[0]
+        if first in low:
+            out.append({"href": f"https://indiankanoon.org/doc/{100 + n}/", "title": f"{title} on {date}", "body": prop})
+    return out
+
+
+def test_a_compilation_charges_primary_rows_only_and_exposes_the_exact_schema(env, monkeypatch):
+    monkeypatch.setenv("CITESAFE_TRIAL_UNITS", "5")
+    c, state = env
+    state["search_fn"] = compilation_search
+    h = login(c, ALICE)
+    r = c.post("/api/vet-stream", files={"file": ("compilation.pdf", compilation_pdf(), "application/pdf"),
+                                          "brief": ("petition.txt", BRIEF_FOR_COMPILATION, "text/plain")}, headers=h)
+    ev, _ = sse(r)
+    started = ev[0]
+    assert started["type"] == "run_started" and started["total"] == 12 and started["hierarchy"] == "toa"
+    assert started["units_charged"] == 2                       # ceil(12 / 8): the 2 embedded citations are free
+    auth_event = next(e for e in ev if e["type"] == "authorities")
+    assert auth_event["data"]["total_primary_authorities"] == 12 and auth_event["data"]["total_secondary_citations"] == 2
+    assert ev[-1]["type"] == "completed" and ev[-1]["total"] == 12
+    resolved = [e["data"] for e in ev if e["type"] == "citation_resolved"]
+    assert len(resolved) == 12 and sorted(v["serial_no"] for v in resolved) == list(range(1, 13))
+
+    run_id = started["run_id"]
+    schema = c.get(f"/api/history/{run_id}/authorities", headers=h).json()
+    assert set(schema) == {"total_primary_authorities", "total_secondary_citations", "authorities"}
+    primary = schema["authorities"][11]
+    assert set(primary) == {"entry_type", "serial_no", "canonical_title", "citation", "court_forum", "decision_date",
+                            "page_found", "claimed_proposition_summary", "secondary_citations_embedded"}
+    sec = primary["secondary_citations_embedded"][0]
+    assert set(sec) == {"entry_type", "cited_as", "citation", "found_in_primary_case", "page_number", "quoted_context",
+                        "role", "status_flag"} and sec["status_flag"] == "INTERNAL_REFERENCE_OK"
+    assert c.get(f"/api/history/{run_id}/authorities", headers=login(c, BOB)).status_code == 404
+    assert c.get("/api/history/nope/authorities", headers=h).status_code == 404
+    assert c.get(f"/api/history/{run_id}/authorities").status_code == 401
+    assert c.get(f"/api/history/{run_id}", headers=h).json()["hierarchy"] == "toa"
+
+
+def test_secondary_citations_are_never_scored_called_fabricated_or_remembered(env, fake_memory):
+    c, state = env
+    state["search_fn"] = compilation_search
+    h = login(c, ADMIN)
+    ev, _ = sse(c.post("/api/vet-stream", files={"file": ("c.pdf", compilation_pdf(), "application/pdf"),
+                                                  "brief": ("p.txt", BRIEF_FOR_COMPILATION, "text/plain")}, headers=h))
+    names = {e["data"]["citation"] for e in ev if e["type"] == "citation_resolved"}
+    assert "MANU/SC/0540/2010" not in " ".join(names) and len(names) == 12
+    deadline = time.time() + 5
+    while not fake_memory.added and time.time() < deadline:
+        time.sleep(0.05)
+    assert fake_memory.added and fake_memory.added[0]["metadata"]["citations"] == 12
+
+
+def test_plain_text_briefs_are_flat_and_say_so(env):
+    c, _ = env
+    ev, _ = stream(c, login(c, ALICE))
+    assert ev[0]["hierarchy"] == "flat" and "No table of authorities detected" in ev[0]["notes"][0]
+
+
+def test_vendor_citation_not_indexed_is_a_qualifier_not_a_fourth_verdict(env):
+    c, state = env
+    nhai = {"href": "https://indiankanoon.org/doc/9/", "title": "National Highways Authority Of India vs PNC-BEL (JV) on 26 July, 2019",
+            "body": "x"}
+    state["search_fn"] = lambda q: [nhai] if "PNC" in q else []
+    state["doc_fn"] = lambda url: "Title\nEquivalent citations: AIR 2019 Del 1\n" + "judgment text " * 300
+    brief = "Scope of review under Section 37. National Highways Authority of India v. PNC-BEL (JV), 2019 SCC OnLine Del 9461."
+    ev, _ = stream(c, login(c, ALICE), brief)
+    v = next(e["data"] for e in ev if e["type"] == "citation_resolved")
+    assert v["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT")
+    assert v["citation_confirmed"] is None and v["vendor_citation"] is True and v["match_basis"] == "PARTY_NAMES"
+    assert v["match_note"].endswith("via party search (vendor citation not indexed)")
+
+
+def test_a_standard_citation_missing_from_the_matched_judgment_gets_a_warning_not_a_fabricated_verdict(env):
+    c, state = env
+    anil = {"href": "https://indiankanoon.org/doc/7/", "title": "Anil Verma vs State Of Haryana on 28 February, 2019", "body": "x"}
+    state["search_fn"] = lambda q: [anil] if "Anil" in q else []
+    state["doc_fn"] = lambda url: "Anil Verma vs State of Haryana\nEquivalent citations: (2019) 7 SCC 1, 2019 CriLJ 55\n" + "bail order " * 400
+    ev, _ = stream(c, login(c, ALICE), "Costs may be awarded. Anil Verma v. State of Haryana, (2019) 22 SCC 455.")
+    v = next(e["data"] for e in ev if e["type"] == "citation_resolved")
+    assert v["verdict"] != "FABRICATED_PRECEDENT" and v["citation_confirmed"] is False
+    assert v["match_note"] == "Citation string not found in this judgment: check the reporter reference"
+
+
+def test_pdf_uses_the_briefs_serial_numbers_and_lists_embedded_citations(env, tmp_path):
+    c, state = env
+    state["search_fn"] = compilation_search
+    h = login(c, ADMIN)
+    ev, _ = sse(c.post("/api/vet-stream", files={"file": ("c.pdf", compilation_pdf(), "application/pdf"),
+                                                  "brief": ("p.txt", BRIEF_FOR_COMPILATION, "text/plain")}, headers=h))
+    run_id = ev[0]["run_id"]
+    pdf = c.get(f"/api/runs/{run_id}/pdf", headers=h).content
+    text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages).split())
+    assert "Authorities cited within this judgment (2)" in text and "recorded, not independently verified" in text
+    assert "MANU/SC/0540/2010" in text and "Cited with approval" in text and "Distinguished" in text
+    assert "12. National Highways Authority of India v. PNC-BEL (JV)" in text
+
+
+# ---------- document categories, human in the loop, existence-only ----------
+
+class NoLLM:
+    """A model client that fails the test if anything calls it."""
+    def __init__(self):
+        self.models = self
+        self.calls = 0
+
+    def generate_content(self, **kw):
+        self.calls += 1
+        raise AssertionError("existence-only checks must not call the model")
+
+
+def upload(c, h, **extra):
+    files = {"file": ("compilation.pdf", compilation_pdf(), "application/pdf")}
+    files.update({k: v for k, v in extra.items() if isinstance(v, tuple)})
+    data = {k: v for k, v in extra.items() if not isinstance(v, tuple)}
+    return c.post("/api/vet-stream", files=files, data=data, headers=h)
+
+
+def test_a_standalone_compilation_pauses_for_the_brief_and_costs_nothing(env):
+    c, _ = env
+    h = login(c, ALICE)
+    ev, _ = sse(upload(c, h))
+    assert len(ev) == 1 and ev[0]["type"] == "needs_brief_context"
+    e = ev[0]
+    assert e["message"].startswith("This document appears to be a Standalone Judgment Compilation / List of Authorities.")
+    assert "proceed with citation existence checks only" in e["message"]
+    da = e["document_analysis"]
+    assert da["document_type"] == "CATEGORY_B_COMPILATION" and da["hitl_status"] == "PAUSED_NEEDS_BRIEF"
+    assert da["primary_subject_area"] and da["total_authorities_detected"] == 14
+    assert {a["preliminary_verdict"] for a in e["authorities"] if a["appearance_type"] == "PRIMARY_AUTHORITY"} == {
+        "PROPOSITION_UNVERIFIABLE_WITHOUT_BRIEF"}
+    assert c.get("/api/me", headers=h).json()["units_left"] == 1          # nothing was charged
+    assert c.get("/api/history", headers=h).json()["runs"] == []          # and no run was saved
+    r = c.post("/api/vet", files={"file": ("c.pdf", compilation_pdf(), "application/pdf")}, headers=h)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "needs_brief_context"
+
+
+def test_existence_only_never_calls_the_model_and_never_says_misquoted(env, monkeypatch):
+    monkeypatch.setenv("CITESAFE_TRIAL_UNITS", "5")
+    c, state = env
+    state["client"] = NoLLM()
+    state["search_fn"] = compilation_search
+    state["doc_fn"] = lambda url: "Case\nEquivalent citations: AIR 2000 SC 1\n" + "text " * 600
+    h = login(c, ALICE)
+    ev, _ = sse(upload(c, h, mode="existence_only"))
+    assert ev[0]["type"] == "run_started" and ev[0]["mode"] == "existence_only" and ev[0]["total"] == 12
+    resolved = [e["data"] for e in ev if e["type"] == "citation_resolved"]
+    assert len(resolved) == 12 and {v["verdict"] for v in resolved} == {"EXISTENCE_CONFIRMED"}
+    done = ev[-1]
+    assert done["type"] == "completed" and done["mode"] == "existence_only" and done["score"] is None
+    assert done["confirmed"] == 12 and done["misquoted"] == 0 and done["fabricated"] == 0
+    assert state["client"].calls == 0
+    run = c.get(f"/api/history/{ev[0]['run_id']}", headers=h).json()
+    assert run["mode"] == "existence_only" and run["score"] is None and run["summary"]["confirmed"] == 12
+    pdf = c.get(f"/api/runs/{ev[0]['run_id']}/pdf", headers=h).content
+    text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages).split())
+    assert "Citation Existence Report" in text and "12 of 12" in text and "did NOT evaluate" in text
+
+
+def test_existence_only_reports_could_not_confirm_instead_of_fabricated(env):
+    c, state = env
+    state["client"] = NoLLM()
+    state["search_fn"] = lambda q: []
+    ev, _ = sse(c.post("/api/vet-stream", headers=login(c, ADMIN), json={
+        "text": "Delay is condonable. Dhanraj Bearings Ltd. v. Mohan Lal Kapoor, 2022:DHC:91234.", "mode": "existence_only"}))
+    assert [e for e in ev if e["type"] == "citation_unresolved"][0]["reason"] == "Could not confirm: check this citation"
+    assert not [e for e in ev if e["type"] == "citation_resolved"] and ev[-1]["confirmed"] == 0
+
+
+def test_existence_recheck_stays_model_free(env):
+    c, state = env
+    state["client"] = NoLLM()
+    flaky = {"on": True}
+    state["search_fn"] = lambda q: [] if flaky["on"] else compilation_search(q)
+    h = login(c, ADMIN)
+    ev, _ = sse(c.post("/api/vet-stream", headers=h, json={
+        "text": "Privacy is fundamental. K.S. Puttaswamy v. Union of India, (2017) 10 SCC 1.", "mode": "existence_only"}))
+    u = next(e for e in ev if e["type"] == "citation_unresolved")
+    flaky["on"] = False
+    r = c.post("/api/vet-citation", headers=h, json={"case_name": u["case_name"], "reporter": u["reporter"], "claim": "",
+                                                      "run_id": ev[0]["run_id"], "citation_id": u["id"]}).json()
+    assert r["status"] == "resolved" and r["data"]["verdict"] == "EXISTENCE_CONFIRMED" and r["summary"]["confirmed"] == 1
+    assert state["client"].calls == 0
+
+
+def test_a_mode_must_be_known(env):
+    c, _ = env
+    assert c.post("/api/vet-stream", json={"text": BRIEF, "mode": "nonsense"}, headers=login(c, ALICE)).status_code == 422
+
+
+def test_analysis_endpoint_lists_primary_and_embedded_authorities(env):
+    c, state = env
+    state["search_fn"] = compilation_search
+    h = login(c, ADMIN)
+    ev, _ = sse(upload(c, h, brief=("p.txt", BRIEF_FOR_COMPILATION, "text/plain")))
+    a = c.get(f"/api/history/{ev[0]['run_id']}/analysis", headers=h).json()
+    assert set(a) == {"document_analysis", "authorities"}
+    da = a["document_analysis"]
+    assert set(da) == {"document_type", "hitl_status", "primary_subject_area", "total_authorities_detected"}
+    assert da["document_type"] == "CATEGORY_B_COMPILATION" and da["hitl_status"] == "NONE" and da["total_authorities_detected"] == 14
+    first = a["authorities"][0]
+    assert {"serial_no", "canonical_title", "raw_text_in_draft", "found_on_pages", "appearance_type", "embedded_under_case",
+            "statutory_acronyms_resolved", "reporter_info", "search_queries", "preliminary_verdict"} <= set(first)
+    assert set(first["search_queries"]) == {"tier_1_citation", "tier_2_expanded_party", "tier_3_contextual"}
+    assert first["reporter_info"] == {"citation": "2023 SCC OnLine Del 5658", "reporter_type": "PROPRIETARY",
+                                      "skip_tier_1_lookup": True}
+    assert first["preliminary_verdict"] == "GENUINE_PRECEDENT"
+    embedded = [x for x in a["authorities"] if x["appearance_type"] == "EMBEDDED_SECONDARY_REFERENCE"]
+    assert len(embedded) == 2 and all(x["embedded_under_case"].startswith("National Highways") for x in embedded)
+    assert all(x["preliminary_verdict"] is None for x in embedded)
+
+
+def test_a_brief_supplies_the_propositions_and_extra_authorities(env, monkeypatch):
+    monkeypatch.setenv("CITESAFE_TRIAL_UNITS", "5")
+    c, state = env
+    state["search_fn"] = compilation_search
+    brief = (b"IN THE HIGH COURT OF DELHI\nPRAYER\nThe petitioner relies on K.S. Puttaswamy for the proposition that "
+             b"privacy yields only to a proportionate law. It also cites Rajiv Suri v. DDA, (2021) 9 SCC 1.")
+    h = login(c, ADMIN)
+    ev, _ = sse(upload(c, h, brief=("p.txt", brief, "text/plain")))
+    assert ev[0]["total"] == 13                                 # 12 grid rows + 1 authority cited only in the brief
+    run = c.get(f"/api/history/{ev[0]['run_id']}", headers=h).json()
+    puttaswamy = next(v for v in run["verdicts"] if v["serial_no"] == 2)
+    assert "proportionate law" in puttaswamy["claim"]            # the proposition came from the brief, not the grid
+
+
+def test_a_header_that_simply_omits_the_reporter_proves_nothing(env):
+    """IndianKanoon headers omit many SCC citations: absence must not raise a false alarm (e.g. Sumitomo)."""
+    c, state = env
+    hit = {"href": "https://indiankanoon.org/doc/8/", "title": "Sumitomo Heavy Industries Ltd vs Oil & Natural Gas Company on 28 July, 2010", "body": "x"}
+    state["search_fn"] = lambda q: [hit] if "Sumitomo" in q else []
+    state["doc_fn"] = lambda url: "Equivalent citations: AIR 2010 SUPREME COURT 3400, (2010) 7 SCALE 279\n" + "award text " * 400
+    ev, _ = stream(c, login(c, ALICE), "Scrutiny is narrow. Sumitomo Heavy Industries Limited v. ONGC, (2010) 11 SCC 296.")
+    v = next(e["data"] for e in ev if e["type"] == "citation_resolved")
+    assert v["citation_confirmed"] is None and v["match_note"] is None

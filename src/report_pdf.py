@@ -24,8 +24,9 @@ VERDICT = {  # label, text colour, fill colour
     "VERIFIED_GOOD_LAW": ("Verified Good Law", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
     "MISQUOTED_JUDGMENT": ("Misquoted Judgment", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "FABRICATED_PRECEDENT": ("Fabricated Precedent", colors.HexColor("#B91C1C"), colors.HexColor("#FEE2E2")),
+    "EXISTENCE_CONFIRMED": ("Exists on IndianKanoon", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
 }
-SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "VERIFIED_GOOD_LAW": 2}
+SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "VERIFIED_GOOD_LAW": 2, "EXISTENCE_CONFIRMED": 2}
 ATTESTATION = (
     "CiteSafe checked each authority listed here against the text of the judgment retrieved from IndianKanoon "
     "(indiankanoon.org) at the time stated above. A citation with no matching judgment on IndianKanoon is reported "
@@ -134,12 +135,22 @@ class _NumberedCanvas(canvas.Canvas):
         self.restoreState()
 
 
+ATTESTATION_EXISTENCE = (
+    "CiteSafe checked whether each authority listed here exists as a judgment on IndianKanoon (indiankanoon.org) at "
+    "the time stated above. It did NOT evaluate whether any proposition attributed to an authority is correctly "
+    "stated, because this document was checked without the brief that applies the authorities. Authorities marked "
+    "'Could not confirm' were not found, which is not proof that they do not exist: check them against another "
+    "source. Later judicial history was not assessed. This report is a verification aid, not legal advice, and it "
+    "is not certified by any court or by IndianKanoon.")
+
+
 def _score_colour(score: int):
     return colors.HexColor("#15803D") if score >= 80 else colors.HexColor("#B45309") if score >= 50 else colors.HexColor("#B91C1C")
 
 
 def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
-    score = int(run.get("score") if run.get("score") is not None else (run.get("summary") or {}).get("score", 0))
+    existence = run.get("mode") == "existence_only"
+    score = int(run.get("score") if run.get("score") is not None else ((run.get("summary") or {}).get("score") or 0))
     ist = when.astimezone(timezone(timedelta(hours=5, minutes=30)))
     counts = run.get("counts", {})
     total = len(run.get("verdicts", [])) + len(run.get("unresolved", []))
@@ -149,8 +160,25 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
         left.append(Image(str(LOGO), width=46 * mm, height=46 * mm * 306 / 1424))
     else:
         left.append(Paragraph("<b>CiteSafe</b>", S["h1"]))
-    left += [Spacer(1, 4), Paragraph("Citation Verification Report", S["h1"]),
+    left += [Spacer(1, 4), Paragraph("Citation Existence Report" if existence else "Citation Verification Report", S["h1"]),
              Paragraph(f"Verified {when:%d %B %Y, %H:%M} UTC ({ist:%H:%M} IST)", S["small"])]
+    confirmed = len(run.get("verdicts", []))
+    if existence:
+        colour = _score_colour(100 if confirmed == total and total else 60 if confirmed else 0)
+        badge = Table([[Paragraph(f'<font size="22" color="{colour.hexval()}"><b>{confirmed}</b></font>'
+                                  f'<font size="11" color="#5C554E"> of {total}</font>',
+                                  _style("score", fontSize=22, leading=28, alignment=TA_CENTER))],
+                       [Paragraph("Authorities confirmed", _style("b", fontSize=7, alignment=TA_CENTER, textColor=MUTED))]],
+                      colWidths=[40 * mm])
+        badge.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1, colour), ("TOPPADDING", (0, 0), (-1, -1), 4),
+                                   ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        top = Table([[left, badge]], colWidths=[None, 44 * mm])
+        top.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        unresolved_n = len(run.get("unresolved", []))
+        meta = Paragraph(f"<b>Authorities listed:</b> {total} &nbsp;|&nbsp; <b>Exist on IndianKanoon:</b> {confirmed}"
+                         f" &nbsp;|&nbsp; <b>Could not confirm:</b> {unresolved_n} &nbsp;|&nbsp; "
+                         "<i>propositions were not evaluated (no brief supplied)</i>", S["body"])
+        return [top, Spacer(1, 8), meta, Spacer(1, 6)]
     badge = Table([[Paragraph(f'<font size="26" color="{_score_colour(score).hexval()}"><b>{score}</b></font>'
                               f'<font size="11" color="#5C554E">/100</font>', _style("score", fontSize=26, leading=32, alignment=TA_CENTER))],
                    [Paragraph("Citation Integrity Score", _style("b", fontSize=7, alignment=TA_CENTER, textColor=MUTED))]],
@@ -179,7 +207,7 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     return [top, Spacer(1, 8), chips, Spacer(1, 6), meta, Spacer(1, 4)]
 
 
-def _toa(verdicts: List[Dict[str, Any]]) -> Table:
+def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
     head = [Paragraph(h, S["label"]) for h in ("NO.", "CITATION", "CANONICAL CASE NAME", "VERDICT", "INDIANKANOON")]
     rows = [head]
     style = [("LINEBELOW", (0, 0), (-1, 0), 0.8, INK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -187,11 +215,12 @@ def _toa(verdicts: List[Dict[str, Any]]) -> Table:
              ("LINEBELOW", (0, 1), (-1, -1), 0.3, RULE)]
     for i, v in enumerate(verdicts, 1):
         label, fg, bg = VERDICT[v["verdict"]]
+        serial = v.get("serial_no") if formal_order else None
         name = _t(v.get("title") or v.get("case_name") or v.get("citation"))
         court = f'<br/><font color="#5C554E" size="7">{_t(v["court"])}</font>' if v.get("court") else ""
         link = (f'<link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#1D4ED8">View on IndianKanoon</link>'
                 if v.get("url") else "No record found")
-        rows.append([Paragraph(str(i), S["cell"]), Paragraph(_t(v.get("citation")), S["cellb"]),
+        rows.append([Paragraph(str(serial or i), S["cell"]), Paragraph(_t(v.get("citation")), S["cellb"]),
                      Paragraph(name + court, S["cell"]),
                      Paragraph(f'<font color="{fg.hexval()}"><b>{label}</b></font>', S["cell"]),
                      Paragraph(link, S["cell"])])
@@ -201,9 +230,10 @@ def _toa(verdicts: List[Dict[str, Any]]) -> Table:
     return t
 
 
-def _detail(i: int, v: Dict[str, Any]) -> KeepTogether:
+def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] = None) -> KeepTogether:
     label, fg, bg = VERDICT[v["verdict"]]
-    head = Paragraph(f'{i}. {_t(v.get("title") or v.get("case_name") or v.get("citation"))} '
+    num = v.get("serial_no") or i
+    head = Paragraph(f'{num}. {_t(v.get("title") or v.get("case_name") or v.get("citation"))} '
                      f'<font color="{fg.hexval()}" size="9">[{label}]</font>', S["h3"])
     sub = Paragraph(_t(v.get("citation")), S["small"])
     body: List[Any] = [head, sub, Spacer(1, 3)]
@@ -223,9 +253,20 @@ def _detail(i: int, v: Dict[str, Any]) -> KeepTogether:
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), bg), ("TOPPADDING", (0, 0), (-1, -1), 5),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
         body.append(t)
+    elif v["verdict"] == "EXISTENCE_CONFIRMED":
+        body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
     else:
         body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["cell"]))
         body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
+    if v.get("match_note"):
+        body.append(Paragraph(f'<font color="#B45309"><i>{_t(v["match_note"])}</i></font>', S["cell"]))
+    if embedded:
+        body.append(Spacer(1, 3))
+        body.append(Paragraph(f"<b>Authorities cited within this judgment ({len(embedded)})</b> "
+                              "&mdash; recorded, not independently verified", S["small"]))
+        for e in embedded:
+            body.append(Paragraph(f"&bull; {_t(e.get('cited_as'))} &mdash; {_t(e.get('citation'))} "
+                                  f"(p. {_t(e.get('page_number'))}; {_t(e.get('role'))})", S["small"]))
     body.append(Spacer(1, 9))
     return KeepTogether(body)
 
@@ -234,6 +275,10 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
     """Render a run (as returned by userdb.get_run) to PDF bytes."""
     when = _parse_time(run.get("completed_at") or run.get("created_at"))
     verdicts = sorted(run.get("verdicts", []), key=lambda v: (SEVERITY[v["verdict"]], v.get("id", "")))
+    formal = bool(verdicts) and all(v.get("serial_no") for v in verdicts)
+    by_serial = {a["serial_no"]: a["secondary_citations_embedded"]
+                 for a in ((run.get("authorities") or {}).get("authorities") or [])}
+    toa_order = sorted(verdicts, key=lambda v: v["serial_no"]) if formal else verdicts
     buf = io.BytesIO()
     w, h = A4
     doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
@@ -243,14 +288,16 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
                                        )])
     story: List[Any] = _header(run, when)
     story += [Paragraph("Table of Authorities", S["h2"])]
-    story.append(_toa(verdicts) if verdicts else Paragraph("No citations received a verdict.", S["body"]))
+    story.append(_toa(toa_order, formal) if verdicts else Paragraph("No citations received a verdict.", S["body"]))
     if run.get("unresolved"):
-        story += [Spacer(1, 6), Paragraph("Not checked (no verdict given)", S["h3"])]
+        story += [Spacer(1, 6), Paragraph("Could not confirm / not checked" if run.get("mode") == "existence_only"
+                                          else "Not checked (no verdict given)", S["h3"])]
         for u in run["unresolved"]:
             story.append(Paragraph(f"&bull; {_t(u.get('name'))} &mdash; {_t(u.get('reason'))}", S["cell"]))
     story += [Paragraph("Verification Details", S["h2"])]
-    story += [_detail(i, v) for i, v in enumerate(verdicts, 1)]
-    att = Table([[[Paragraph(_t(ATTESTATION), S["body"]), Spacer(1, 4),
+    story += [_detail(i, v, by_serial.get(v.get("serial_no"))) for i, v in enumerate(verdicts, 1)]
+    att = Table([[[Paragraph(_t(ATTESTATION_EXISTENCE if run.get("mode") == "existence_only" else ATTESTATION), S["body"]),
+                   Spacer(1, 4),
                    Paragraph(f"Report generated {when:%d %B %Y, %H:%M} UTC. Run reference: {_t(run.get('run_id'))}",
                              S["small"])], _Seal(30 * mm)]], colWidths=[140 * mm, 34 * mm])
     att.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))

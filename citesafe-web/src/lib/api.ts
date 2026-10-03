@@ -85,6 +85,8 @@ export function parseSseBlock(block: string): VetEvent | null {
   const type = (parsed as { type: unknown }).type;
   const known = [
     "run_started",
+    "authorities",
+    "needs_brief_context",
     "progress",
     "citation_resolved",
     "citation_unresolved",
@@ -101,18 +103,26 @@ export function parseSseBlock(block: string): VetEvent | null {
  * stay delivered). The run itself continues on the server, so the caller can pick it up from history.
  */
 export async function vetStream(
-  input: { text: string; file: File | null },
+  input: { text: string; file: File | null; brief?: File | null; mode?: "full" | "existence_only" },
   token: string,
   onEvent: (event: VetEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   let init: RequestInit;
-  if (input.file) {
+  if (input.file || input.brief) {
     const form = new FormData();
-    form.append("file", input.file);
+    if (input.file) form.append("file", input.file);
+    else form.append("text", input.text); // pasted compilation + an uploaded brief
+    if (input.brief) form.append("brief", input.brief);
+    if (input.mode) form.append("mode", input.mode);
     init = { method: "POST", body: form, headers: headers(token), signal };
   } else {
-    init = { method: "POST", headers: headers(token, true), body: JSON.stringify({ text: input.text }), signal };
+    init = {
+      method: "POST",
+      headers: headers(token, true),
+      body: JSON.stringify({ text: input.text, mode: input.mode ?? "full" }),
+      signal,
+    };
   }
 
   let res: Response;

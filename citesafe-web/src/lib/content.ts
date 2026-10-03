@@ -1,4 +1,4 @@
-export const EYEBROW = "BUILT BY A LITIGATOR TO ELIMINATE AI-HALLUCINATED CITATIONS";
+export const EYEBROW = "Built by a Litigator";
 
 export const RESEARCH = [
   {
@@ -45,15 +45,60 @@ export const FAILURES = [
 ];
 
 export const TIERS = [
-  { name: "Single Brief", price: "₹49", period: "one time", features: ["Instant 1-brief vetting"], featured: false },
-  { name: "Chamber Monthly", price: "₹599", period: "/ month", features: ["Up to 15 briefs", "~₹40 per brief"], featured: true },
-  { name: "Senior Counsel", price: "₹999", period: "/ month", features: ["Up to 30 briefs", "Priority queue"], featured: false },
+  {
+    name: "Single Draft",
+    price: "Pay-as-you-go",
+    period: "1 brief (maximum 8 citations per brief)",
+    features: [
+      "Canonical court matching",
+      "Proprietary reporter resolution (ITR, SCC, MANU)",
+      "Downloadable Citation Verification Report",
+      "Instant turnaround",
+    ],
+    cta: "Verify Single Draft",
+    featured: false,
+  },
+  {
+    name: "15 Drafts",
+    price: "₹599",
+    period: "15 briefs (maximum 8 citations per brief)",
+    features: [
+      "Full proposition check & existence audits",
+      "Multi-draft tracking",
+      "Downloadable PDF audit reports",
+      "Priority verification queue",
+    ],
+    cta: "Get 15 Drafts Pack",
+    featured: true,
+  },
+  {
+    name: "Chamber Pack",
+    price: "₹999",
+    period: "Up to 30 briefs (maximum 8 citations per brief)",
+    features: [
+      "Full chamber capacity",
+      "Complete proposition & misquotation checking",
+      "Comprehensive report history",
+      "Priority queue processing",
+    ],
+    cta: "Get 30 Briefs Pack",
+    featured: false,
+  },
 ];
+
+export const METRICS = [
+  { value: "100%", label: "Authentic Judicial Source Verification" },
+  { value: "4,200+", label: "High Court & Supreme Court Judgments Mapped" },
+  { value: "0", label: "Fake Citations Allowed Past Filing" },
+  { value: "< 15s", label: "Average Verification Latency" },
+];
+
 
 export const VERDICT_META = {
   VERIFIED_GOOD_LAW: { label: "Verified Good Law", cls: "verified" },
   MISQUOTED_JUDGMENT: { label: "Misquoted Judgment", cls: "misquoted" },
   FABRICATED_PRECEDENT: { label: "Fabricated Precedent", cls: "fabricated" },
+  EXISTENCE_CONFIRMED: { label: "Exists on IndianKanoon", cls: "verified" },
 } as const;
 
 /** Tailwind class sets per verdict (spelled out so the compiler can see every class). */
@@ -69,6 +114,12 @@ export const VERDICT_STYLE = {
     badge: "bg-[#FEF3C7] text-[#B45309] border-[#FCD34D]",
     text: "text-[#B45309]",
     bg: "bg-[#FEF3C7]",
+  },
+  EXISTENCE_CONFIRMED: {
+    bar: "border-l-emerald-600",
+    badge: "bg-[#DCFCE7] text-[#15803D] border-[#86EFAC]",
+    text: "text-[#15803D]",
+    bg: "bg-[#DCFCE7]",
   },
   FABRICATED_PRECEDENT: {
     bar: "border-l-red-600",

@@ -125,7 +125,7 @@ def test_prompt_uses_only_retrieved_text_and_claim():
 def test_zero_hit_result_shape():
     r = zero_hit_result(cit(), "note")
     assert set(r) == {"citation_id", "status", "confidence", "canonical_title", "canonical_url",
-                      "retrieved_text", "discrepancy_notes", "evidence_quote", "actual_holding", "source", "court"}
+                      "retrieved_text", "discrepancy_notes", "evidence_quote", "actual_holding", "source", "court", "match_basis", "citation_confirmed"}
 
 
 def test_evidence_quote_passed_through():

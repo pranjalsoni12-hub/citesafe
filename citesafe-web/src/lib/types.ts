@@ -1,7 +1,22 @@
-export type VerdictKind = "VERIFIED_GOOD_LAW" | "MISQUOTED_JUDGMENT" | "FABRICATED_PRECEDENT";
+export type VerdictKind = "VERIFIED_GOOD_LAW" | "MISQUOTED_JUDGMENT" | "FABRICATED_PRECEDENT" | "EXISTENCE_CONFIRMED";
+
+export type RunMode = "full" | "existence_only";
+
+export interface DocumentAnalysis {
+  document_type: "CATEGORY_A_PLEADING" | "CATEGORY_B_COMPILATION" | null;
+  hitl_status: "NONE" | "PAUSED_NEEDS_BRIEF";
+  primary_subject_area: string | null;
+  total_authorities_detected: number;
+}
 
 export interface Verdict {
   id: string;
+  serial_no?: number | null;
+  match_basis?: "CITATION" | "PARTY_NAMES" | "PARTY_YEAR_FORUM" | null;
+  citation_confirmed?: boolean | null;
+  vendor_citation?: boolean;
+  /** Qualifier such as "Verified via party search (vendor citation not indexed)"; the verdict itself is unchanged. */
+  match_note?: string | null;
   verdict: VerdictKind;
   citation: string;
   case_name: string;
@@ -17,6 +32,7 @@ export interface Verdict {
 /** A citation that could not be checked, with enough detail for a human to correct it and retry. */
 export interface UnresolvedCitation {
   id: string;
+  serial_no?: number | null;
   citation: string;
   name: string;
   case_name: string;
@@ -25,8 +41,50 @@ export interface UnresolvedCitation {
   reason: string;
 }
 
+/** A case cited INSIDE a primary authority's text: recorded with provenance, never verified or scored. */
+export interface SecondaryCitation {
+  entry_type: "SECONDARY";
+  cited_as: string;
+  citation: string;
+  found_in_primary_case: string;
+  page_number: number;
+  quoted_context: string;
+  role: string;
+  status_flag: string;
+}
+
+export interface PrimaryAuthority {
+  entry_type: "PRIMARY";
+  serial_no: number;
+  canonical_title: string;
+  citation: string | null;
+  court_forum: string | null;
+  decision_date: string | null;
+  page_found: number[];
+  claimed_proposition_summary: string;
+  secondary_citations_embedded: SecondaryCitation[];
+}
+
+export interface Authorities {
+  total_primary_authorities: number;
+  total_secondary_citations: number;
+  authorities: PrimaryAuthority[];
+}
+
 export type VetEvent =
-  | { type: "run_started"; run_id: string; total: number; units_charged: number; units_left: number | null }
+  | {
+      type: "run_started";
+      run_id: string;
+      total: number;
+      units_charged: number;
+      units_left: number | null;
+      hierarchy?: "toa" | "flat";
+      notes?: string[];
+      mode?: RunMode;
+      document_type?: string;
+    }
+  | { type: "needs_brief_context"; message: string; total: number; document_analysis: DocumentAnalysis }
+  | { type: "authorities"; data: Authorities }
   | { type: "progress"; current: number; total: number; citation: string; message: string }
   | { type: "citation_resolved"; data: Verdict }
   | ({ type: "citation_unresolved" } & UnresolvedCitation)
@@ -39,6 +97,8 @@ export type VetEvent =
       misquoted: number;
       fabricated: number;
       unresolved: string[];
+      mode?: RunMode;
+      confirmed?: number | null;
     }
   | { type: "quota_exceeded"; needed: number; available: number; citations: number }
   | { type: "error"; status: number; message: string };
@@ -55,7 +115,9 @@ export type RecheckResponse =
   | { status: "unresolved"; reason: string; name: string };
 
 export interface RunSummary {
-  score: number;
+  mode?: RunMode;
+  confirmed?: number;
+  score: number | null;
   good: number;
   misquoted: number;
   fabricated: number;
@@ -76,9 +138,13 @@ export interface Run {
   title: string;
   counts: { good: number; misquoted: number; fabricated: number; unresolved: number };
   rechecks: number;
+  mode?: RunMode;
   verdicts?: Verdict[];
   unresolved?: UnresolvedCitation[];
   summary?: RunSummary | null;
+  authorities?: Authorities | null;
+  hierarchy?: "toa" | "flat" | null;
+  notes?: string[];
 }
 
 export interface User {

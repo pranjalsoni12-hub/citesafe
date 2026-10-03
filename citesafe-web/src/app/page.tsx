@@ -3,14 +3,16 @@ import { Hero } from "@/components/Hero";
 import { Reveal } from "@/components/Motion";
 import { ResearchGrid } from "@/components/ResearchGrid";
 import { Showcase } from "@/components/Showcase";
-import { VetWorkspace } from "@/components/VetWorkspace";
+import { PricingGrid } from "@/components/PricingGrid";
+import { Metrics } from "@/components/Metrics";
 
 export default function Home() {
   return (
     <>
       <Hero />
+      <Metrics />
       <div className="mx-auto max-w-5xl space-y-24 px-4 pb-8 pt-24 sm:px-6">
-        <section aria-label="See CiteSafe in action">
+        <section id="features" aria-label="See CiteSafe in action" className="scroll-mt-24">
           <Reveal>
             <h2 className="mb-10 text-3xl text-ink sm:text-4xl">See what you get</h2>
           </Reveal>
@@ -33,14 +35,12 @@ export default function Home() {
           </Reveal>
         </section>
 
-        <section id="vet" className="scroll-mt-24 border-t border-stone-200 pt-16">
+        <section id="pricing" className="scroll-mt-24 border-t border-stone-200 pt-16">
           <Reveal>
-            <h2 className="mb-3 text-3xl text-ink sm:text-4xl">Vet Citations</h2>
-            <p className="mb-8 max-w-xl text-stone-600">
-              Upload or paste your draft. Every citation is checked against IndianKanoon, not a model&apos;s memory.
-            </p>
+            <h2 className="mb-2 text-3xl text-ink sm:text-4xl">Simple pricing</h2>
+            <p className="mb-10 text-stone-600">Beta Access: payments are not live yet, so nothing is charged today.</p>
           </Reveal>
-          <VetWorkspace compact />
+          <PricingGrid />
         </section>
       </div>
     </>
