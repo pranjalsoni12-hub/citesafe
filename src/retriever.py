@@ -137,35 +137,36 @@ def _ddg_search(query: str, max_results: int = MAX_RESULTS) -> List[Dict]:
         raise SearchUnavailable(str(e)) from e
 
 
-GOOGLE_CSE_URL = "https://www.googleapis.com/customsearch/v1"
+SERPER_URL = "https://google.serper.dev/search"
 
 
-def google_cse_configured() -> bool:
-    return bool(config.secret("GOOGLE_CSE_KEY") and config.secret("GOOGLE_CSE_CX"))
+def execute_search_fallback(query: str, num_results: int = 5) -> List[Dict]:
+    """Serper.dev (Google results) for the fallback loop, mapped to the {href, title, body} shape.
 
-
-def _google_cse_search(query: str, max_results: int = MAX_RESULTS) -> List[Dict]:
-    """Google Programmable Search (free tier: 100 queries/day), mapped to the DuckDuckGo result shape.
-    Raises SearchUnavailable if it keeps failing."""
-    key, cx = config.secret("GOOGLE_CSE_KEY"), config.secret("GOOGLE_CSE_CX")
-    url = GOOGLE_CSE_URL + "?" + urllib.parse.urlencode({"key": key, "cx": cx, "q": query, "num": min(10, max_results)})
+    No SERPER_API_KEY -> [] (the fallback is simply off). A failure that survives the retries raises
+    SearchUnavailable: an outage is not evidence that a case does not exist. The key travels only in the
+    request header and never appears in an error message."""
+    api_key = config.secret("SERPER_API_KEY")
+    if not api_key:
+        return []
+    body = json.dumps({"q": query, "num": max(1, min(10, num_results))}).encode()
 
     def call() -> List[Dict]:
         _pace()
-        with urllib.request.urlopen(url, timeout=20, context=_ssl_context()) as resp:
+        req = urllib.request.Request(SERPER_URL, data=body, method="POST",
+                                     headers={"X-API-KEY": api_key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20, context=_ssl_context()) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
         return [{"href": i.get("link", ""), "title": i.get("title", ""), "body": i.get("snippet", "")}
-                for i in (data.get("items") or [])]
+                for i in (data.get("organic") or [])]
 
     try:
-        return retry_call(call, "Google Search")
+        return retry_call(call, "Serper")
     except APIUnavailable as e:
-        raise SearchUnavailable(str(e)) from e
+        raise SearchUnavailable(str(e).replace(api_key, "***")) from e
 
 
-def web_search(query: str) -> List[Dict]:
-    """Raw web search for the fallback loop: Google Programmable Search when configured, else DuckDuckGo."""
-    return _google_cse_search(query) if google_cse_configured() else _ddg_search(query)
+web_search = execute_search_fallback
 
 
 def _ik_query(query: str) -> str:

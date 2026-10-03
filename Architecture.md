@@ -285,4 +285,4 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - A citation with no quotation marks or attributive phrase ('held that', 'observed that'...) is not tested for Misquoted: located = Verified Good Law with a note, no LLM call.
 - Limits: 8 citations = 1 brief (unit); more = further units; admins have no cap; ordinary users keep a 300-citation abuse guard. Non-citation noise (MoRTH, Arbitral Tribunal...) is filtered before counting.
 - API JSON uses `case_name` (not `canonical_title`) for authority titles; no user-facing text says "canonical".
-- Web fallback search: set GOOGLE_CSE_KEY and GOOGLE_CSE_CX (Google Programmable Search, free tier 100 queries/day) for reliable results; without them the DuckDuckGo adapter is used, which returned nothing for site:-restricted queries when tested live.
+- Web fallback search: Serper.dev (Google results). Set SERPER_API_KEY (Railway variable / local .env); without it the fallback is off and behaviour is as before it existed. DuckDuckGo is no longer used for the fallback (it returned nothing for site:-restricted queries when tested live).

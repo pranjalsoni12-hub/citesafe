@@ -244,17 +244,53 @@ def test_score_weights_match_the_frontend():
         assert re.search(rf"{kind}:\s*{w:g}\b", ts), kind
 
 
-def test_google_search_is_used_when_configured(monkeypatch):
+class _Resp:
+    def __init__(self, payload): self.payload = payload
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): return json.dumps(self.payload).encode()
+
+
+def test_serper_request_and_mapping(monkeypatch):
     from src import retriever
-    monkeypatch.setattr(retriever.config, "secret", lambda name: {"GOOGLE_CSE_KEY": "k", "GOOGLE_CSE_CX": "cx"}.get(name))
+    monkeypatch.setattr(retriever.config, "secret", lambda name: "sekrit" if name == "SERPER_API_KEY" else None)
+    monkeypatch.setattr(retriever, "_pace", lambda: None)
     seen = {}
 
-    class Resp:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self): return json.dumps({"items": [{"link": "https://main.sci.gov.in/x", "title": "T", "snippet": "S"}]}).encode()
+    def fake_open(req, **kw):
+        seen["req"] = req
+        return _Resp({"organic": [{"link": "https://main.sci.gov.in/x", "title": "T", "snippet": "S"}]})
 
-    monkeypatch.setattr(retriever.urllib.request, "urlopen", lambda url, **kw: seen.setdefault("url", url) and Resp())
+    monkeypatch.setattr(retriever.urllib.request, "urlopen", fake_open)
+    out = retriever.execute_search_fallback('"A v. B" site:sci.gov.in', num_results=5)
+    req = seen["req"]
+    assert out == [{"href": "https://main.sci.gov.in/x", "title": "T", "body": "S"}]
+    assert req.full_url == "https://google.serper.dev/search" and req.get_method() == "POST"
+    assert req.headers["X-api-key"] == "sekrit" and json.loads(req.data) == {"q": '"A v. B" site:sci.gov.in', "num": 5}
+    assert "sekrit" not in req.full_url
+
+
+def test_without_a_key_the_fallback_is_off_and_makes_no_request(monkeypatch):
+    from src import retriever
+    monkeypatch.setattr(retriever.config, "secret", lambda name: None)
+
+    def boom(*a, **k):
+        raise AssertionError("network used without a key")
+
+    monkeypatch.setattr(retriever.urllib.request, "urlopen", boom)
+    assert retriever.execute_search_fallback("anything") == [] and retriever.web_search("x") == []
+
+
+def test_serper_outage_is_search_unavailable_and_never_leaks_the_key(monkeypatch):
+    from src import retriever
+    monkeypatch.setattr(retriever.config, "secret", lambda name: "sekrit" if name == "SERPER_API_KEY" else None)
     monkeypatch.setattr(retriever, "_pace", lambda: None)
-    assert retriever.web_search('"A v. B" site:sci.gov.in') == [{"href": "https://main.sci.gov.in/x", "title": "T", "body": "S"}]
-    assert "customsearch" in seen["url"] and "key=k" in seen["url"]
+    monkeypatch.setattr(retriever.time, "sleep", lambda s: None)
+
+    def down(req, **kw):
+        raise retriever.urllib.error.URLError("connection failed for key sekrit")
+
+    monkeypatch.setattr(retriever.urllib.request, "urlopen", down)
+    with pytest.raises(retriever.SearchUnavailable) as e:
+        retriever.execute_search_fallback("q")
+    assert "sekrit" not in str(e.value)
