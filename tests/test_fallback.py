@@ -294,3 +294,106 @@ def test_serper_outage_is_search_unavailable_and_never_leaks_the_key(monkeypatch
     with pytest.raises(retriever.SearchUnavailable) as e:
         retriever.execute_search_fallback("q")
     assert "sekrit" not in str(e.value)
+
+
+# ---- quotation vs proposition ----
+
+class Prompts:
+    def __init__(self, supported=True):
+        self.prompts, self.models, self.supported = [], self, supported
+
+    def generate_content(self, **kw):
+        self.prompts.append(kw["contents"])
+        return type("R", (), {"text": json.dumps({"holding_supported": self.supported, "confidence": 0.9, "notes": "n"})})()
+
+
+JUDGMENT = ("The jurisdiction of the court under Section 34 is limited. The court must act fairly and reasonably "
+            "and may interfere only on the grounds of patent illegality. ") * 40
+
+
+def retrieved(text=JUDGMENT):
+    return {"found": True, "canonical_url": "https://indiankanoon.org/doc/1/", "canonical_title": "Associate Builders vs DDA",
+            "snippet": text, "query_used": "q", "relaxed": False, "hit_count": 1, "docsource": None,
+            "match_basis": "CITATION", "citation_confirmed": True}
+
+
+def associate(claim):
+    return RawCitation(id="a", raw_text="Associate Builders (2015) 3 SCC 49", case_name="Associate Builders v. Delhi Development Authority",
+                       reporter="(2015) 3 SCC 49", year=2015, court=None, claimed_holding=claim, serial_no=1)
+
+
+def test_a_proposition_is_judged_on_the_subject_not_the_lawyers_framing():
+    from src.verifier import verify_citation
+    llm = Prompts()
+    claim = "The legal principle governing section 34 review was reaffirmed in Associate Builders (2015) 3 SCC 49."
+    v = verify_citation(associate(claim), retrieved(), llm)
+    p = llm.prompts[0]
+    assert v["status"] == "VERIFIED_GOOD_LAW"
+    assert "does NOT have to repeat" in p and "Ignore that framing" in p and "was reaffirmed" in p
+    assert "word-for-word" not in p and "verbatim" not in p.split("Answer:")[0]
+
+
+def test_quoted_words_present_in_the_judgment_need_no_model_and_survive_quote_styles():
+    from src.verifier import verify_citation
+    llm = Prompts(supported=False)                                          # would say Misquoted if consulted
+    claim = "The court held that it “must act fairly and reasonably” in such matters."
+    v = verify_citation(associate(claim), retrieved(), llm)
+    assert v["status"] == "VERIFIED_GOOD_LAW" and llm.prompts == [] and "appear in the judgment" in v["discrepancy_notes"]
+    straight = 'The court said "may interfere only on the grounds of patent illegality" clearly.'
+    assert verify_citation(associate(straight), retrieved(), Prompts(supported=False))["status"] == "VERIFIED_GOOD_LAW"
+
+
+def test_an_ellipsis_splits_a_quotation_into_checkable_parts():
+    from src.verifier import quoted_spans
+    spans = quoted_spans("It said “the court must act fairly ... only on the grounds of patent illegality”.")
+    assert spans == ["the court must act fairly", "only on the grounds of patent illegality"]
+
+
+def test_altered_quote_reaches_the_model_with_only_the_missing_words():
+    from src.verifier import verify_citation
+    llm = Prompts(supported=False)
+    claim = 'The court held "the court may never interfere in any arbitral award whatsoever" in this case.'
+    v = verify_citation(associate(claim), retrieved(), llm)
+    assert v["status"] == "MISQUOTED_JUDGMENT" and len(llm.prompts) == 1
+    assert "QUOTED WORDS NOT FOUND VERBATIM: <<<the court may never interfere" in llm.prompts[0]
+
+
+def test_a_snippet_is_never_proof_that_a_quote_is_absent():
+    from src.verifier import verify_citation
+    llm = Prompts(supported=True)
+    claim = 'The court held "the court may never interfere in any arbitral award whatsoever" in this case.'
+    v = verify_citation(associate(claim), retrieved("Short search snippet."), llm)
+    assert len(llm.prompts) == 1 and v["status"] == "VERIFIED_GOOD_LAW"
+
+
+# ---- same-parties disambiguation ----
+
+def test_a_decision_after_the_cited_year_ranks_behind_an_earlier_one():
+    from src.retriever import decision_rank
+    older = decision_rank("Commissioner Of Income Tax vs Sunbeam Auto Ltd on 14 September, 2009", 2011)
+    later = decision_rank("Commissioner Of Income Tax vs Sunbeam Auto Ltd on 8 March, 2012", 2011)
+    assert older < later
+    assert decision_rank("X vs Y on 1 January, 2011", 2011) < older                      # same year beats 2009
+    assert decision_rank("X vs Y", 2011) < later                                       # undated beats a later order
+
+
+def test_retrieval_picks_the_2009_judgment_over_the_2012_order_for_a_2011_citation():
+    from src.retriever import retrieve_canonical
+    hits = [{"href": "https://indiankanoon.org/doc/2012/", "title": "Commissioner Of Income Tax vs Sunbeam Auto Ltd on 8 March, 2012", "body": "10B"},
+            {"href": "https://indiankanoon.org/doc/2009/", "title": "Commissioner Of Income Tax vs Sunbeam Auto Ltd on 14 September, 2009", "body": "x"}]
+    r = retrieve_canonical("CIT v. Sunbeam Auto Ltd", "(2011) 332 ITR 167", lambda q: hits, year=2011)
+    assert r["canonical_url"].endswith("/2009/")
+
+
+def test_a_sibling_order_whose_header_names_another_citation_is_skipped(tmp_path):
+    hits = [{"href": "https://indiankanoon.org/doc/2012/", "title": "Commissioner Of Income Tax vs Sunbeam Auto Ltd on 8 March, 2010", "body": "x"},
+            {"href": "https://indiankanoon.org/doc/2009/", "title": "Commissioner Of Income Tax vs Sunbeam Auto Ltd on 14 September, 2009", "body": "x"}]
+    docs = {"https://indiankanoon.org/doc/2012/": "Equivalent citations: (2012) 99 ITR 1\n" + "x " * 2500,
+            "https://indiankanoon.org/doc/2009/": "Equivalent citations: (2011) 332 ITR 167\n" + "y " * 2500}
+    d = deps(tmp_path)
+    d.search_fn = lambda q: hits
+    d.doc_fn = lambda url: docs[url]
+    c = {**cit(name="CIT v. Sunbeam Auto Ltd", reporter="(2011) 332 ITR 167", claim="The court held that Section 10B is available."),
+         "year": 2011}
+    kind, payload, _ = vet_citation(c, d)
+    assert payload["canonical_url"].endswith("/2009/") and payload["citation_confirmed"] is True

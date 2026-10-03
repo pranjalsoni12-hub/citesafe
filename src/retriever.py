@@ -355,6 +355,7 @@ def _result(query: str, relaxed: bool, hits: List[Dict], basis: Optional[str] = 
         hit_count=len(hits),
         match_basis=basis if top else None,
         citation_confirmed=None,
+        alternatives=hits[1:3],
     )
 
 
@@ -464,6 +465,16 @@ def plan_queries(case_name: str, reporter: Optional[str], year: Optional[int] = 
             "tier_3_contextual": " ".join(f'"{p}"' for p in parts)}
 
 
+def decision_rank(title: str, cited_year: int) -> tuple:
+    """Sort key for same-parties judgments: a decision is reported in a volume of the same year or later, so
+    those decided in or before the cited year come first (closest first); later ones, which are other orders in
+    the same litigation, come last. Ties keep the search engine's own ranking."""
+    decided = title_year(title)
+    if decided is None:
+        return (1, 0)
+    return (0, cited_year - decided) if decided <= cited_year else (2, decided - cited_year)
+
+
 def retrieve_canonical(
     case_name: str,
     reporter: Optional[str],
@@ -488,9 +499,8 @@ def retrieve_canonical(
     def run(q: str) -> List[Dict]:
         hits = parse_results(search(q))
         hits = [h for h in hits if accept(h)] if accept else hits
-        if year:  # several judgments in one case (e.g. a 2015 reference order and the 2017 judgment): prefer
-            # the one decided closest to the citation's year; ties keep the search engine's own ranking
-            hits = sorted(hits, key=lambda h: abs(year - (title_year(h["title"]) or year)))
+        if year:  # several judgments in one case (a 2009 judgment and a 2012 order between the same parties)
+            hits = sorted(hits, key=lambda h: decision_rank(h["title"], year))
         return hits
 
     queries: List[str] = []

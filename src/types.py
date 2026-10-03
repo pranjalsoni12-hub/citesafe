@@ -47,6 +47,7 @@ class RetrievalResult(TypedDict):
     hit_count: int
     match_basis: Optional[str]
     citation_confirmed: Optional[bool]
+    alternatives: List[dict]  # the next-best hits (same parties, other judgments), for header disambiguation
 
 
 class AuditState(TypedDict):

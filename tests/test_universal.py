@@ -213,8 +213,9 @@ def test_flat_parsing_uses_context_names_and_says_so():
     assert p.citations[0]["case_name"] == "Sunbeam Auto Ltd" and p.meta["c1"]["name_source"] == "context"
 
 
-def test_year_gate_tolerates_a_decision_a_few_years_after_the_cited_volume_year():
+def test_year_gate_tolerates_only_a_one_year_slip_after_the_cited_volume_year():
     from src.verifier import year_plausible
-    assert year_plausible("Sunbeam Auto vs CIT on 14 March, 2013", 2011)       # +2: reporter year off
-    assert not year_plausible("Sunbeam Auto vs CIT on 14 March, 2022", 2011)   # a namesake a decade later
+    assert year_plausible("Sunbeam Auto vs CIT on 14 March, 2012", 2011)       # +1: volume year off by one
+    assert not year_plausible("Sunbeam Auto vs CIT on 14 March, 2013", 2011)   # a later order in the same litigation
+    assert not year_plausible("Sunbeam Auto vs CIT on 14 March, 2022", 2011)
     assert year_plausible("Sunbeam Auto vs CIT on 9 September, 2009", 2011)    # decided before the volume year

@@ -195,14 +195,27 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
                 "citation, party names with acronyms expanded, party + section + forum)."
                 + (f" The citation itself is not valid: {problem}." if problem else ""))
         return "verdict", zero_hit_result(c, note), r["relaxed"]
+    fetch = deps.doc_fn or fetch_doc_text
     try:  # richer evidence than the search snippet
-        text = (deps.doc_fn or fetch_doc_text)(r["canonical_url"])
+        text = fetch(r["canonical_url"])
     except APIUnavailable:  # API configured but failing: don't judge on a title-only snippet
         return "unresolved", "lookup", r["relaxed"]
     except Exception:
         text = None
     if text:
-        r = {**r, "snippet": text, "citation_confirmed": citation_in_text(c["reporter"], text)}
+        confirmed = citation_in_text(c["reporter"], text)
+        if confirmed is False:  # the header lists this reporter with another number: maybe a sibling order
+            for alt in (r.get("alternatives") or [])[:2]:
+                try:
+                    alt_text = fetch(alt["url"])
+                except Exception:
+                    continue
+                alt_confirmed = citation_in_text(c["reporter"], alt_text) if alt_text else None
+                if alt_text and alt_confirmed is not False:  # this one is not contradicted: it is the cited judgment
+                    r = {**r, "canonical_url": alt["url"], "canonical_title": alt["title"], "docsource": alt.get("docsource")}
+                    text, confirmed = alt_text, alt_confirmed
+                    break
+        r = {**r, "snippet": text, "citation_confirmed": confirmed}
     return "retrieval", r, r["relaxed"]
 
 

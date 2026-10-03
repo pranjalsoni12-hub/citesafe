@@ -265,4 +265,4 @@ def test_actual_holding_is_carried_for_the_side_by_side_card():
 def test_prompt_asks_for_the_actual_holding_from_the_text_only():
     client = FakeClient(J())
     verify_citation(cit(), ret(), client)
-    assert "actual_holding" in client.prompts[0] and "based only on the retrieved text" in client.prompts[0]
+    assert "actual_holding" in client.prompts[0] and "Use ONLY the RETRIEVED TEXT" in client.prompts[0]
