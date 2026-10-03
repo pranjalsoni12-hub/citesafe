@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, getMe, loginWithGoogle } from "./api";
+import { clearSession } from "./session";
 import type { User } from "./types";
 
 const TOKEN_KEY = "citesafe.token";
@@ -82,7 +83,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token, clear]);
 
   const value = useMemo<AuthState>(
-    () => ({ status, token, user, signIn, signOut: clear, refreshUser, sessionExpired: clear }),
+    () => ({ status, token, user, signIn, signOut: () => {
+        clearSession();
+        clear();
+      }, refreshUser, sessionExpired: clear }),
     [status, token, user, signIn, clear, refreshUser],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

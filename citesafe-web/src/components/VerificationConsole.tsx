@@ -1,14 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { FileText, History, LoaderCircle, Upload, X } from "lucide-react";
+import { ArrowLeft, FileText, History, LoaderCircle, Upload, X } from "lucide-react";
 import {
   ApiError,
   downloadReport,
   getInsights,
   getRun,
-  listHistory,
   verifyCitation,
   verifyStream,
   checkApi,
@@ -26,7 +25,8 @@ import type {
   Verdict,
   VerifyEvent,
 } from "@/lib/types";
-import { HistoryDrawer } from "./HistoryDrawer";
+import { held, loadCache, SIGNED_OUT_EVENT, loadPointer, saveCache, savePointer, type VerifyView } from "@/lib/session";
+import { ReportsTable } from "./ReportsTable";
 import { SignInModal } from "./SignInModal";
 import { QuotaModal, type QuotaInfo } from "./QuotaModal";
 import { VerificationResults } from "./VerificationResults";
@@ -75,7 +75,7 @@ const upsert = <T extends { id: string }>(list: T[], item: T): T[] => [...list.f
 
 /** The signed-in workspace: input, live progress, results, history, recheck and PDF export. */
 export function VerificationConsole() {
-  const { token, user, refreshUser, sessionExpired: dropSession } = useAuth();
+  const { token, status, user, refreshUser, sessionExpired: dropSession } = useAuth();
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -100,6 +100,10 @@ export function VerificationConsole() {
   const [signInOpen, setSignInOpen] = useState(false);
   const [apiProblem, setApiProblem] = useState<string | null>(null);
   const pendingRun = useRef(false);
+  const [view, setView] = useState<VerifyView>("start");
+  const [hydrated, setHydrated] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const cachedEmail = useRef<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -117,6 +121,100 @@ export function VerificationConsole() {
   useEffect(() => {
     void checkApi().then(setApiProblem);
   }, []);
+
+  // Restore before the first paint: the right view appears at once, never an empty form that later jumps to a report.
+  useLayoutEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- reading browser storage is only possible after mount */
+    const p = loadPointer();
+    setText(p.draft);
+    if (held.file) setFile(held.file);
+    if (held.brief) setBriefFile(held.brief);
+    if (p.view === "report" && p.runId) {
+      const cache = loadCache();
+      runIdRef.current = p.runId;
+      setRunId(p.runId);
+      setView("report");
+      if (cache && cache.runId === p.runId) {
+        cachedEmail.current = cache.email;
+        setVerdicts(cache.verdicts);
+        setUnresolved(cache.unresolved);
+        setAuthorities(cache.authorities);
+        setRunMode(cache.mode);
+        setFinished(true);
+      } else {
+        setRestoring(true); // nothing local to show yet: a neutral placeholder until the server copy arrives
+      }
+    } else if (p.runId) {
+      runIdRef.current = p.runId;
+      setRunId(p.runId);
+    }
+    setHydrated(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
+
+  // Remember where the user is (pointer + draft only; report contents never go to localStorage).
+  useEffect(() => {
+    if (hydrated) savePointer({ runId, view, draft: text });
+  }, [hydrated, runId, view, text]);
+
+  useEffect(() => {
+    if (hydrated && finished && runId && user) {
+      saveCache({ email: user.email, runId, mode: runMode, verdicts, unresolved, authorities });
+    }
+  }, [hydrated, finished, runId, user, runMode, verdicts, unresolved, authorities]);
+
+  // A different person signed in on this tab: drop the previous person's cached report.
+  useEffect(() => {
+    if (user && cachedEmail.current && cachedEmail.current !== user.email) {
+      cachedEmail.current = null;
+      saveCache(null);
+      setVerdicts([]);
+      setUnresolved([]);
+      setAuthorities(null);
+      setFinished(false);
+      setRunId(null);
+      runIdRef.current = null;
+      setRestoring(false);
+      setView("start");
+    }
+  }, [user]);
+
+  // Explicit sign-out: the next person at this browser starts from a blank page.
+  useEffect(() => {
+    const reset = () => {
+      abortRef.current?.abort();
+      if (pollRef.current) clearTimeout(pollRef.current);
+      setStreaming(false);
+      setPolling(false);
+      setText("");
+      setFile(null);
+      setBriefFile(null);
+      setHitl(null);
+      setNotice(null);
+      setError(null);
+      setVerdicts([]);
+      setUnresolved([]);
+      setAuthorities(null);
+      setFinished(false);
+      setProgress(null);
+      setRunId(null);
+      runIdRef.current = null;
+      setRestoring(false);
+      setInsights(null);
+      setView("start");
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, reset);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, reset);
+  }, []);
+
+  // Not signed in (or the session ended): there is no server copy to restore, so show the start screen.
+  useEffect(() => {
+    if (status === "guest" && view === "report") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- a report cannot be restored without a session
+      setRestoring(false);
+      setView("start");
+    }
+  }, [status, view]);
 
   const busy = streaming || polling;
 
@@ -186,10 +284,11 @@ export function VerificationConsole() {
         const run = await getRun(tok, id);
         rememberRun(id);
         applyRun(run);
+        setView("report");
         if (run.status === "running") follow(id);
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) rememberRun(null);
-        fail(e, "Could not open that brief.");
+        fail(e, "Could not open that report.");
       }
     },
     [tok, stopPolling, applyRun, follow, fail],
@@ -202,8 +301,7 @@ export function VerificationConsole() {
     let cancelled = false;
     (async () => {
       try {
-        let id = storedRunId();
-        if (!id) id = (await listHistory(tok)).runs[0]?.run_id ?? null;
+        const id = runIdRef.current ?? storedRunId();
         if (id && !cancelled) {
           try {
             const run = await getRun(tok, id);
@@ -212,10 +310,15 @@ export function VerificationConsole() {
             applyRun(run);
             if (run.status === "running") follow(id);
           } catch (e) {
-            if (e instanceof ApiError && e.status === 404) rememberRun(null);
-            else throw e;
+            if (e instanceof ApiError && e.status === 404) {
+              rememberRun(null);
+              runIdRef.current = null;
+              setRunId(null);
+              setView("start");
+            } else throw e;
           }
         }
+        if (!cancelled) setRestoring(false);
         getInsights(tok).then((i) => !cancelled && setInsights(i)).catch(() => undefined);
       } catch (e) {
         if (!cancelled) fail(e, "Could not load your saved briefs.");
@@ -264,6 +367,7 @@ export function VerificationConsole() {
     if (!ALLOWED.includes(ext)) return setError("Unsupported file type. Upload a PDF, DOCX or TXT file.");
     if (f.size > MAX_BYTES) return setError("File is larger than 10 MB.");
     setError(null);
+    held.file = f;
     setFile(f);
   }
 
@@ -297,6 +401,7 @@ export function VerificationConsole() {
           setRunMode(e.mode ?? "full");
           runIdRef.current = e.run_id;
           setRunId(e.run_id);
+          setView("report");
           rememberRun(e.run_id);
           if (e.hierarchy === "flat" && file && e.notes?.length) setNotice(e.notes[0]); // only worth saying about uploads
           void refreshUser();
@@ -404,6 +509,7 @@ export function VerificationConsole() {
     if (!ALLOWED.includes(ext)) return setError("Unsupported file type. Upload a PDF, DOCX or TXT file.");
     if (f.size > MAX_BYTES) return setError("File is larger than 10 MB.");
     setError(null);
+    held.brief = f;
     setBriefFile(f);
   }
   const unitsText = user?.is_admin
@@ -413,29 +519,50 @@ export function VerificationConsole() {
       : "";
   const hasResults = verdicts.length > 0 || unresolved.length > 0;
 
+  if (!hydrated) return <div className="h-64 animate-pulse rounded-2xl bg-stone-200/60" aria-label="Loading" />;
+
   return (
     <div id="console" className="scroll-mt-24">
-      {token && (
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-stone-600">
-          {insights?.welcome ?? ""}
-          {unitsText && <span className="ml-2 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700 ring-1 ring-stone-200">{unitsText}</span>}
-        </p>
-        <button
-          type="button"
-          onClick={() => setHistoryOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 px-4 py-1.5 text-sm hover:bg-stone-100"
-        >
-          <History size={15} aria-hidden /> Past verified briefs
-        </button>
+        {view === "report" ? (
+          <button
+            type="button"
+            onClick={() => setView("start")}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-700 hover:text-ink"
+          >
+            <ArrowLeft size={15} aria-hidden /> Back to start
+          </button>
+        ) : (
+          <p className="text-sm text-stone-600">
+            {token ? (insights?.welcome ?? "") : ""}
+            {unitsText && <span className="ml-2 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700 ring-1 ring-stone-200">{unitsText}</span>}
+          </p>
+        )}
+        <div className="flex items-center gap-4">
+          {view === "start" && (hasResults || finished) && (
+            <button type="button" onClick={() => setView("report")} className="text-sm font-medium text-stone-700 underline underline-offset-2">
+              Back to current report
+            </button>
+          )}
+          {token && (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              className="inline-flex items-center gap-1.5 text-sm text-stone-600 underline-offset-2 hover:text-ink hover:underline"
+            >
+              <History size={15} aria-hidden /> View Past Reports
+            </button>
+          )}
+        </div>
       </div>
-      )}
       {apiProblem && (
         <p role="alert" className="mb-4 rounded-xl border border-[#FCA5A5] bg-[#FEE2E2] p-3 text-sm text-[#B91C1C]">
           {apiProblem}
         </p>
       )}
 
+      {view === "start" && (
+        <>
       <div className="grid gap-4 md:grid-cols-2">
         <div
           onDragOver={(e) => {
@@ -457,7 +584,10 @@ export function VerificationConsole() {
             <div className="flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm">
               <FileText size={16} />
               <span className="max-w-48 truncate">{file.name}</span>
-              <button type="button" aria-label="Remove file" onClick={() => setFile(null)}>
+              <button type="button" aria-label="Remove file" onClick={() => {
+                  held.file = null;
+                  setFile(null);
+                }}>
                 <X size={16} />
               </button>
             </div>
@@ -519,6 +649,9 @@ export function VerificationConsole() {
         )}
       </div>
 
+        </>
+      )}
+
       {busy && !finished && progress && (
         <ProgressDashboard progress={progress} done={verdicts.length + unresolved.length} />
       )}
@@ -537,7 +670,10 @@ export function VerificationConsole() {
               <span className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm">
                 <FileText size={16} />
                 <span className="max-w-48 truncate">{briefFile.name}</span>
-                <button type="button" aria-label="Remove brief" onClick={() => setBriefFile(null)}>
+                <button type="button" aria-label="Remove brief" onClick={() => {
+                    held.brief = null;
+                    setBriefFile(null);
+                  }}>
                   <X size={16} />
                 </button>
               </span>
@@ -594,7 +730,11 @@ export function VerificationConsole() {
         </p>
       )}
 
-      {hasResults || finished ? (
+      {view === "report" && restoring && !hasResults ? (
+        <div className="mt-6 h-64 animate-pulse rounded-2xl bg-stone-200/60" aria-label="Loading report" />
+      ) : null}
+
+      {view === "report" && (hasResults || finished) ? (
         <VerificationResults
           verdicts={verdicts}
           unresolved={unresolved}
@@ -610,7 +750,7 @@ export function VerificationConsole() {
 
       {signInOpen && !token && <SignInModal onClose={closeSignIn} />}
       {quota && <QuotaModal info={quota} onClose={() => setQuota(null)} />}
-      <HistoryDrawer
+      <ReportsTable
         open={historyOpen}
         token={tok}
         activeId={runId}
@@ -628,6 +768,8 @@ export function VerificationConsole() {
             setUnresolved([]);
             setAuthorities(null);
             setFinished(false);
+            saveCache(null);
+            setView("start");
           }
         }}
         onUnauthorized={sessionExpired}

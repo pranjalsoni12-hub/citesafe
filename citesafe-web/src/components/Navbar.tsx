@@ -59,7 +59,7 @@ function UserMenu() {
           <p className="truncate px-3 pt-2 text-sm font-medium">{user.email}</p>
           <p className="px-3 pb-2 text-xs text-stone-500">{units}</p>
           <button role="menuitem" type="button" onClick={openHistory} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-stone-100">
-            <History size={15} aria-hidden /> Past verified briefs
+            <History size={15} aria-hidden /> View Past Reports
           </button>
           <button
             role="menuitem"

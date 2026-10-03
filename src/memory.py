@@ -58,7 +58,7 @@ def build_fact(run: Dict[str, Any]) -> Dict[str, Any]:
     fabricated = [v.get("citation") for v in verdicts if v["verdict"] == "FABRICATED_PRECEDENT"]
     misquoted = [v.get("case_name") or v.get("citation") for v in verdicts if v["verdict"] == "MISQUOTED_JUDGMENT"]
     n = run.get("citations_total", len(verdicts))
-    parts = [f"Vetted {n} citation{'s' if n != 1 else ''} for {run.get('domain') or 'a legal matter'}."]
+    parts = [f"Verified {n} citation{'s' if n != 1 else ''} for {run.get('domain') or 'a legal matter'}."]
     if courts:
         parts.append("Courts of the precedents checked: " + ", ".join(courts[:8]) + ".")
     if names:
@@ -144,7 +144,7 @@ def insights(email: str, history: List[Dict[str, Any]]) -> Dict[str, Any]:
             result = {"welcome": _welcome(last.get("domain"), last.get("citations_total")), "memories": [],
                       "source": "history"}
         else:
-            result = {"welcome": "Welcome. Vet your first brief to get started.", "memories": [], "source": "none"}
+            result = {"welcome": "Welcome. Run your first verification to get started.", "memories": [], "source": "none"}
     _insight_cache[email] = (time.monotonic(), result)
     return result
 

@@ -347,7 +347,7 @@ async def history_delete(run_id: str, user: User = Depends(current_user), deps: 
 async def run_pdf(run_id: str, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> Response:
     run = await _owned_run(run_id, user, deps)
     if run["status"] == "running":
-        raise HTTPException(409, "This brief is still being vetted.")
+        raise HTTPException(409, "This brief is still being verified.")
     pdf = await run_in_threadpool(build_pdf, run)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="CiteSafe-Report-{run_id[:8]}.pdf"'})

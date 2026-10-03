@@ -182,7 +182,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
         raise
     except Exception:
         await _abort(run_id, user, charged, db_path, "failed")
-        await channel.emit({"type": "error", "status": 500, "message": "Something went wrong while vetting."})
+        await channel.emit({"type": "error", "status": 500, "message": "Something went wrong during verification."})
     finally:
         await channel.close()
 
