@@ -11,6 +11,7 @@ import { GoogleSignInButton } from "./GoogleSignInButton";
 
 const LINKS = [
   { href: "/", label: "Home" },
+  { href: "/verify", label: "Verify Citations" },
   { href: "/about", label: "About" },
   { href: "/pricing", label: "Pricing" },
   { href: "/contact", label: "Contact" },
@@ -105,9 +106,6 @@ export function Navbar() {
             </Link>
           ))}
           <div className="ml-3 flex items-center gap-3">
-            <Link href="/verify" className="rounded-full bg-[#111] px-5 py-2 text-sm font-medium text-white">
-              Verify Citations
-            </Link>
             {status === "authed" ? (
               <UserMenu />
             ) : status === "guest" ? (
@@ -139,9 +137,6 @@ export function Navbar() {
               {l.label}
             </Link>
           ))}
-          <Link href="/verify" onClick={() => setOpen(false)} className="mx-3 rounded-full bg-[#111] px-4 py-2 text-center text-sm font-medium text-white">
-            Verify Citations
-          </Link>
           <div className="px-3 py-2">{status === "authed" ? <UserMenu /> : status === "guest" ? <GoogleSignInButton size="medium" /> : null}</div>
         </nav>
       )}

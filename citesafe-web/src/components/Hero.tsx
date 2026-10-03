@@ -13,10 +13,10 @@ export function Hero() {
   return (
     <section className="mx-auto max-w-5xl px-4 pb-24 pt-20 sm:px-6 sm:pt-28">
       <motion.h1 {...fade(0)} className="mb-8 max-w-4xl uppercase text-[#0F0E0D]">
-        <span className="block text-4xl font-extrabold leading-[1.05] tracking-tight md:text-7xl">
+        <span className="block text-3xl font-extrabold leading-[1.1] tracking-tight md:text-6xl">
           Built by a Litigator
         </span>
-        <span className="mt-3 block text-balance text-2xl font-semibold leading-tight tracking-tight text-stone-800 md:text-4xl">
+        <span className="block text-balance text-3xl font-extrabold leading-[1.1] tracking-tight md:text-6xl">
           To Eliminate AI-Hallucinated Citations
         </span>
       </motion.h1>
