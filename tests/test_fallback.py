@@ -397,3 +397,11 @@ def test_a_sibling_order_whose_header_names_another_citation_is_skipped(tmp_path
          "year": 2011}
     kind, payload, _ = vet_citation(c, d)
     assert payload["canonical_url"].endswith("/2009/") and payload["citation_confirmed"] is True
+
+
+def test_a_page_that_only_mentions_the_case_does_not_rename_it(tmp_path):
+    web = Web(web_hit("https://indiankanoon.org/doc/156475119/", "Income Tax Appellate Tribunal - Delhi",
+                      "In the case of CIT v. K.S. Puttaswamy v. Union of India (2017) 10 SCC 1 the court held"))
+    kind, v, _ = vet_citation(cit(), deps(tmp_path, web=web))
+    assert v["status"] == "UNVERIFIED_REFERENCE" and v["canonical_title"] == "K.S. Puttaswamy v. Union of India"
+    assert "Income Tax Appellate Tribunal - Delhi" in v["discrepancy_notes"] and "not the judgment itself" in v["discrepancy_notes"]

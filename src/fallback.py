@@ -81,6 +81,12 @@ def relevant(result: Dict, case_name: str, variants: List[str], year: Optional[i
     return cited  # a naked citation must appear literally
 
 
+def _shown(case_name: str, page_title: str) -> str:
+    """The case name to show: the page's title only when it is about this case, else the brief's own name
+    (a page that merely mentions the case, such as a tribunal order citing it, must not rename it)."""
+    return page_title if (not case_name or title_matches(case_name, page_title)) else case_name
+
+
 def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
             web_search: Callable[[str], List[Dict]],
             kanoon_title_search: Callable[[str], List[Dict]],
@@ -119,13 +125,17 @@ def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
     if official:
         r = official[0]
         url = r.get("href") or r.get("url") or ""
-        return "authentic", {"source_url": url, "title": clean_title(r.get("title") or "", case_name),
+        page = clean_title(r.get("title") or "", case_name)
+        return "authentic", {"source_url": url, "title": _shown(case_name, page),
                              "domain": domain_of(url), "note": AUTHENTIC_NOTE}
 
     # 3. anything else that is clearly about this case
     if relevant_hits:
         r = relevant_hits[0]
         url = r.get("href") or r.get("url") or ""
-        return "unverified", {"source_url": url, "title": clean_title(r.get("title") or "", case_name),
-                              "domain": domain_of(url), "note": UNVERIFIED_NOTE}
+        page = clean_title(r.get("title") or "", case_name)
+        about = page and not title_matches(case_name, page)
+        return "unverified", {"source_url": url, "title": _shown(case_name, page), "domain": domain_of(url),
+                              "note": (f"Mentioned in \u201c{page}\u201d, which is not the judgment itself. " if about else "")
+                              + UNVERIFIED_NOTE}
     return None

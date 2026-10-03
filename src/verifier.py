@@ -83,7 +83,7 @@ def title_matches(case_name: str, title: str) -> bool:
 
 
 _YEAR_RE = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
-YEAR_SLACK = 1  # a judgment may post-date the cited volume year by this much (mis-cited years)
+YEAR_SLACK = 0  # a judgment cannot be reported in a volume year before it was decided
 MAX_REPORTING_LAG = 5  # years between judgment and the volume that reports it (generous)
 
 
