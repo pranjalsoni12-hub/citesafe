@@ -18,8 +18,20 @@ SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in OR site:scc
 NAKED_SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in"
 AUTHENTIC_NOTE = ("Authentic judicial authority verified in court records/digests; full transcript unindexed on "
                   "Kanoon for automated line-by-line quote check.")
-UNVERIFIED_NOTE = ("Found only on non-official web sources, not in court records or a trusted reporter. "
-                   "Check it against the official report before relying on it.")
+_UNVERIFIED_TAIL = (" The judgment text itself could not be retrieved, so what it held was not compared with your brief. "
+                    "Confirm it against the official report before you rely on it.")
+UNVERIFIED_NOTE = "This citation was found on the web." + _UNVERIFIED_TAIL
+
+
+def unverified_note(url: str, page_title: str = "") -> str:
+    """Why an Unverified Reference is still a lead worth trusting, and exactly what was and was not checked."""
+    if classify(url) == "KANOON":
+        where = f"\u201c{page_title}\u201d" if page_title else "another judgment"
+        return (f"This citation is referred to in {where} on IndianKanoon, which suggests it is a genuine reported "
+                "decision." + _UNVERIFIED_TAIL)
+    host = domain_of(url)
+    return (f"This citation appears on {host or 'a web page'}, which is not an official court record, so it is a lead "
+            "rather than a confirmation." + _UNVERIFIED_TAIL)
 
 _OFFICIAL = ("sci.gov.in", "nic.in", "ecourts.gov.in", "gov.in")           # court portals
 _TRUSTED = ("livelaw.in", "scconline.com", "barandbench.com", "verdictum.in", "indiankanoon.org")  # reporters/digests
@@ -134,8 +146,7 @@ def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
         r = relevant_hits[0]
         url = r.get("href") or r.get("url") or ""
         page = clean_title(r.get("title") or "", case_name)
-        about = page and not title_matches(case_name, page)
+        about = page if (page and not title_matches(case_name, page)) else ""
         return "unverified", {"source_url": url, "title": _shown(case_name, page), "domain": domain_of(url),
-                              "note": (f"Mentioned in \u201c{page}\u201d, which is not the judgment itself. " if about else "")
-                              + UNVERIFIED_NOTE}
+                              "note": unverified_note(url, about)}
     return None

@@ -150,7 +150,8 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     if alias and alias["kind"] in ("AUTHENTIC", "UNVERIFIED"):
         return "verdict", _unindexed_result(c, alias["kind"], {
             "title": alias["title"], "source_url": alias["source_url"], "domain": fallback.domain_of(alias["source_url"] or ""),
-            "note": fallback.AUTHENTIC_NOTE if alias["kind"] == "AUTHENTIC" else fallback.UNVERIFIED_NOTE}), False
+            "note": fallback.AUTHENTIC_NOTE if alias["kind"] == "AUTHENTIC"
+            else fallback.unverified_note(alias["source_url"] or "")}), False
     try:
         if alias and alias["kind"] == "KANOON" and alias["kanoon_doc_id"]:
             r = _retriever._result("alias", False, [{

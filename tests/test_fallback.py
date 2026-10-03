@@ -112,7 +112,9 @@ def test_court_portal_only_is_an_authentic_record_with_the_link_and_note(tmp_pat
 def test_a_blog_only_is_an_unverified_reference(tmp_path):
     web = Web(web_hit("https://random-blog.example/privacy", "K.S. Puttaswamy v. Union of India (2017) 10 SCC 1 explained"))
     kind, v, _ = vet_citation(cit(), deps(tmp_path, web=web))
-    assert kind == "verdict" and v["status"] == "UNVERIFIED_REFERENCE" and "official report" in v["discrepancy_notes"]
+    assert kind == "verdict" and v["status"] == "UNVERIFIED_REFERENCE"
+    assert "random-blog.example" in v["discrepancy_notes"] and "lead rather than a confirmation" in v["discrepancy_notes"]
+    assert "Confirm it against the official report" in v["discrepancy_notes"] and "not compared with your brief" in v["discrepancy_notes"]
 
 
 def test_an_unrelated_page_cannot_make_a_fake_case_authentic(tmp_path):
@@ -404,4 +406,5 @@ def test_a_page_that_only_mentions_the_case_does_not_rename_it(tmp_path):
                       "In the case of CIT v. K.S. Puttaswamy v. Union of India (2017) 10 SCC 1 the court held"))
     kind, v, _ = vet_citation(cit(), deps(tmp_path, web=web))
     assert v["status"] == "UNVERIFIED_REFERENCE" and v["canonical_title"] == "K.S. Puttaswamy v. Union of India"
-    assert "Income Tax Appellate Tribunal - Delhi" in v["discrepancy_notes"] and "not the judgment itself" in v["discrepancy_notes"]
+    assert "referred to in \u201cIncome Tax Appellate Tribunal - Delhi\u201d on IndianKanoon" in v["discrepancy_notes"]
+    assert "suggests it is a genuine reported decision" in v["discrepancy_notes"] and "non-official" not in v["discrepancy_notes"]
