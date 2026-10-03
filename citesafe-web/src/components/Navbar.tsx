@@ -12,8 +12,8 @@ import { GoogleSignInButton } from "./GoogleSignInButton";
 const LINKS = [
   { href: "/", label: "Home" },
   { href: "/verify", label: "Verify Citations" },
-  { href: "/about", label: "About" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/about", label: "About" },
   { href: "/contact", label: "Contact" },
 ];
 
