@@ -872,3 +872,13 @@ def test_a_header_that_simply_omits_the_reporter_proves_nothing(env):
     ev, _ = stream(c, login(c, ALICE), "Scrutiny is narrow. Sumitomo Heavy Industries Limited v. ONGC, (2010) 11 SCC 296.")
     v = next(e["data"] for e in ev if e["type"] == "citation_resolved")
     assert v["citation_confirmed"] is None and v["match_note"] is None
+
+
+def test_cors_allows_vercel_preview_origins_and_refuses_others(env):
+    client, _ = env
+    ok = client.options("/api/health", headers={"Origin": "https://citesafe-git-main-pranjalsoni12-4666.vercel.app",
+                                                  "Access-Control-Request-Method": "GET"})
+    assert ok.headers.get("access-control-allow-origin") == "https://citesafe-git-main-pranjalsoni12-4666.vercel.app"
+    bad = client.options("/api/health", headers={"Origin": "https://evil.example",
+                                                   "Access-Control-Request-Method": "GET"})
+    assert "access-control-allow-origin" not in bad.headers

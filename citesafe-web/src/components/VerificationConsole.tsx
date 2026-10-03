@@ -11,6 +11,7 @@ import {
   listHistory,
   verifyCitation,
   verifyStream,
+  checkApi,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
@@ -26,6 +27,7 @@ import type {
   VerifyEvent,
 } from "@/lib/types";
 import { HistoryDrawer } from "./HistoryDrawer";
+import { SignInModal } from "./SignInModal";
 import { QuotaModal, type QuotaInfo } from "./QuotaModal";
 import { VerificationResults } from "./VerificationResults";
 
@@ -73,7 +75,7 @@ const upsert = <T extends { id: string }>(list: T[], item: T): T[] => [...list.f
 
 /** The signed-in workspace: input, live progress, results, history, recheck and PDF export. */
 export function VerificationConsole() {
-  const { token, user, refreshUser, sessionExpired } = useAuth();
+  const { token, user, refreshUser, sessionExpired: dropSession } = useAuth();
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -95,6 +97,9 @@ export function VerificationConsole() {
   const [exporting, setExporting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [insights, setInsights] = useState<Insights | null>(null);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const [apiProblem, setApiProblem] = useState<string | null>(null);
+  const pendingRun = useRef(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -102,6 +107,16 @@ export function VerificationConsole() {
   const runIdRef = useRef<string | null>(null);
   const mounted = useRef(true);
   const tok = token ?? "";
+
+  // A dead session reopens the sign-in dialog; the file and text stay in place.
+  const sessionExpired = useCallback(() => {
+    dropSession();
+    setSignInOpen(true);
+  }, [dropSession]);
+
+  useEffect(() => {
+    void checkApi().then(setApiProblem);
+  }, []);
 
   const busy = streaming || polling;
 
@@ -183,7 +198,7 @@ export function VerificationConsole() {
   // Restore on load / when coming back from another page: results never vanish.
   useEffect(() => {
     mounted.current = true;
-    if (!tok) return;
+    if (!tok || pendingRun.current) return; // a run waiting for sign-in must not be overwritten by an old one
     let cancelled = false;
     (async () => {
       try {
@@ -221,6 +236,27 @@ export function VerificationConsole() {
     if (new URLSearchParams(window.location.search).get("history") === "1") open();
     return () => window.removeEventListener("citesafe:open-history", open);
   }, []);
+
+  /** Signed in: run now. Not signed in: ask for it, and run as soon as it succeeds. */
+  function requestRun() {
+    if (token) return void run();
+    pendingRun.current = true;
+    setSignInOpen(true);
+  }
+
+  useEffect(() => {
+    if (token && pendingRun.current) {
+      pendingRun.current = false;
+      setSignInOpen(false);
+      void run();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  function closeSignIn() {
+    pendingRun.current = false;
+    setSignInOpen(false);
+  }
 
   function pick(f: File | undefined | null) {
     if (!f) return;
@@ -379,6 +415,7 @@ export function VerificationConsole() {
 
   return (
     <div id="console" className="scroll-mt-24">
+      {token && (
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-stone-600">
           {insights?.welcome ?? ""}
@@ -392,6 +429,12 @@ export function VerificationConsole() {
           <History size={15} aria-hidden /> Past verified briefs
         </button>
       </div>
+      )}
+      {apiProblem && (
+        <p role="alert" className="mb-4 rounded-xl border border-[#FCA5A5] bg-[#FEE2E2] p-3 text-sm text-[#B91C1C]">
+          {apiProblem}
+        </p>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <div
@@ -462,12 +505,12 @@ export function VerificationConsole() {
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
           type="button"
-          onClick={() => run()}
+          onClick={requestRun}
           disabled={!canRun}
           className="inline-flex items-center gap-2 rounded-full bg-[#111] px-6 py-3 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
         >
           {busy && <LoaderCircle size={16} className="animate-spin" />}
-          {busy ? "Verifying…" : "Verify Citations & Brief →"}
+          {busy ? "Verifying…" : "Run Verification →"}
         </button>
         {streaming && (
           <button type="button" onClick={cancel} className="text-sm text-stone-600 underline underline-offset-2">
@@ -565,6 +608,7 @@ export function VerificationConsole() {
         />
       ) : null}
 
+      {signInOpen && !token && <SignInModal onClose={closeSignIn} />}
       {quota && <QuotaModal info={quota} onClose={() => setQuota(null)} />}
       <HistoryDrawer
         open={historyOpen}

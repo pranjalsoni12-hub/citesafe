@@ -1,9 +1,10 @@
 import type { Insights, RecheckResponse, RecheckValues, Run, User, VerifyEvent } from "./types";
 
 /** The first http(s) URL in the setting: survives a Markdown link like "[https://x](https://x)" pasted into env. */
-export function cleanBaseUrl(raw: string | undefined): string {
+export function cleanBaseUrl(raw: string | undefined, production = process.env.NODE_ENV === "production"): string {
   const m = (raw ?? "").match(/https?:\/\/[^\s\]\)\[]+/);
-  return (m ? m[0] : "http://localhost:8000").replace(/\/+$/, "");
+  // A production build must never silently fall back to localhost: an empty value means "not configured".
+  return (m ? m[0] : production ? "" : "http://localhost:8000").replace(/\/+$/, "");
 }
 
 export const API_URL = cleanBaseUrl(process.env.NEXT_PUBLIC_API_URL);
@@ -18,7 +19,39 @@ export class ApiError extends Error {
   }
 }
 
-const UNREACHABLE = "Cannot reach the CiteSafe API. Check that the backend is running and try again.";
+const NOT_CONFIGURED =
+  "This site is not connected to the CiteSafe server yet: NEXT_PUBLIC_API_URL is not set on this deployment.";
+
+function host(): string {
+  try {
+    return new URL(API_URL).host;
+  } catch {
+    return API_URL;
+  }
+}
+
+/** Thrown before any request when the deployment has no API address. */
+function assertConfigured() {
+  if (!API_URL) throw new ApiError(NOT_CONFIGURED);
+}
+
+/** A failed fetch (no HTTP answer at all): the server is down or starting up, or it is blocking this site (CORS). */
+function unreachable(): ApiError {
+  return new ApiError(
+    `Could not reach the CiteSafe server (${host()}). It may be starting up, or it is not allowing this site. Try again in a moment.`,
+  );
+}
+
+/** null when the API answers; otherwise a message saying why not. Used to warn before the user runs anything. */
+export async function checkApi(): Promise<string | null> {
+  if (!API_URL) return NOT_CONFIGURED;
+  try {
+    const res = await fetch(`${API_URL}/api/health`);
+    return res.ok ? null : `The CiteSafe server answered with an error (${res.status}).`;
+  } catch {
+    return unreachable().message;
+  }
+}
 
 function headers(token?: string | null, json = false): Record<string, string> {
   const h: Record<string, string> = {};
@@ -41,11 +74,12 @@ async function errorFrom(res: Response): Promise<ApiError> {
 }
 
 async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+  assertConfigured();
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, { ...init, headers: { ...headers(token), ...(init.headers as object) } });
   } catch {
-    throw new ApiError(UNREACHABLE);
+    throw unreachable();
   }
   if (!res.ok) throw await errorFrom(res);
   return (await res.json()) as T;
@@ -125,12 +159,13 @@ export async function verifyStream(
     };
   }
 
+  assertConfigured();
   let res: Response;
   try {
     res = await fetch(`${API_URL}/api/vet-stream`, init);
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new ApiError(UNREACHABLE);
+    throw unreachable();
   }
   if (!res.ok) throw await errorFrom(res);
   const reader = res.body?.getReader();
@@ -182,11 +217,12 @@ export const forgetMemory = (token: string) => request<{ status: string }>("/api
 
 /** Download the "Seal of Trust" PDF (needs the Bearer token, so a fetch + blob, not a plain link). */
 export async function downloadReport(token: string, runId: string): Promise<void> {
+  assertConfigured();
   let res: Response;
   try {
     res = await fetch(`${API_URL}/api/runs/${encodeURIComponent(runId)}/pdf`, { headers: headers(token) });
   } catch {
-    throw new ApiError(UNREACHABLE);
+    throw unreachable();
   }
   if (!res.ok) throw await errorFrom(res);
   const url = URL.createObjectURL(await res.blob());
