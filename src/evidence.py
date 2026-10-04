@@ -101,3 +101,41 @@ def evidence_block(cls: str, *, basis: Optional[str] = None, cited_court: Option
                    hit_forum: Optional[str] = None, source: Optional[str] = None) -> Dict[str, Optional[str]]:
     """Why a decision was made, for the API, the PDF and scripts/probe.py."""
     return {"class": cls, "match_basis": basis, "cited_forum": cited_court, "found_forum": hit_forum, "source": source}
+
+
+_SEG_SPLIT = re.compile(r"\s+[-\u2013\u2014|]\s+")
+_PARTY_SEG = re.compile(r"\s(?:vs?\.?|versus)\s", re.I)
+UNVERIFIED_TAIL = (" The judgment text itself could not be retrieved, so what it held was not compared with your brief. "
+                   "Confirm it against the official report before you rely on it.")
+
+
+def forum_from_title(title: Optional[str]) -> Optional[str]:
+    """The forum named after the parties in a title: 'Sunbeam Auto Ltd. - Income Tax Appellate Tribunal' -> that tribunal.
+    Only short trailing segments that are not themselves a party pair count, so 'Commissioner Of Income Tax vs X' and
+    'Foo - Board of Trustees vs Bar' are not mistaken for a tribunal."""
+    for seg in _SEG_SPLIT.split(title or "")[1:]:
+        seg = seg.strip()
+        if seg and len(seg.split()) <= 8 and not _PARTY_SEG.search(f" {seg} ") and forum_kind(seg):
+            return seg
+    return None
+
+
+def forum_from_text(text: Optional[str]) -> Optional[str]:
+    """The court named in a judgment's own header ('IN THE INCOME TAX APPELLATE TRIBUNAL DELHI BENCH'), or None."""
+    seen = 0
+    for line in (text or "")[:2000].splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        seen += 1
+        if seen > 14:
+            break
+        if re.match(r"(?i)^(in the|before the|before hon)", line) and len(line) <= 140 and forum_kind(line):
+            return line
+    return None
+
+
+def kanoon_lead_note(title: str) -> str:
+    where = f"\u201c{title}\u201d" if title else "another judgment"
+    return (f"This citation is referred to in {where} on IndianKanoon, which suggests it is a genuine reported decision."
+            + UNVERIFIED_TAIL)

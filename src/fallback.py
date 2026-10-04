@@ -19,17 +19,14 @@ SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in OR site:scc
 NAKED_SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in"
 AUTHENTIC_NOTE = ("Authentic judicial authority verified in court records/digests; full transcript unindexed on "
                   "Kanoon for automated line-by-line quote check.")
-_UNVERIFIED_TAIL = (" The judgment text itself could not be retrieved, so what it held was not compared with your brief. "
-                    "Confirm it against the official report before you rely on it.")
+_UNVERIFIED_TAIL = evidence.UNVERIFIED_TAIL
 UNVERIFIED_NOTE = "This citation was found on the web." + _UNVERIFIED_TAIL
 
 
 def unverified_note(url: str, page_title: str = "") -> str:
     """Why an Unverified Reference is still a lead worth trusting, and exactly what was and was not checked."""
     if classify(url) == "KANOON":
-        where = f"\u201c{page_title}\u201d" if page_title else "another judgment"
-        return (f"This citation is referred to in {where} on IndianKanoon, which suggests it is a genuine reported "
-                "decision." + _UNVERIFIED_TAIL)
+        return evidence.kanoon_lead_note(page_title)
     host = domain_of(url)
     return (f"This citation appears on {host or 'a web page'}, which is not an official court record, so it is a lead "
             "rather than a confirmation." + _UNVERIFIED_TAIL)

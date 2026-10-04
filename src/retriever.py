@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable, Dict, List, Optional
 
+from src.evidence import forum_from_title
 from src.excerpts import html_to_text
 from src import config, resilience
 from src.resilience import APIUnavailable, retry_call
@@ -342,7 +343,7 @@ def parse_results(raw: List[Dict]) -> List[Dict]:
             "url": f"https://indiankanoon.org/doc/{m.group(1)}/",
             "title": _TITLE_SUFFIX.sub("", (r.get("title") or "").strip()),
             "snippet": (r.get("body") or "").strip(),
-            "docsource": r.get("docsource"),
+            "docsource": r.get("docsource") or forum_from_title(_TITLE_SUFFIX.sub("", (r.get("title") or "").strip())),
         })
     return hits
 

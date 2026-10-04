@@ -14,6 +14,7 @@ from src.excerpts import select_excerpt
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
+from src import evidence
 from src.acronyms import expand_name
 from src.retriever import title_year, split_parties
 from src.types import RawCitation, RetrievalResult, VerificationResult
@@ -135,6 +136,30 @@ def tests_proposition(citation: RawCitation) -> bool:
     rest = re.sub(r"\([^)]*\)|\[[^\]]*\]|[\d.,;:/()\-]+", " ", rest)  # citations, years, page refs
     words = [w for w in _LEAD_INS.sub(" ", rest).split() if len(w) > 2]
     return len(words) >= MIN_PROPOSITION_WORDS
+
+
+def unvouched_result(citation: RawCitation, retrieval: RetrievalResult) -> Optional[VerificationResult]:
+    """The hard gate in front of the proposition checker. A retrieved document that is not demonstrably the cited
+    judgment (decided after the cited volume year, or from an incompatible forum such as a tribunal order for a High
+    Court citation) is a lead, not evidence: return Unverified Reference with the lead note and NEVER call the model."""
+    title = retrieval.get("canonical_title") or ""
+    forum = (retrieval.get("docsource") or evidence.forum_from_title(title)
+             or evidence.forum_from_text(retrieval.get("snippet")))
+    problem = None
+    if retrieval.get("mention_only"):
+        problem = "The document found only mentions this citation."
+    elif title and not year_plausible(title, citation_year(citation)):
+        problem = "The document found was decided after the year of the cited volume, so it is a later order, not the cited judgment."
+    elif not evidence.forum_plausible(citation.get("court"), citation.get("reporter"), forum):
+        problem = (f"Forum mismatch: the document found is from {forum}, but the citation is of "
+                   f"{citation.get('court') or 'a court'}.")
+    if problem is None:
+        return None
+    return VerificationResult(
+        citation_id=citation["id"], status="UNVERIFIED_REFERENCE", confidence=0.5,
+        canonical_title=citation["case_name"] or title or None, canonical_url=retrieval.get("canonical_url"),
+        retrieved_text=None, discrepancy_notes=f"{problem} {evidence.kanoon_lead_note(title)}", evidence_quote=None,
+        actual_holding=None, source="LIVE_SCRAPE", court=forum, match_basis=None, citation_confirmed=None)
 
 
 def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
@@ -286,6 +311,9 @@ def verify_citation(
     Raises APIUnavailable (no verdict) when Gemini cannot be reached after retries."""
     if not retrieval["found"]:
         return zero_hit_result(citation, "No matching judgment found on IndianKanoon.")
+    gated = unvouched_result(citation, retrieval)
+    if gated is not None:   # the only door to the model: a document that is not the cited judgment never passes
+        return gated
     named = bool(citation["case_name"])
     if named and not title_matches(citation["case_name"], retrieval["canonical_title"] or ""):
         return zero_hit_result(

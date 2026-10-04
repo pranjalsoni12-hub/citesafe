@@ -294,3 +294,5 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - Each verdict carries an `evidence` block; `scripts/probe.py` explains any decision. Regression corpus: `tests/regression/`.
 
 - Cache gates (`src/cachecheck.py`): `citation_aliases` and `precedent_cache` hits are re-validated on read with the same title/year/forum gates as a fresh search and purged if they fail; every API start sweeps both tables the same way. `scripts/purge_caches.py [--db] [--match] [--all] [--yes]` clears by hand; `scripts/probe.py --db` reproduces a poisoned cache.
+
+- Hard gate (`verifier.unvouched_result`, the only door to the proposition checker): a retrieved document decided after the cited volume year, from an incompatible forum (docsource, title suffix or document header: tribunal for a court citation, another High Court, Supreme Court vs High Court) or flagged mention-only returns Unverified Reference with the lead note and never calls the model.

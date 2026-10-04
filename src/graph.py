@@ -20,7 +20,7 @@ from src.resilience import APIUnavailable
 from src.extractor import extract_sections, sanitize_case_name, structural_problem
 from src.retriever import SearchUnavailable, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
-from src.verifier import citation_year, tests_proposition, title_matches, verify_citation, year_plausible, zero_hit_result
+from src.verifier import citation_year, tests_proposition, unvouched_result, title_matches, verify_citation, year_plausible, zero_hit_result
 
 SCORE_WEIGHTS = {
     "VERIFIED_GOOD_LAW": 1.0,
@@ -277,10 +277,15 @@ def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
     Misquoted against. Never raises."""
     try:
         cached = _cached_retrieval(c, deps)
-        if cached is not None and cached.get("canonical_url"):
-            return "exists", cached
-        kind, payload, _ = _retrieve_one(c, deps)
+        kind, payload = "retrieval", cached
+        if cached is None or not cached.get("canonical_url"):
+            kind, payload, _ = _retrieve_one(c, deps)
         if kind == "retrieval":
+            gated = unvouched_result(c, payload)
+            if gated is not None:   # a tribunal order / later order is a lead, not confirmation
+                return "exists", {"found": True, "canonical_url": gated["canonical_url"], "canonical_title": gated["canonical_title"],
+                                  "match_basis": None, "citation_confirmed": None, "docsource": gated["court"],
+                                  "status": "UNVERIFIED_REFERENCE", "note": gated["discrepancy_notes"]}
             return "exists", payload
         if kind == "verdict":
             if payload["status"] in ("AUTHENTIC_RECORD", "UNVERIFIED_REFERENCE"):
@@ -311,7 +316,15 @@ def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[st
             retrieval = payload
         kind, payload = _verify_one(c, retrieval, deps, test_proposition=fresh or tests_proposition(c))
         if kind == "verdict":
-            _persist(c, payload, retrieval, deps)
+            if payload["status"] == "UNVERIFIED_REFERENCE":   # the gate refused the document: forget it everywhere
+                cachecheck.note_rejection(f"gate: {retrieval.get('canonical_title')!r} is not the cited judgment")
+                if c["reporter"]:
+                    db.delete_alias(c["reporter"], deps.db_path)
+                if c["case_name"]:
+                    db.delete_precedent(db.make_cache_key(c["case_name"], c["reporter"]), deps.db_path)
+                _alias_put(c, "UNVERIFIED", deps, source_url=payload["canonical_url"], title=c["case_name"] or None)
+            else:
+                _persist(c, payload, retrieval, deps)
             return "verdict", payload, retrieval
         return kind, payload, None
     except Exception:

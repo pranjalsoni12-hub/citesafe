@@ -155,7 +155,7 @@ def test_clean_title(raw, clean):
 ])
 def test_parallel_reporter_titles_pass_the_gate(title):
     assert title_matches("Maneka Gandhi v. Union of India", title)
-    r = verify_citation(cit("Maneka Gandhi v. Union of India", "(1978) 1 SCC 248"),
+    r = verify_citation({**cit("Maneka Gandhi v. Union of India", "(1978) 1 SCC 248"), "year": 1978},
                         ret(title=title), FakeClient(J()))
     assert r["status"] == "VERIFIED_GOOD_LAW"
 
