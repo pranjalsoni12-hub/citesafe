@@ -1,0 +1,135 @@
+"""Misquoted means the legal substance is distorted, never merely that a quote was condensed or reworded."""
+import json
+
+import pytest
+
+from src.types import RawCitation
+from src.verifier import PARAPHRASE_NOTE, _PROMPT_QUOTE, quote_in_text, verify_citation
+from src.vetstream import verdict_dict
+
+JUDGMENT = ("In the case of international commercial arbitrations the ground of patent illegality is not available for "
+            "setting aside an award. The courts below erred. " * 40)
+
+
+class Model:
+    def __init__(self, **reply):
+        self.reply = {"holding_supported": True, "confidence": 0.9, "notes": "The judgment holds that patent illegality is "
+                      "unavailable for international commercial arbitrations.", "actual_holding": "x", **reply}
+        self.calls, self.prompts, self.models = 0, [], self
+
+    def generate_content(self, **kw):
+        self.calls += 1
+        self.prompts.append(kw["contents"])
+        return type("R", (), {"text": json.dumps(self.reply)})()
+
+
+def retrieved(text=JUDGMENT):
+    return {"found": True, "canonical_url": "https://indiankanoon.org/doc/95111828/", "canonical_title":
+            "Ssangyong Engineering And Construction Co. Ltd. vs National Highways Authority Of India on 8 May, 2019",
+            "snippet": text, "query_used": "q", "relaxed": False, "hit_count": 1, "docsource": "Supreme Court of India",
+            "match_basis": "CITATION", "citation_confirmed": True}
+
+
+def ssangyong(claim):
+    return RawCitation(id="c1", raw_text="(2019) 15 SCC 131", case_name="Ssangyong Engineering & Construction Co. Ltd. v. NHAI",
+                       reporter="(2019) 15 SCC 131", year=2019, court="Supreme Court of India", claimed_holding=claim, serial_no=1)
+
+
+REAL_CLAIM = ('In Ssangyong, the Hon\'ble Supreme Court authoritatively held that: "the ground of patent illegality is available '
+              'only for domestic arbitrations, and not for international commercial arbitrations."')
+
+
+def test_the_reported_failure_a_condensed_quote_the_model_found_substantively_right_is_verified():
+    # exactly what the live model did: it found the principle but said the wording was absent (holding_supported False)
+    m = Model(holding_supported=False, quotation_accuracy="paraphrased")
+    v = verify_citation(ssangyong(REAL_CLAIM), retrieved(), m)
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
+    assert v["discrepancy_notes"].startswith(PARAPHRASE_NOTE) and m.calls == 1
+
+
+def test_a_distorted_quote_is_misquoted():
+    claim = 'The Court held that "patent illegality is a ground available in every international commercial arbitration without limit".'
+    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False, quotation_accuracy="distorted"))
+    assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] == "distorted"
+
+
+def test_words_found_in_the_judgment_are_verbatim_and_need_no_model():
+    claim = 'The Court observed "the ground of patent illegality is not available for setting aside an award" clearly.'
+    m = Model(holding_supported=False)
+    v = verify_citation(ssangyong(claim), retrieved(), m)
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 0
+
+
+def test_no_quotation_means_no_quotation_accuracy():
+    v = verify_citation(ssangyong("The Court held that patent illegality is unavailable for international commercial arbitrations."),
+                        retrieved(), Model())
+    assert v["quotation_accuracy"] is None and v["status"] == "VERIFIED_GOOD_LAW"
+
+
+def test_a_proposition_that_contradicts_the_ratio_is_still_misquoted_saw_pipes_style():
+    claim = "The Supreme Court held that tribunals possess unfettered discretionary power to rewrite contract terms."
+    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False))
+    assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] is None
+
+
+@pytest.mark.parametrize("reply,expected", [
+    ({"holding_supported": True}, ("VERIFIED_GOOD_LAW", "paraphrased")),     # an older reply with no accuracy field
+    ({"holding_supported": False}, ("MISQUOTED_JUDGMENT", "distorted")),
+    ({"holding_supported": True, "quotation_accuracy": "nonsense"}, ("VERIFIED_GOOD_LAW", "paraphrased")),
+    ({"holding_supported": False, "quotation_accuracy": "Paraphrased "}, ("VERIFIED_GOOD_LAW", "paraphrased")),
+])
+def test_odd_model_replies_degrade_safely(reply, expected):
+    claim = 'The Court held "patent illegality may be raised against awards in other proceedings entirely" in this matter.'
+    v = verify_citation(ssangyong(claim), retrieved(), Model(**reply))
+    assert (v["status"], v["quotation_accuracy"]) == expected
+
+
+def test_the_prompt_says_condensing_is_not_misquoting_and_defines_all_three_values():
+    for needle in ('"verbatim"', '"paraphrased"', '"distorted"', "is NOT a misquotation", "LEGAL SUBSTANCE",
+                   "Do NOT choose \"distorted\" merely because the exact wording is absent"):
+        assert needle in _PROMPT_QUOTE, needle
+
+
+def test_accuracy_appears_in_the_evidence_block_and_is_null_without_a_quote():
+    claim = ssangyong(REAL_CLAIM)
+    quoted = verdict_dict(claim, verify_citation(claim, retrieved(), Model(quotation_accuracy="paraphrased")))
+    assert quoted["evidence"]["quotation_accuracy"] == "paraphrased" and quoted["verdict"] == "VERIFIED_GOOD_LAW"
+    plain = ssangyong("The Court held that patent illegality is unavailable for international commercial arbitrations.")
+    assert verdict_dict(plain, verify_citation(plain, retrieved(), Model()))["evidence"]["quotation_accuracy"] is None
+
+
+def test_the_overlap_threshold_is_ninety_percent():
+    base = "the court must act fairly and reasonably in all such cases before it"
+    text = (base + ". ") * 20
+    assert quote_in_text(base, text)
+    assert not quote_in_text("the court need never act fairly or reasonably in any case before it", text)
+
+
+def test_the_hard_gates_still_short_circuit_with_zero_model_calls():
+    m = Model()
+    tribunal = {**retrieved(), "docsource": "Income Tax Appellate Tribunal - Delhi"}
+    v = verify_citation(ssangyong(REAL_CLAIM), tribunal, m)
+    assert v["status"] == "UNVERIFIED_REFERENCE" and m.calls == 0
+    later = {**retrieved(), "canonical_title": "Ssangyong Engineering vs NHAI on 3 May, 2024"}
+    assert verify_citation(ssangyong(REAL_CLAIM), later, m)["status"] == "UNVERIFIED_REFERENCE" and m.calls == 0
+
+
+def test_a_quote_is_judged_against_the_passages_that_discuss_it_not_a_generic_excerpt():
+    from src.excerpts import focused_excerpt
+    filler = "The appellant filed the matter on a date and the respondent replied through counsel in due course. " * 400
+    key = ("An arbitral award arising out of arbitrations other than international commercial arbitrations may also be set "
+           "aside if it is vitiated by patent illegality appearing on the face of the award. ")
+    text = filler + key + filler
+    ex = focused_excerpt(text, "the ground of patent illegality is available only for domestic arbitrations, and not for international "
+                               "commercial arbitrations")
+    assert "other than international commercial arbitrations" in ex and len(ex) < 6000
+    assert focused_excerpt(filler, "patent illegality international commercial arbitrations") == ""
+
+
+def test_the_model_receives_the_focused_passages_in_quote_mode():
+    key = ("An arbitral award arising out of arbitrations other than international commercial arbitrations may also be set aside "
+           "if it is vitiated by patent illegality appearing on the face of the award. ")
+    text = ("The appellant filed the matter on a date and the respondent replied through counsel in due course. " * 500) + key
+    m = Model(holding_supported=False, quotation_accuracy="paraphrased")
+    verify_citation(ssangyong(REAL_CLAIM), retrieved(text), m)
+    assert "other than international commercial arbitrations" in m.prompts[0]

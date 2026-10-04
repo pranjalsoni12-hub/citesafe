@@ -150,3 +150,31 @@ def select_excerpt(text: str, claim: str, budget: Optional[int] = None) -> str:
         out.append(paras[i])
         prev = i
     return "\n".join(out)
+
+
+_FOCUS_STOP = frozenset("a an the of in on to for and or is are was were be been by with as at that this it its from which who whom "
+                        "not no only any all such shall may can also has have had".split())
+
+
+def _focus_words(s: str) -> set:
+    return {w for w in re.findall(r"[a-z]+", (s or "").lower()) if w not in _FOCUS_STOP and len(w) > 2}
+
+
+def focused_excerpt(text: str, claim: str, budget: int = 6000, top: int = 6) -> str:
+    """The passages of the judgment that talk about what the claim says: the sentences sharing the most content words
+    with it, plus their neighbours, in document order. A quoted rule is judged against THESE, not against a generic
+    head/tail excerpt that may not contain the passage at all (which made the model guess). '' if nothing overlaps."""
+    want = _focus_words(claim)
+    sents = [re.sub(r"\s+", " ", s.strip()) for s in re.split(r"(?<=[.;!?])\s+|\n\s*\n", text or "") if len(s.split()) >= 6]
+    if not want or not sents:
+        return ""
+    scored = sorted(((len(want & _focus_words(s)) / len(want), i) for i, s in enumerate(sents)), reverse=True)[:top]
+    scored = [(sc, i) for sc, i in scored if sc >= 0.25]
+    picked = sorted({j for _, i in scored for j in (i - 1, i, i + 1) if 0 <= j < len(sents)})
+    out, used = [], 0
+    for j in picked:
+        if used + len(sents[j]) > budget:
+            break
+        out.append(sents[j])
+        used += len(sents[j]) + 7
+    return " [...] ".join(out)
