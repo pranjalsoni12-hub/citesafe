@@ -288,11 +288,16 @@ def default_search(query: str) -> List[Dict]:
         except APIUnavailable as e:  # retries exhausted or auth failure -> DuckDuckGo fallback
             _ik_note_failure(e.code)
     try:
-        return _ddg_search(query)
+        results = _ddg_search(query)
     except SearchUnavailable:
         if not os.environ.get("SEARXNG_URL", "").strip():
             raise
-        return _searx_search(query)
+        results = _searx_search(query)
+    if not results and token and _ik_errored:
+        # IndianKanoon is configured but failing (quota, auth, outage) and the stand-in found nothing: that is an outage,
+        # not evidence that the case does not exist, so the citation must come back unresolved, never judged.
+        raise SearchUnavailable("IndianKanoon is unavailable and the fallback search found nothing")
+    return results
 
 
 _DOC_URL_RE = re.compile(r"^https://indiankanoon\.org/doc/(\d+)/?$")

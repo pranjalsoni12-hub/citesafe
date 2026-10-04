@@ -60,16 +60,16 @@ def test_words_found_in_the_judgment_are_verbatim_and_need_no_model():
     assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 0
 
 
-def test_no_quotation_means_no_quotation_accuracy():
+def test_an_unquoted_proposition_supported_by_the_judgment_is_paraphrased():
     v = verify_citation(ssangyong("The Court held that patent illegality is unavailable for international commercial arbitrations."),
                         retrieved(), Model())
-    assert v["quotation_accuracy"] is None and v["status"] == "VERIFIED_GOOD_LAW"
+    assert v["quotation_accuracy"] == "paraphrased" and v["status"] == "VERIFIED_GOOD_LAW"
 
 
 def test_a_proposition_that_contradicts_the_ratio_is_still_misquoted_saw_pipes_style():
     claim = "The Supreme Court held that tribunals possess unfettered discretionary power to rewrite contract terms."
     v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False))
-    assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] is None
+    assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] == "distorted"
 
 
 @pytest.mark.parametrize("reply,expected", [
@@ -90,12 +90,12 @@ def test_the_prompt_says_condensing_is_not_misquoting_and_defines_all_three_valu
         assert needle in _PROMPT_QUOTE, needle
 
 
-def test_accuracy_appears_in_the_evidence_block_and_is_null_without_a_quote():
+def test_accuracy_appears_in_the_evidence_block_for_quoted_and_narrative_claims():
     claim = ssangyong(REAL_CLAIM)
     quoted = verdict_dict(claim, verify_citation(claim, retrieved(), Model(quotation_accuracy="paraphrased")))
     assert quoted["evidence"]["quotation_accuracy"] == "paraphrased" and quoted["verdict"] == "VERIFIED_GOOD_LAW"
     plain = ssangyong("The Court held that patent illegality is unavailable for international commercial arbitrations.")
-    assert verdict_dict(plain, verify_citation(plain, retrieved(), Model()))["evidence"]["quotation_accuracy"] is None
+    assert verdict_dict(plain, verify_citation(plain, retrieved(), Model()))["evidence"]["quotation_accuracy"] == "paraphrased"
 
 
 def test_the_overlap_threshold_is_ninety_percent():

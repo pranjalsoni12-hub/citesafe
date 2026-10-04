@@ -162,6 +162,24 @@ def unvouched_result(citation: RawCitation, retrieval: RetrievalResult) -> Optio
         actual_holding=None, source="LIVE_SCRAPE", court=forum, match_basis=None, citation_confirmed=None)
 
 
+_ATTRIBUTED = re.compile(r"\b(?:held|holds|observed|observes|ruled|rules|laid down|lays down|recognis(?:ed|es)|recogniz(?:ed|es)|"
+                         r"affirmed|reaffirmed|reiterated|clarified|noted|opined|declared|decided|determined|concluded|stated|"
+                         r"propounded|enunciated)\b\s*(?:that\b)?[\s:,]*", re.I)
+MIN_VERBATIM_WORDS = 8
+
+
+def proposition_target(citation: RawCitation) -> str:
+    """The advocate's asserted proposition when nothing is quoted: the claim sentence without the case name, the citation,
+    parentheticals and the attribution lead-in ('In Saw Pipes, the Supreme Court held that ...')."""
+    claim = citation.get("claimed_holding") or ""
+    for piece in (citation.get("case_name"), citation.get("raw_text"), citation.get("reporter")):
+        if piece:
+            claim = claim.replace(piece, " ")
+    claim = re.sub(r"\([^)]*\)", " ", claim)
+    parts = _ATTRIBUTED.split(claim, maxsplit=1)
+    return " ".join(parts[-1].split()).strip(" ,;:.")
+
+
 def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
     return VerificationResult(
         citation_id=citation["id"],
@@ -410,10 +428,16 @@ def verify_citation(
             missing = spans
         excerpt = (focused_excerpt(retrieval["snippet"] or "", " ".join(missing))
                    or select_excerpt(retrieval["snippet"] or "", " ".join(missing)) or excerpt)
+    if not spans:   # no quotation marks: the asserted proposition itself is the target text
+        target = proposition_target(citation)
+        full = retrieval["snippet"] or ""
+        if len(target.split()) >= MIN_VERBATIM_WORDS and len(full) >= MIN_FULL_TEXT and quote_in_text(target, full):
+            return result("VERIFIED_GOOD_LAW", 0.95, "The asserted text appears in the judgment.", target, None, "verbatim")
     j = judge(citation, retrieval, client, excerpt, missing_quotes=missing or None)  # may raise APIUnavailable: no verdict, retry later
-    if not missing:   # a proposition, not a quotation: judged on the legal point, no quotation accuracy to report
-        status = "VERIFIED_GOOD_LAW" if j.holding_supported else "MISQUOTED_JUDGMENT"
-        return result(status, j.confidence, j.notes, j.supporting_quote, j.actual_holding)
+    if not missing:   # a proposition: judged on the legal point; supported = in the advocate's own words, else distorted
+        if j.holding_supported:
+            return result("VERIFIED_GOOD_LAW", j.confidence, j.notes, j.supporting_quote, j.actual_holding, "paraphrased")
+        return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.supporting_quote, j.actual_holding, "distorted")
     # A quotation: Misquoted only when the substance is distorted, never merely because the wording differs.
     accuracy = (j.quotation_accuracy or "").strip().lower()
     if accuracy not in ("verbatim", "paraphrased", "distorted"):   # older / odd reply: fall back on the boolean

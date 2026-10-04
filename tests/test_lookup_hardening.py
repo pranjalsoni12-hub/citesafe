@@ -94,8 +94,16 @@ def test_429_without_header_uses_normal_backoff(monkeypatch, token, no_real_back
 def test_403_still_gives_up_immediately(monkeypatch, token, no_real_backoff_sleeps):
     monkeypatch.setattr(retriever, "_ddg_search", lambda q: [])
     install(monkeypatch, http_error(403))
-    retriever.default_search("Maneka Gandhi")
+    with pytest.raises(retriever.SearchUnavailable):   # an IndianKanoon outage + an empty stand-in is not "no such case"
+        retriever.default_search("Maneka Gandhi")
     assert no_real_backoff_sleeps == [] and retriever.ik_status() == "error"
+
+
+def test_when_indiankanoon_fails_but_the_stand_in_finds_hits_they_are_returned(monkeypatch, token, no_real_backoff_sleeps):
+    hit = {"href": "https://indiankanoon.org/doc/1/", "title": "Maneka Gandhi vs Union Of India", "body": "x"}
+    monkeypatch.setattr(retriever, "_ddg_search", lambda q: [hit])
+    install(monkeypatch, http_error(403))
+    assert retriever.default_search("Maneka Gandhi") == [hit]
 
 
 # ---------- strict -> relaxed fallback ----------
@@ -272,7 +280,7 @@ def test_the_right_year_judgment_is_chosen_over_a_later_same_name_case():
 
 
 def test_with_the_api_the_search_is_limited_to_the_citations_years(monkeypatch, token):
-    net = install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": []})
+    net = install(monkeypatch, *([{"docs": []}] * 5))
     retrieve_canonical("Vishaka v. State of Rajasthan", "(1997) 6 SCC 241", year=1997)
     second = net.requests[1].full_url
     assert "fromdate%3A1-1-1992" in second and "todate%3A31-12-2000" in second
