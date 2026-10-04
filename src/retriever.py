@@ -141,7 +141,7 @@ def _ddg_search(query: str, max_results: int = MAX_RESULTS) -> List[Dict]:
 SERPER_URL = "https://google.serper.dev/search"
 
 
-def execute_search_fallback(query: str, num_results: int = 5) -> List[Dict]:
+def execute_search_fallback(query: str, num_results: int = 10) -> List[Dict]:
     """Serper.dev (Google results) for the fallback loop, mapped to the {href, title, body} shape.
 
     No SERPER_API_KEY -> [] (the fallback is simply off). A failure that survives the retries raises
@@ -435,6 +435,18 @@ def _sides(case_name: str) -> List[str]:
     return split_parties(case_name) or [case_name]
 
 
+_CORP_SUFFIX = {"co", "ltd", "limited", "pvt", "private", "company", "inc", "corp", "llp", "(p)", "(jv)", "(india)"}
+
+
+def strip_corporate(side: str) -> str:
+    """'Pune Sholapur Road Development Co. Ltd.' -> 'Pune Sholapur Road Development': a quoted phrase must match however the
+    judgment spells the suffix ('Company Limited', 'Co. Ltd'). Never shortens a name below two words."""
+    tokens = side.replace(",", " ").split()
+    while tokens and tokens[-1].lower().strip(".") in _CORP_SUFFIX:
+        tokens.pop()
+    return " ".join(tokens) if len(tokens) >= 2 else side
+
+
 def party_query_variants(case_name: str) -> List[str]:
     """Tier-2 queries: the party names as written, then (only when an acronym was resolved) spelled out."""
     from src.acronyms import expand_name
@@ -445,14 +457,35 @@ def party_query_variants(case_name: str) -> List[str]:
         for combo in zip(*[(e + [e[-1]] * 3)[1:4] if len(e) > 1 else [e[0]] * 3 for e in expanded]):
             if list(combo) not in variants:
                 variants.append(list(combo))
-    queries = ["site:indiankanoon.org " + " ".join(f'"{p}"' for p in v) for v in variants]
+    queries = ["site:indiankanoon.org " + " ".join(f'"{strip_corporate(p)}"' for p in v) for v in variants]
     return list(dict.fromkeys(queries))[:3]  # as written + at most two expanded forms (each is a paced call)
 
 
+_AUTHORITY_LEAD = re.compile(r"^(?:the\s+)?(?:union of india|state of|government of|govt\.?|commissioner|principal commissioner|"
+                             r"collector|registrar|director general|secretary|ministry|municipal)", re.I)
+_AUTHORITY_WORD = re.compile(r"\b(?:authority|board|commission|corporation|department|ministry|council|committee)\b", re.I)
+_PRIVATE_MARK = re.compile(r"\b(?:pvt|private|ltd|limited|company|co|inc|llp|\(p\))\b\.?", re.I)
+
+
+def is_authority(side: str) -> bool:
+    """A public body written out in full ('National Highways Authority of India', 'Union of India'), not only as an acronym."""
+    from src.acronyms import ACRONYMS, _clean
+    if _AUTHORITY_LEAD.match(side or ""):
+        return True
+    norm = _clean(side)
+    if any(norm == _clean(form) for forms in ACRONYMS.values() for form in forms):
+        return True
+    return bool(_AUTHORITY_WORD.search(side or "")) and not _PRIVATE_MARK.search(side or "")
+
+
 def private_party(case_name: str) -> str:
-    """The party that is not a statutory authority (no acronym): 'Gabriel India Ltd.' in 'Gabriel India v. CIT'."""
+    """The party that is not a statutory authority (no acronym, not a public body written out): 'Gabriel India Ltd.' in
+    'Gabriel India v. CIT', 'Pune Sholapur Road Development Co. Ltd.' in 'National Highways Authority of India v. Pune ...'."""
     from src.acronyms import expand_name
     sides = _sides(case_name)
+    for side in sides:
+        if len(expand_name(side)) == 1 and not is_authority(side):
+            return side
     for side in sides:
         if len(expand_name(side)) == 1:
             return side

@@ -151,6 +151,11 @@ def _web_search(deps: Deps):
     return _retriever.web_search if _retriever.web_search_configured() else None
 
 
+def _vendor_only(reporter: Optional[str]) -> bool:
+    variants = citation_variants(reporter)
+    return bool(variants) and not exact_citation(reporter)
+
+
 def _clean(c: RawCitation) -> RawCitation:
     """The one place a case name is validated before any search: a sentence never becomes a query."""
     name = sanitize_case_name(c["case_name"])
@@ -185,6 +190,21 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
         ws = _web_search(deps)
         # An injected search world is closed (nothing else to ask); otherwise the web check runs only if configured.
         web_ran = ws is not None or deps.search_fn is not None
+        if not r["found"] and c["reporter"] and ws is not None and _vendor_only(c["reporter"]):
+            # Tier 2 for a proprietary citation: ask the web which case it is, then look THAT case up on IndianKanoon
+            resolved = fallback.resolve_vendor_parties(c["reporter"], ws)
+            if resolved:
+                if name and not (title_matches(name, resolved["name"]) and title_matches(resolved["name"], name)):
+                    return "verdict", _unindexed_result(c, "UNVERIFIED", {
+                        "title": name, "source_url": resolved["source_url"], "domain": fallback.domain_of(resolved["source_url"] or ""),
+                        "note": f"The web shows {c['reporter']} as {resolved['name']}, not {name}. Check which case this citation "
+                                "belongs to before you rely on it."}), False
+                rname = resolved["name"]
+                racc = lambda h, n=rname: (title_matches(n, h["title"]) and year_plausible(h["title"], year) and _forum_ok(h))  # noqa: E731
+                r2 = retrieve_canonical(rname, None, deps.search_fn, accept=racc, year=year, court=c["court"],
+                                        sections=extract_sections(c["claimed_holding"]))
+                if r2["found"]:
+                    r = {**r2, "match_basis": "PARTY_YEAR_FORUM", "relaxed": True}
         if not r["found"] and lead:
             return "verdict", _unindexed_result(c, lead["kind"], {
                 "title": lead["title"], "source_url": lead["source_url"], "domain": fallback.domain_of(lead["source_url"] or ""),

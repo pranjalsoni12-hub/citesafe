@@ -67,7 +67,7 @@ def test_end_to_end_outcomes(tmp_path, cid, fields, world, expected):
         assert kind == "verdict" and payload["status"] == expected, (cid, kind, payload)
     for _, q in queries:   # query hygiene: never a sentence, always short
         assert len(q.split()) <= 40 and not re.search(r"[a-z]\.\s+[A-Z][a-z]+ [a-z]+ [a-z]+ ", q), q
-    web_q = [q for src, q in queries if src == "web"]
+    web_q = [q for src, q in queries if src == "web" and "site:" in q]   # the lead search; vendor resolution asks for the bare citation
     if fields["name"] and fields["rep"]:
         assert all(f'"{fields["name"]}"' in q for q in web_q), web_q   # name always bound to the citation
 

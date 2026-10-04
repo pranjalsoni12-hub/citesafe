@@ -10,6 +10,7 @@ import time
 from typing import Any, Optional
 
 from src import config, resilience
+from src.resilience import is_json_validate_failed
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 # llama-3.3-70b-versatile / llama-3.1-8b-instant were NOT offered to this Groq account (404), so the default
@@ -89,27 +90,45 @@ class OpenAICompatClient:
             # max_retries=0: src.resilience.retry_call owns retries, backoff and Retry-After.
             openai_client = OpenAI(api_key=api_key, base_url=base_url, max_retries=0, timeout=LLM_TIMEOUT_S)
         self._oa = openai_client
+        self._json_failures: dict = {}   # prompt hash -> consecutive json_validate_failed count (varies the retry)
         self.models = _Models(self)
 
     def complete(self, model: str, prompt: str, config: dict) -> _Text:
         schema = config.get("schema") or {}
         as_list = bool(config.get("as_list"))
+        key = hash(prompt)
+        failures = self._json_failures.get(key, 0)
         instruction = ("Respond with ONE JSON object and nothing else"
                        + (' of the form {"items": [ ... ]}, where each item matches this JSON schema: '
                           if as_list else ", matching this JSON schema: ")
-                       + json.dumps(schema))
+                       + json.dumps(schema)
+                       + ' Never output unescaped double quotes inside string fields; escape them with a backslash (\\") or use single quotes.'
+                       + (" Your previous reply was not valid JSON: keep every string short and escape or avoid inner quotes." if failures else ""))
         extra = {}
         if model.startswith("openai/gpt-oss"):  # reasoning tokens count toward the per-minute limit
             extra["reasoning_effort"] = os.environ.get("GROQ_REASONING_EFFORT", "").strip() or "low"
-        event = _WINDOW.reserve(int((len(instruction) + len(prompt)) / 3.2) + 600)
-        resp = self._oa.chat.completions.create(
-            model=model,
-            temperature=config.get("temperature", 0.0),
-            response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
-            seed=0,  # best-effort repeatability on the provider side
-            **extra,
-        )
+        max_tokens = max(800, int(os.environ.get("GROQ_MAX_TOKENS", "").strip() or 1500))  # headroom: no cut-off JSON
+        event = _WINDOW.reserve(int((len(instruction) + len(prompt)) / 3.2) + min(max_tokens, 900))
+        if failures:   # a deterministic call would fail identically: vary the retry (a little temperature, no fixed seed)
+            extra["temperature"] = min(0.4, 0.15 * failures)
+        else:
+            extra["seed"] = 0  # best-effort repeatability on the provider side
+        try:
+            resp = self._oa.chat.completions.create(
+                model=model,
+                temperature=extra.pop("temperature", config.get("temperature", 0.0)),
+                response_format={"type": "json_object"},
+                messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
+                max_tokens=max_tokens,
+                **extra,
+            )
+        except Exception as e:
+            if is_json_validate_failed(e):
+                self._json_failures[key] = failures + 1
+                if len(self._json_failures) > 200:
+                    self._json_failures.clear()
+            raise
+        self._json_failures.pop(key, None)
         used = getattr(getattr(resp, "usage", None), "total_tokens", None)
         if isinstance(used, int):
             event[1] = used  # the real usage replaces the estimate

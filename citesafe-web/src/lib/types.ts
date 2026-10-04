@@ -23,8 +23,10 @@ export interface Verdict {
   vendor_citation?: boolean;
   /** Qualifier such as "Verified via party search (vendor citation not indexed)"; the verdict itself is unchanged. */
   match_note?: string | null;
+  /** Where in the brief the citation sits, e.g. "[Brief: Page 4, Line 18]". */
+  brief_location?: string | null;
   /** Why this status was given: what kind of evidence, and which forums were compared. */
-  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "distorted" | null };
+  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "distorted" | "reference_only" | null };
   verdict: VerdictKind;
   citation: string;
   case_name: string;

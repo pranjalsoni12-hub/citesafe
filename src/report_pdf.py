@@ -60,6 +60,8 @@ S = {
     "body": _style("body"),
     "small": _style("small", fontSize=8, leading=10, textColor=MUTED),
     "cell": _style("cell", fontSize=8.5, leading=11),
+    "airy": _style("airy", fontSize=8.5, leading=13.5),
+    "loc": _style("loc", fontName="Courier", fontSize=7.5, leading=10, textColor=MUTED),
     "cellb": _style("cellb", fontName="Helvetica-Bold", fontSize=8.5, leading=11),
     "label": _style("label", fontName="Helvetica-Bold", fontSize=7, leading=9, textColor=MUTED),
     "center": _style("center", alignment=TA_CENTER),
@@ -156,7 +158,10 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     existence = run.get("mode") == "existence_only"
     score = int(run.get("score") if run.get("score") is not None else ((run.get("summary") or {}).get("score") or 0))
     ist = when.astimezone(timezone(timedelta(hours=5, minutes=30)))
-    counts = run.get("counts", {})
+    vs = [v["verdict"] for v in run.get("verdicts", [])]   # counted from the verdicts themselves: always consistent with the cards
+    n = vs.count
+    counts = {"good": n("VERIFIED_GOOD_LAW") + n("AUTHENTIC_RECORD"), "authentic": n("AUTHENTIC_RECORD"),
+              "unverified": n("UNVERIFIED_REFERENCE"), "misquoted": n("MISQUOTED_JUDGMENT"), "fabricated": n("FABRICATED_PRECEDENT")}
     total = len(run.get("verdicts", [])) + len(run.get("unresolved", []))
 
     left: List[Any] = []
@@ -247,6 +252,7 @@ ACCURACY = {  # label, text, fill (paraphrased is a neutral slate: a secondary b
     "verbatim": ("Verbatim", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
     "paraphrased": ("Paraphrased", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
     "distorted": ("Distorted", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
+    "reference_only": ("Reference Only", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
 }
 
 
@@ -276,16 +282,21 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
                               ("LEFTPADDING", (0, 0), (0, -1), 7), ("RIGHTPADDING", (1, 0), (1, -1), 0),
                               ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
-    body: List[Any] = [head, Spacer(1, 4)]
+    body: List[Any] = [head, Spacer(1, 6)]
+    if v.get("brief_location") and v["verdict"] != "FABRICATED_PRECEDENT":
+        body.append(Paragraph(_t(v["brief_location"]), S["loc"]))   # where in the brief, directly above the claim
+        body.append(Spacer(1, 4))
     if v["verdict"] == "MISQUOTED_JUDGMENT":
         t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"]), Paragraph("ACTUAL RATIO DECIDENDI", S["label"])],
-                   [Paragraph(f'&ldquo;{_t(v.get("claim"))}&rdquo;', S["cell"]),
-                    Paragraph(_t(v.get("actual_holding") or v.get("reason")), S["cell"])]],
+                   [Paragraph(f'&ldquo;{_t(v.get("claim"))}&rdquo;', S["airy"]),
+                    Paragraph(_t(v.get("actual_holding") or v.get("reason")), S["airy"])]],
                   colWidths=[87 * mm, 87 * mm])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, -1), bg), ("BOX", (0, 0), (-1, -1), 0.5, RULE),
                                ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
-                               ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+                               ("LINEBELOW", (0, 0), (-1, 0), 0.3, RULE),
+                               ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+                               ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
         body.append(t)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "

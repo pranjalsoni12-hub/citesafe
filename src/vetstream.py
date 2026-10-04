@@ -53,7 +53,7 @@ def match_note(verdict: str, reporter: Optional[str], confirmed: Optional[bool],
     return None
 
 
-def verdict_dict(citation: RawCitation, result: VerificationResult) -> Dict:
+def verdict_dict(citation: RawCitation, result: VerificationResult, location: Optional[str] = None) -> Dict:
     """One verdict in the shape the API, the UI, history and the PDF share."""
     return {
         "id": citation["id"],
@@ -73,13 +73,14 @@ def verdict_dict(citation: RawCitation, result: VerificationResult) -> Dict:
         "vendor_citation": is_vendor_citation(citation["reporter"]),
         "match_note": match_note(result["status"], citation["reporter"], result.get("citation_confirmed"),
                                  result.get("match_basis")),
+        "brief_location": location,
         "evidence": evidence_block(_CLASS[result["status"]], basis=result.get("match_basis"), cited_court=citation["court"],
                                    hit_forum=result.get("court"), source=result.get("canonical_url"),
                                    from_cache=result.get("source") == "CACHE", quotation_accuracy=result.get("quotation_accuracy")),
     }
 
 
-def existence_dict(citation: RawCitation, retrieval: Dict) -> Dict:
+def existence_dict(citation: RawCitation, retrieval: Dict, location: Optional[str] = None) -> Dict:
     """An existence-only result: the authority exists on IndianKanoon (nothing is said about its proposition)."""
     basis = {"CITATION": "by its citation", "PARTY_NAMES": "by its party names",
              "PARTY_YEAR_FORUM": "by party names, year and forum"}.get(retrieval.get("match_basis") or "", "")
@@ -93,6 +94,7 @@ def existence_dict(citation: RawCitation, retrieval: Dict) -> Dict:
             "reason": retrieval.get("note") or STATUS_META[status]["explain"], "url": retrieval.get("canonical_url"),
             "court": retrieval.get("docsource"), "serial_no": citation.get("serial_no"), "match_basis": None,
             "citation_confirmed": None, "vendor_citation": is_vendor_citation(citation["reporter"]), "match_note": None,
+            "brief_location": location,
         }
     return {
         "id": citation["id"], "verdict": "EXISTENCE_CONFIRMED", "citation": citation["raw_text"],
@@ -103,11 +105,12 @@ def existence_dict(citation: RawCitation, retrieval: Dict) -> Dict:
         "serial_no": citation.get("serial_no"), "match_basis": retrieval.get("match_basis"),
         "citation_confirmed": confirmed, "vendor_citation": is_vendor_citation(citation["reporter"]),
         "match_note": match_note("EXISTENCE_CONFIRMED", citation["reporter"], confirmed, retrieval.get("match_basis")),
+        "brief_location": location,
     }
 
 
-def unresolved_dict(citation: RawCitation, reason_code: str) -> Dict:
-    return {"id": citation["id"], "serial_no": citation.get("serial_no"), "citation": citation["raw_text"],
+def unresolved_dict(citation: RawCitation, reason_code: str, location: Optional[str] = None) -> Dict:
+    return {"brief_location": location, "id": citation["id"], "serial_no": citation.get("serial_no"), "citation": citation["raw_text"],
             "name": citation_label(citation),
             "case_name": citation["case_name"], "reporter": citation["reporter"],
             "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
@@ -119,7 +122,7 @@ def citation_label(c: RawCitation) -> str:
 
 
 async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
-                  concurrency: Optional[int] = None, mode: str = "full") -> Tuple[List[Dict], List[Dict]]:
+                  concurrency: Optional[int] = None, mode: str = "full", locations: Optional[Dict[str, str]] = None) -> Tuple[List[Dict], List[Dict]]:
     """Vet every citation under a semaphore; emit progress / citation_resolved / citation_unresolved events.
     Returns (verdict dicts, unresolved dicts)."""
     total = len(citations)
@@ -140,11 +143,12 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             else:
                 kind, payload, _ = await asyncio.to_thread(vet_citation, c, deps)
         if kind == "verdict":
-            v = existence_dict(c, payload) if mode == "existence_only" else verdict_dict(c, payload)
+            loc = (locations or {}).get(c["id"])
+            v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc)
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
         else:
-            u = unresolved_dict(c, payload)
+            u = unresolved_dict(c, payload, (locations or {}).get(c["id"]))
             unresolved.append(u)
             await emit({"type": "citation_unresolved", **u})
 

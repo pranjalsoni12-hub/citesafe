@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from src import evidence
 from src.acronyms import expand_name
+from src.extractor import party_pair
 from src.retriever import citation_variants, parse_results
 from src.verifier import title_matches
 
@@ -95,6 +96,42 @@ def _shown(case_name: str, page_title: str) -> str:
     """The case name to show: the page's title only when it is about this case, else the brief's own name
     (a page that merely mentions the case, such as a tribunal order citing it, must not rename it)."""
     return page_title if (not case_name or title_matches(case_name, page_title)) else case_name
+
+
+def _citation_regex(citation: str) -> "re.Pattern[str]":
+    """The citation as it may be typed on the web: any spacing, dots after abbreviations, case ('Del.' / 'Online' / 'ONLINE')."""
+    tokens = re.findall(r"[A-Za-z]+|\d+", citation or "")
+    return re.compile(r"(?<![A-Za-z0-9])" + r"[\s.,]*".join(re.escape(t) for t in tokens) + r"(?![A-Za-z0-9])", re.I)
+
+
+def resolve_vendor_parties(reporter: Optional[str], web_search: Callable[[str], List[Dict]]) -> Optional[Dict]:
+    """Tier 2 for a proprietary citation (SCC OnLine, MANU...): which case does the web say it is? Only a party pair that
+    sits IMMEDIATELY before the citation string in a result's title or snippet counts ('X v. Y, 2019 SCC OnLine Del 7613');
+    names cut off by the snippet, or listed elsewhere on the page, are ignored. The pair seen most often wins.
+    Returns {'name', 'votes', 'source_url'} or None. SearchUnavailable from the search propagates."""
+    from src.extractor import _PAIR_RE
+    variants = [v for v in citation_variants(reporter)]
+    if not variants:
+        return None
+    seen: Dict[str, Dict] = {}
+    for q in (f'"{variants[0]}"', f'"{variants[0]}" judgment High Court'):
+        for r in web_search(q) or []:
+            blob = re.sub(r"\s+", " ", f"{r.get('title') or ''}. {r.get('body') or r.get('snippet') or ''}")
+            for v in variants:
+                for m in _citation_regex(v).finditer(blob):
+                    tail = blob[max(0, m.start() - 170): m.start()].rstrip(" ,;:([")
+                    pair = None
+                    for pm in _PAIR_RE.finditer(tail):
+                        pair = pm
+                    if pair is None or tail[pair.end():].strip(" ,.;:)\u2019'\"") or tail.lstrip().startswith(("\u2026", "...")) and pair.start() == len(tail) - len(tail.lstrip()):
+                        continue
+                    name = party_pair(pair.group(0))
+                    if not name or len(name.split()) > 14:
+                        continue
+                    key = _norm(name)
+                    entry = seen.setdefault(key, {"name": name, "votes": 0, "source_url": r.get("href") or r.get("url")})
+                    entry["votes"] += 1
+    return max(seen.values(), key=lambda e: e["votes"]) if seen else None
 
 
 def resolve(case_name: str, reporter: Optional[str], year: Optional[int],

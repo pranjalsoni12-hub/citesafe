@@ -297,6 +297,9 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
         verdict = verdict_dict(citation, payload)
     summary = None
     if run is not None:
+        old = next((x for x in (run.get("verdicts") or []) + (run.get("unresolved") or []) if x.get("id") == cid), None)
+        if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
+            verdict["brief_location"] = old["brief_location"]
         state = runs.apply_recheck(run, cid, verdict)
         summary = state["summary"]
         await run_in_threadpool(lambda: userdb.save_state(body.run_id, user.email, state, score=summary["score"],

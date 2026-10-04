@@ -31,6 +31,17 @@ def error_code(e: BaseException) -> Optional[int]:
     return None
 
 
+def is_json_validate_failed(e: BaseException) -> bool:
+    """Groq answers HTTP 400 `json_validate_failed` when the model's JSON was malformed (a stray quote, a cut-off string).
+    Unlike other 400s this is about one generation, so a retry can succeed."""
+    body = getattr(e, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error") if isinstance(body.get("error"), dict) else body
+        if isinstance(err, dict) and err.get("code") == "json_validate_failed":
+            return True
+    return "json_validate_failed" in str(e)
+
+
 def describe(e: BaseException) -> str:
     """Exception class plus code / status when available - never the message (may hold user text)."""
     parts = [type(e).__name__]
@@ -73,7 +84,7 @@ def retry_call(fn: Callable[[], T], service: str, *, permanent: Set[int] = PERMA
             return fn()
         except Exception as e:
             label, code = describe(e), error_code(e)
-            if code in permanent or attempt == attempts:
+            if (code in permanent and not is_json_validate_failed(e)) or attempt == attempts:
                 print(f"[resilience] {service} call failed (attempt {attempt}/{attempts}): {label} - giving up",
                       flush=True)
                 raise APIUnavailable(service, label, code) from None

@@ -10,6 +10,7 @@ from src.auth import User
 from src.analysis import HITL_MESSAGE, build_analysis
 from src.compilation import merge_with_brief, parse_compilation
 from src.documents import Document, pages_from_text
+from src.compilation import format_location
 from src.extractor import sanitize_case_name
 from src.graph import Deps, SCORE_WEIGHTS
 from src.types import RawCitation
@@ -158,7 +159,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
                     await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
             await channel.emit(event)
 
-        verdicts, unresolved = await vet_all(citations, d, emit, mode=mode)
+        locations = {c["id"]: format_location((parsed.meta.get(c["id"]) or {}).get("location")) for c in citations}
+        verdicts, unresolved = await vet_all(citations, d, emit, mode=mode, locations=locations)
         order = {c["id"]: i for i, c in enumerate(citations)}
         state["verdicts"].sort(key=lambda v: order.get(v["id"], 0))
         state["unresolved"].sort(key=lambda u: order.get(u["id"], 0))

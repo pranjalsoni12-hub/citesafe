@@ -34,6 +34,7 @@ const ACCURACY = {
   verbatim: { label: "Verbatim", cls: "badge-green" },
   paraphrased: { label: "Paraphrased", cls: "border-slate-300 bg-slate-100 text-slate-700" },
   distorted: { label: "Distorted", cls: "badge-amber" },
+  reference_only: { label: "Reference Only", cls: "border-slate-300 bg-slate-100 text-slate-700" },
 } as const;
 
 /** Secondary badge under the status: how faithfully quoted text matches the judgment. Nothing when nothing was quoted. */
@@ -48,6 +49,7 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 }
 
 export interface CardData {
+  brief_location?: string | null;
   evidence?: { quotation_accuracy?: string | null } | null;
   verdict: VerdictKind;
   serial_no?: number | null;
@@ -172,15 +174,19 @@ export function VerdictCard({
         </div>
       )}
 
+      {v.brief_location && v.verdict !== "FABRICATED_PRECEDENT" && (
+        <p className="mt-4 font-mono text-[11px] tracking-wide text-stone-500">{v.brief_location}</p>
+      )}
+
       {v.verdict === "MISQUOTED_JUDGMENT" && (
-        <div className="mt-3 grid overflow-hidden rounded-lg border border-stone-200 sm:grid-cols-2">
-          <div className="bg-[#FEF3C7]/70 p-4">
+        <div className="mt-2 grid overflow-hidden rounded-lg border border-stone-200 sm:grid-cols-2">
+          <div className="bg-[#FEF3C7]/70 p-5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B45309]">Claimed in Brief</p>
-            <p className="mt-1 text-sm italic">“{v.claim}”</p>
+            <p className="mt-2 text-sm italic leading-relaxed">“{v.claim}”</p>
           </div>
-          <div className="bg-white p-4 sm:border-l sm:border-stone-200">
+          <div className="border-t border-stone-200 bg-white p-5 sm:border-l sm:border-t-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Actual Ratio Decidendi</p>
-            <p className="mt-1 text-sm">{v.actual_holding || v.reason}</p>
+            <p className="mt-2 text-sm leading-relaxed">{v.actual_holding || v.reason}</p>
             {v.url && <SourceLink url={v.url} />}
           </div>
         </div>

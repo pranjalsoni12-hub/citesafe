@@ -93,8 +93,8 @@ def test_tier_one_is_skipped_for_itr_and_tier_two_tries_raw_then_expanded():
     rec = Recorder([], [hit()])
     r = retrieve_canonical("Gabriel India Ltd. v. CIT", "(1993) 203 ITR 108 (Bom)", rec)
     assert r["found"] and r["match_basis"] == "PARTY_NAMES"
-    assert rec.queries == ['site:indiankanoon.org "Gabriel India Ltd" "CIT"',
-                           'site:indiankanoon.org "Gabriel India Ltd" "commissioner of income tax"']
+    assert rec.queries == ['site:indiankanoon.org "Gabriel India" "CIT"',
+                           'site:indiankanoon.org "Gabriel India" "commissioner of income tax"']
 
 
 def test_an_open_reporter_still_gets_tier_one_first():

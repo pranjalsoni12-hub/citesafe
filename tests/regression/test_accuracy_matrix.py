@@ -38,10 +38,10 @@ def test_the_proposition_target_drops_the_case_name_citation_and_lead_in():
     assert proposition_target(c) == "patent illegality is unavailable for international arbitrations"
 
 
-def test_a_bare_reference_has_nothing_to_rate():
+def test_a_bare_reference_is_badged_reference_only():
     v = verify_citation(ssangyong("See Ssangyong Engineering & Construction Co. Ltd. v. NHAI, (2019) 15 SCC 131."), retrieved(),
                         Model(), test_proposition=False)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] is None
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "reference_only"
 
 
 def test_fabricated_unverified_and_gate_blocked_results_carry_no_accuracy(tmp_path):

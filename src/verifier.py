@@ -414,7 +414,7 @@ def verify_citation(
         )
 
     if not test_proposition:  # a bare reference: nothing was claimed about the holding, so nothing can be misquoted
-        return result("VERIFIED_GOOD_LAW", 0.9, BARE_NOTE)
+        return result("VERIFIED_GOOD_LAW", 0.9, BARE_NOTE, accuracy="reference_only")
     spans = quoted_spans(citation["claimed_holding"])
     missing: List[str] = []
     if spans:  # QUOTED: the words themselves can be checked against the judgment, no model needed when they are there
