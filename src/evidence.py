@@ -98,9 +98,10 @@ def decide_missing(web_ran: bool, citation_kind: str, structural: bool) -> str:
 
 
 def evidence_block(cls: str, *, basis: Optional[str] = None, cited_court: Optional[str] = None,
-                   hit_forum: Optional[str] = None, source: Optional[str] = None) -> Dict[str, Optional[str]]:
+                   hit_forum: Optional[str] = None, source: Optional[str] = None, from_cache: bool = False) -> Dict[str, object]:
     """Why a decision was made, for the API, the PDF and scripts/probe.py."""
-    return {"class": cls, "match_basis": basis, "cited_forum": cited_court, "found_forum": hit_forum, "source": source}
+    return {"class": cls, "match_basis": basis, "cited_forum": cited_court, "found_forum": hit_forum, "source": source,
+            "from_cache": from_cache}
 
 
 _SEG_SPLIT = re.compile(r"\s+[-\u2013\u2014|]\s+")

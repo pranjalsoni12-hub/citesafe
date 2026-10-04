@@ -160,7 +160,9 @@ def test_a_resolved_citation_is_remembered_and_skips_search(tmp_path):
     assert vet_citation(cit(), d)[1]["status"] == "AUTHENTIC_RECORD"
     again = deps(tmp_path, ik=IK(), web=Web())           # fresh search seams that would find nothing
     kind, v, _ = vet_citation(cit(), again)
-    assert v["status"] == "AUTHENTIC_RECORD" and again.web_search_fn.queries == [] and again.search_fn.queries == []
+    assert v["status"] == "AUTHENTIC_RECORD" and v["source"] == "CACHE"
+    assert again.web_search_fn.queries == []             # the lead saves the web call ...
+    assert again.search_fn.queries                       # ... but never the IndianKanoon waterfall
 
 
 def test_alias_expiry_and_fabricated_is_never_stored(tmp_path):

@@ -74,7 +74,8 @@ def verdict_dict(citation: RawCitation, result: VerificationResult) -> Dict:
         "match_note": match_note(result["status"], citation["reporter"], result.get("citation_confirmed"),
                                  result.get("match_basis")),
         "evidence": evidence_block(_CLASS[result["status"]], basis=result.get("match_basis"), cited_court=citation["court"],
-                                   hit_forum=result.get("court"), source=result.get("canonical_url")),
+                                   hit_forum=result.get("court"), source=result.get("canonical_url"),
+                                   from_cache=result.get("source") == "CACHE"),
     }
 
 

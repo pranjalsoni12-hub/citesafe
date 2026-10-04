@@ -40,7 +40,7 @@ def sweep(db_path=None, *, match: Optional[str] = None, everything: bool = False
                 label = f"{r['case_name'] or ''} | {r['raw_citation']} | {r['title'] or ''}"
                 if needle and needle not in label.lower():
                     continue
-                bad = everything or (r["kind"] == "KANOON" and not entry_ok(r["case_name"], r["raw_citation"], r["title"], r["docsource"]))
+                bad = everything or r["kind"] == "UNVERIFIED" or (r["kind"] == "KANOON" and not entry_ok(r["case_name"], r["raw_citation"], r["title"], r["docsource"]))
                 if bad:
                     removed["citation_aliases"].append(label)
                     if not dry_run:

@@ -77,12 +77,13 @@ def test_startup_sweep_removes_only_the_invalid_rows(tmp_path):
                  source_url="https://indiankanoon.org/doc/1/", title="Justice K.S. Puttaswamy vs Union Of India on 24 August, 2017", db_path=path)
     db.put_alias("(2012) 9 SCC 9", "UNVERIFIED", source_url="https://blog.example/x", db_path=path)
     dry = cachecheck.sweep(path, dry_run=True)
-    assert len(dry["citation_aliases"]) == 1 and len(dry["precedent_cache"]) == 1
+    assert len(dry["citation_aliases"]) == 2 and len(dry["precedent_cache"]) == 1
     assert db.get_alias(REP, path) is not None                       # a dry run deletes nothing
     removed = cachecheck.sweep(path)
-    assert len(removed["citation_aliases"]) == 1 and "Sunbeam" in removed["citation_aliases"][0]
+    assert len(removed["citation_aliases"]) == 2 and any("Sunbeam" in r for r in removed["citation_aliases"])
     assert db.get_alias(REP, path) is None
-    assert db.get_alias("(2017) 10 SCC 1", path) is not None and db.get_alias("(2012) 9 SCC 9", path) is not None
+    assert db.get_alias("(2017) 10 SCC 1", path) is not None
+    assert db.get_alias("(2012) 9 SCC 9", path) is None            # leads (UNVERIFIED) are cheap to recompute: always dropped
     assert sum(len(v) for v in cachecheck.sweep(path).values()) == 0   # nothing left to remove
 
 
@@ -103,3 +104,18 @@ def test_the_forum_column_migration_is_idempotent_on_an_old_database(tmp_path):
     db.init_db(path)
     db.put_alias(REP, "KANOON", kanoon_doc_id="1", title=GOOD_TITLE, docsource="Delhi High Court", db_path=path)
     assert db.get_alias(REP, path)["docsource"] == "Delhi High Court"
+
+
+def test_a_stale_unverified_lead_never_blocks_a_real_judgment_the_waterfall_finds(tmp_path):
+    """Ssangyong: an old run stored an UNVERIFIED lead; the real Supreme Court judgment must still win."""
+    path = tmp_path / "s.db"
+    db.init_db(path)
+    rep = "(2019) 15 SCC 131"
+    db.put_alias(rep, "UNVERIFIED", source_url="https://indiankanoon.org/doc/1/", title="Ssangyong Engineering & Construction Co. Ltd. v. NHAI", db_path=path)
+    hits = [{"href": "https://indiankanoon.org/doc/95111828/", "title": "Ssangyong Engineering And Construction Co. Ltd. vs National Highways Authority Of India on 8 May, 2019",
+             "body": "x", "docsource": "Supreme Court of India"}]
+    c = RawCitation(id="c1", raw_text=f"x, {rep}", case_name="Ssangyong Engineering & Construction Co. Ltd. v. NHAI", reporter=rep, year=2019,
+                    court="Supreme Court of India", claimed_holding="See Ssangyong.", serial_no=1)
+    kind, payload, _ = vet_citation(c, Deps(search_fn=lambda q: hits, client=Llm(), db_path=path, doc_fn=lambda u: "x " * 3000))
+    assert payload["status"] == "VERIFIED_GOOD_LAW" and payload["canonical_url"].endswith("/95111828/")
+    assert db.get_alias(rep, path)["kind"] == "KANOON"           # the lead was replaced by the real thing

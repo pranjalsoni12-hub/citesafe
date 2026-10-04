@@ -130,14 +130,14 @@ def _doc_id(url: Optional[str]) -> Optional[str]:
     return m.group(1) if m else None
 
 
-def _unindexed_result(c: RawCitation, kind: str, info: dict) -> VerificationResult:
+def _unindexed_result(c: RawCitation, kind: str, info: dict, source: str = "LIVE_SCRAPE") -> VerificationResult:
     """AUTHENTIC_RECORD / UNVERIFIED_REFERENCE: the case was found, but not as a judgment text we can read."""
     authentic = kind in ("AUTHENTIC", "authentic")
     return VerificationResult(
         citation_id=c["id"], status="AUTHENTIC_RECORD" if authentic else "UNVERIFIED_REFERENCE",
         confidence=0.9 if authentic else 0.5, canonical_title=info.get("title") or c["case_name"] or None,
         canonical_url=info.get("source_url"), retrieved_text=None, discrepancy_notes=info.get("note"),
-        evidence_quote=None, actual_holding=None, source="LIVE_SCRAPE", court=info.get("domain"),
+        evidence_quote=None, actual_holding=None, source=source, court=info.get("domain"),
         match_basis=None, citation_confirmed=None)
 
 
@@ -171,11 +171,9 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     accept = ((lambda h, n=name: title_matches(n, h["title"]) and year_plausible(h["title"], year) and _forum_ok(h))
               if name else (lambda h: _forum_ok(h)))
     alias = _alias_get(c, deps)
-    if alias and alias["kind"] in ("AUTHENTIC", "UNVERIFIED"):
-        return "verdict", _unindexed_result(c, alias["kind"], {
-            "title": alias["title"], "source_url": alias["source_url"], "domain": fallback.domain_of(alias["source_url"] or ""),
-            "note": fallback.AUTHENTIC_NOTE if alias["kind"] == "AUTHENTIC"
-            else fallback.unverified_note(alias["source_url"] or "")}), False
+    # An AUTHENTIC / UNVERIFIED alias is only a lead: it never stops the IndianKanoon waterfall (a real judgment found
+    # there replaces it); it merely saves the web fallback when IndianKanoon finds nothing.
+    lead = alias if alias and alias["kind"] in ("AUTHENTIC", "UNVERIFIED") else None
     try:
         if alias and alias["kind"] == "KANOON" and alias["kanoon_doc_id"]:
             r = _retriever._result("alias", False, [{
@@ -187,6 +185,11 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
         ws = _web_search(deps)
         # An injected search world is closed (nothing else to ask); otherwise the web check runs only if configured.
         web_ran = ws is not None or deps.search_fn is not None
+        if not r["found"] and lead:
+            return "verdict", _unindexed_result(c, lead["kind"], {
+                "title": lead["title"], "source_url": lead["source_url"], "domain": fallback.domain_of(lead["source_url"] or ""),
+                "note": fallback.AUTHENTIC_NOTE if lead["kind"] == "AUTHENTIC"
+                else fallback.unverified_note(lead["source_url"] or "")}, source="CACHE"), False
         if not r["found"] and (c["reporter"] or name):
             if ws is not None:  # self-healing: court portals and legal digests, before anyone says Fabricated
                 try:
@@ -250,7 +253,7 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
 
 def _verify_one(c: RawCitation, r: RetrievalResult, deps: Deps, test_proposition: bool = True) -> Tuple[str, object]:
     """('verdict', VerificationResult) | ('unresolved', reason). Never raises."""
-    source = "CACHE" if r["query_used"] == "cache" else "LIVE_SCRAPE"
+    source = "CACHE" if r["query_used"] in ("cache", "alias") else "LIVE_SCRAPE"
     try:
         return "verdict", verify_citation(c, r, deps.client, source=source, test_proposition=test_proposition)
     except APIUnavailable:  # the LLM kept failing: no verdict, offer a retry

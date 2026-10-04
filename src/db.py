@@ -310,7 +310,7 @@ def list_inquiries(db_path=None) -> list:
 
 # ---------- citation aliases: where a citation was already resolved (public data, shared by all users) ----------
 
-ALIAS_TTL_DAYS = {"KANOON": None, "AUTHENTIC": 30, "UNVERIFIED": 7}  # None = never expires
+ALIAS_TTL_DAYS = {"KANOON": None, "AUTHENTIC": 30, "UNVERIFIED": 1}  # None = never expires
 
 
 def alias_key(raw_citation: str) -> str:

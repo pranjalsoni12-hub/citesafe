@@ -180,19 +180,32 @@ def test_party_names_are_attempt_two_with_the_year_range(monkeypatch, token):
 
 
 def test_attempt_three_adds_year_and_forum_and_only_then_is_a_case_not_found(monkeypatch, token):
-    net = install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": []})
+    net = install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": []}, {"docs": []})
     r = retrieve_canonical("Foo Ltd. v. Bar", "(2001) 4 SCC 9", year=2001, court="Supreme Court of India")
-    assert not r["found"] and len(net.requests) == 3
-    third = net.requests[2].full_url
+    assert not r["found"] and len(net.requests) == 4
+    title_q, third = net.requests[2].full_url, net.requests[3].full_url
+    assert "title%3A+%22Foo%22" in title_q and "doctypes%3A+supremecourt" in title_q and "fromdate%3A1-1-1996" in title_q
     assert "2001" not in third and "doctypes%3A+supremecourt" in third
-    assert r["query_used"].count(" | ") == 2          # the note records every attempt that was made
+    assert r["query_used"].count(" | ") == 3          # the note records every attempt that was made
 
 
 def test_attempt_three_finds_a_case_the_first_two_missed(monkeypatch, token):
     doc = {"tid": 3, "title": "Foo Ltd vs Bar on 5 May, 2001", "headline": "x", "docsource": "SC"}
-    install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": [doc]})
+    install(monkeypatch, {"docs": []}, {"docs": []}, {"docs": []}, {"docs": [doc]})
     r = retrieve_canonical("Foo Ltd. v. Bar", "(2001) 4 SCC 9", year=2001, court="Supreme Court of India")
     assert r["found"] and r["match_basis"] == "PARTY_YEAR_FORUM"
+
+
+def test_the_title_query_finds_a_judgment_that_plain_queries_bury_under_citing_orders(monkeypatch, token):
+    citing = {"tid": 1, "title": "Spicejet Limited vs Kal Airways on 17 May, 2024", "headline": "x", "docsource": "Delhi High Court"}
+    real = {"tid": 2, "title": "Ssangyong Engineering And ... vs National Highways Authority Of ... on 8 May, 2019",
+            "headline": "x", "docsource": "Supreme Court of India"}
+    net = install(monkeypatch, {"docs": [citing]}, {"docs": [citing]}, {"docs": [citing]}, {"docs": [real]})
+    r = retrieve_canonical("Ssangyong Engineering & Construction Co. Ltd. v. NHAI", "(2019) 15 SCC 131", year=2019,
+                           court="Supreme Court of India",
+                           accept=lambda h: "ssangyong" in h["title"].lower())
+    assert r["found"] and r["canonical_url"].endswith("/2/")
+    assert "title%3A+%22Ssangyong+Engineering%22" in net.requests[-1].full_url      # '&' and 'Co. Ltd' are not in the title query
 
 
 def test_vendor_citations_skip_attempt_one():

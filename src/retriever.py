@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable, Dict, List, Optional
 
-from src.evidence import forum_from_title
+from src.evidence import forum_from_title, forum_kind
 from src.excerpts import html_to_text
 from src import config, resilience
 from src.resilience import APIUnavailable, retry_call
@@ -454,6 +454,16 @@ def private_party(case_name: str) -> str:
     return sides[0]
 
 
+_CORP_WORDS = {"ltd", "limited", "pvt", "private", "co", "company", "inc", "corp", "corporation", "llp", "and", "the", "m/s"}
+
+
+def title_query_name(party: str, words: int = 2) -> str:
+    """The distinctive opening of a party name for IndianKanoon's title: search ('Ssangyong Engineering & Construction
+    Co. Ltd' -> 'Ssangyong Engineering'). Corporate suffixes and '&' are dropped: a '&' makes the title query return nothing."""
+    tokens = [t for t in re.sub(r"[^\w\s]", " ", party or "").split() if t.lower() not in _CORP_WORDS]
+    return " ".join(tokens[:words])
+
+
 def plan_queries(case_name: str, reporter: Optional[str], year: Optional[int] = None, court: Optional[str] = None,
                  sections: Optional[List[str]] = None) -> Dict[str, Optional[str]]:
     """The three waterfall queries as human-readable strings (for the analysis JSON)."""
@@ -506,7 +516,11 @@ def retrieve_canonical(
         hits = parse_results(search(q))
         hits = [h for h in hits if accept(h)] if accept else hits
         if year:  # several judgments in one case (a 2009 judgment and a 2012 order between the same parties)
-            hits = sorted(hits, key=lambda h: decision_rank(h["title"], year))
+            # the judgment itself first: reporting-lag rank, then the one from the cited forum (a primary judgment beats
+            # a lower-court order between the same parties)
+            cited_forum = forum_kind(court)
+            hits = sorted(hits, key=lambda h: (decision_rank(h["title"], year),
+                                               0 if (not cited_forum or forum_kind(h.get("docsource")) == cited_forum) else 1))
         return hits
 
     queries: List[str] = []
@@ -534,6 +548,15 @@ def retrieve_canonical(
             hits = attempt(q2)
             if hits:
                 return _result(q2, True, hits, "PARTY_NAMES")
+        tname = title_query_name(private_party(case_name))
+        if api and tname:  # Tier 2c: the judgment's own title, where plain queries are drowned by orders that cite it
+            q2c = f'title: "{tname}"'
+            doctype = ik_doctype(court)
+            q2c += f" doctypes: {doctype}" if doctype else ""
+            q2c += f" fromdate:1-1-{year - 5} todate:31-12-{year}" if year else ""
+            hits = attempt(q2c)
+            if hits:
+                return _result(q2c, True, hits, "PARTY_YEAR_FORUM")
         if year or court or sections:  # Tier 3
             q3 = f'site:indiankanoon.org "{private_party(case_name)}"'
             q3 += f' "{sections[0]}"' if sections else ""
