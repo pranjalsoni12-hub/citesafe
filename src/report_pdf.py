@@ -15,8 +15,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
-from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, Image, KeepTogether, PageTemplate, Paragraph, Spacer,
-                                Table, TableStyle)
+from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, HRFlowable, Image, KeepTogether, PageTemplate, Paragraph,
+                                Spacer, Table, TableStyle)
 
 LOGO = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
 INK, MUTED, RULE = colors.HexColor("#0F0E0D"), colors.HexColor("#5C554E"), colors.HexColor("#D6D3D1")
@@ -238,27 +238,61 @@ def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
     return t
 
 
+ACCENT = {  # thin left rule per status: emerald verified, amber misquoted / unverified, rose fabricated
+    "VERIFIED_GOOD_LAW": colors.HexColor("#10B981"), "AUTHENTIC_RECORD": colors.HexColor("#10B981"),
+    "EXISTENCE_CONFIRMED": colors.HexColor("#10B981"), "MISQUOTED_JUDGMENT": colors.HexColor("#F59E0B"),
+    "UNVERIFIED_REFERENCE": colors.HexColor("#F59E0B"), "FABRICATED_PRECEDENT": colors.HexColor("#E11D48"),
+}
+ACCURACY = {  # label, text, fill (paraphrased is a neutral slate: a secondary badge, not a status colour)
+    "verbatim": ("Verbatim", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
+    "paraphrased": ("Paraphrased", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
+    "distorted": ("Distorted", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
+}
+
+
+def _pill(text: str, fg, bg, width_mm: float = 50) -> Table:
+    t = Table([[Paragraph(f'<font color="{fg.hexval()}" size="7"><b>{text}</b></font>',
+                          _style("pill", fontSize=7, leading=9, alignment=TA_CENTER))]], colWidths=[width_mm * mm])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), bg), ("TOPPADDING", (0, 0), (-1, -1), 2.5),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5), ("LEFTPADDING", (0, 0), (-1, -1), 2),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 2)]))
+    return t
+
+
 def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] = None) -> KeepTogether:
     label, fg, bg = VERDICT[v["verdict"]]
+    accent = ACCENT.get(v["verdict"], RULE)
     num = v.get("serial_no") or i
-    head = Paragraph(f'{num}. {_t(v.get("title") or v.get("case_name") or v.get("citation"))} '
-                     f'<font color="{fg.hexval()}" size="9">[{label}]</font>', S["h3"])
-    sub = Paragraph(_t(v.get("citation")), S["small"])
-    body: List[Any] = [head, sub, Spacer(1, 3)]
+    # header: title + citation on the left; status pill with the Quotation Accuracy pill directly under it, top right
+    pills: List[List[Any]] = [[_pill(label, fg, bg)]]
+    accuracy = ACCURACY.get(((v.get("evidence") or {}).get("quotation_accuracy") or ""))
+    if accuracy:
+        pills.append([_pill(f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2])])
+    right = Table(pills, colWidths=[50 * mm])
+    right.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    head = Table([[[Paragraph(f'{num}. {_t(v.get("title") or v.get("case_name") or v.get("citation"))}', S["h3"]),
+                    Paragraph(_t(v.get("citation")), S["small"])], right]], colWidths=[124 * mm, 50 * mm])
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
+                              ("LEFTPADDING", (0, 0), (0, -1), 7), ("RIGHTPADDING", (1, 0), (1, -1), 0),
+                              ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    body: List[Any] = [head, Spacer(1, 4)]
     if v["verdict"] == "MISQUOTED_JUDGMENT":
-        t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"]), Paragraph("ACTUAL JUDICIAL HOLDING", S["label"])],
+        t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"]), Paragraph("ACTUAL RATIO DECIDENDI", S["label"])],
                    [Paragraph(f'&ldquo;{_t(v.get("claim"))}&rdquo;', S["cell"]),
                     Paragraph(_t(v.get("actual_holding") or v.get("reason")), S["cell"])]],
                   colWidths=[87 * mm, 87 * mm])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, -1), bg), ("BOX", (0, 0), (-1, -1), 0.5, RULE),
-                               ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
+                               ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 7),
                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
         body.append(t)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
                               "Do not cite it until you have the judgment in hand.", S["cell"])]],
                   colWidths=[174 * mm])
-        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), bg), ("TOPPADDING", (0, 0), (-1, -1), 5),
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), bg), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 7), ("TOPPADDING", (0, 0), (-1, -1), 5),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
         body.append(t)
     elif v["verdict"] == "EXISTENCE_CONFIRMED":
@@ -275,7 +309,8 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         for e in embedded:
             body.append(Paragraph(f"&bull; {_t(e.get('cited_as'))} &mdash; {_t(e.get('citation'))} "
                                   f"(p. {_t(e.get('page_number'))}; {_t(e.get('role'))})", S["small"]))
-    body.append(Spacer(1, 9))
+    body.append(Spacer(1, 6))
+    body.append(HRFlowable(width="100%", thickness=0.3, color=RULE, spaceAfter=7))
     return KeepTogether(body)
 
 

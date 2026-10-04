@@ -508,7 +508,7 @@ def test_pdf_report_is_a_court_style_index(env):
     text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(r.content)).pages)
     for needle in ("Citation Verification Report", "Table of Authorities", "Lalita Kumari", "Maneka Gandhi",
                    "Fabricated Precedent", "Misquoted Judgment", "Verified Good Law", "CLAIMED IN BRIEF",
-                   "ACTUAL JUDICIAL HOLDING", "Registration under Section 154", "CiteSafe Verification Seal",
+                   "ACTUAL RATIO DECIDENDI", "Registration under Section 154", "CiteSafe Verification Seal",
                    "IndianKanoon", "Attestation", "not assessed", "/100", "Total citations checked: 3 of 3"):
         assert needle in text, needle
     links = [a["/A"]["/URI"] for p in PdfReader(io.BytesIO(r.content)).pages for a in (p.get("/Annots") or [])

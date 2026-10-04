@@ -46,7 +46,7 @@ class Web:
 
 class LLM:
     def __init__(self, supported=True):
-        self.j, self.calls, self.models = {"holding_supported": supported, "confidence": 0.9, "notes": "n"}, 0, self
+        self.j, self.calls, self.models = {"holding_supported": supported, "confidence": 0.9, "notes": "n", "actual_holding": "The judgment holds x."}, 0, self
 
     def generate_content(self, **kw):
         self.calls += 1
@@ -312,7 +312,7 @@ class Prompts:
 
     def generate_content(self, **kw):
         self.prompts.append(kw["contents"])
-        return type("R", (), {"text": json.dumps({"holding_supported": self.supported, "confidence": 0.9, "notes": "n"})})()
+        return type("R", (), {"text": json.dumps({"holding_supported": self.supported, "confidence": 0.9, "notes": "n", "actual_holding": "The judgment holds x."})})()
 
 
 JUDGMENT = ("The jurisdiction of the court under Section 34 is limited. The court must act fairly and reasonably "

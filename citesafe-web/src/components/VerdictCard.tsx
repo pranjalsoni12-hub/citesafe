@@ -30,7 +30,25 @@ export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
   );
 }
 
+const ACCURACY = {
+  verbatim: { label: "Verbatim", cls: "badge-green" },
+  paraphrased: { label: "Paraphrased", cls: "border-slate-300 bg-slate-100 text-slate-700" },
+  distorted: { label: "Distorted", cls: "badge-amber" },
+} as const;
+
+/** Secondary badge under the status: how faithfully quoted text matches the judgment. Nothing when nothing was quoted. */
+export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
+  const a = accuracy && accuracy in ACCURACY ? ACCURACY[accuracy as keyof typeof ACCURACY] : null;
+  if (!a) return null;
+  return (
+    <span className={cn("inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium", a.cls)}>
+      Quotation Accuracy: {a.label}
+    </span>
+  );
+}
+
 export interface CardData {
+  evidence?: { quotation_accuracy?: string | null } | null;
   verdict: VerdictKind;
   serial_no?: number | null;
   match_note?: string | null;
@@ -130,7 +148,10 @@ export function VerdictCard({
           {v.serial_no ? <span className="mr-2 text-sm font-normal text-stone-500">Sr. No. {v.serial_no}</span> : null}
           {v.citation}
         </h3>
-        <VerdictBadge verdict={v.verdict} />
+        <div className="flex flex-col items-end gap-1.5">
+          <VerdictBadge verdict={v.verdict} />
+          <QuotationBadge accuracy={v.evidence?.quotation_accuracy} />
+        </div>
       </div>
       {v.match_note && (
         <p className="mt-2 inline-block rounded-md bg-[#FEF3C7] px-2.5 py-1 text-xs font-medium text-[#B45309]">
@@ -158,8 +179,8 @@ export function VerdictCard({
             <p className="mt-1 text-sm italic">“{v.claim}”</p>
           </div>
           <div className="bg-white p-4 sm:border-l sm:border-stone-200">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Actual Judicial Holding</p>
-            <p className="mt-1 text-sm">{v.actual_holding ?? "The judgment does not support the claim."}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Actual Ratio Decidendi</p>
+            <p className="mt-1 text-sm">{v.actual_holding || v.reason}</p>
             {v.url && <SourceLink url={v.url} />}
           </div>
         </div>
@@ -171,7 +192,7 @@ export function VerdictCard({
         </p>
       )}
 
-      {v.verdict !== "FABRICATED_PRECEDENT" && <Reason text={v.reason} />}
+      {v.verdict !== "FABRICATED_PRECEDENT" && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && <Reason text={v.reason} />}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
       {v.verdict === "AUTHENTIC_RECORD" && v.url && <SourceLink url={v.url} label="View the official record" />}
       {v.verdict === "UNVERIFIED_REFERENCE" && v.url && <SourceLink url={v.url} label="View the source it was found on" />}
