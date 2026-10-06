@@ -327,3 +327,8 @@ CREATE TABLE IF NOT EXISTS inquiries (
 ## Phase 24: Case name first, ranked sources, audit wording
 - Cards (web + PDF): line 1 = case name (bold), line 2 = "Sr. No. N • citation". "Attestation" is retired: the PDF section is "Automated Verification Audit" and every page footer carries the liability disclaimer (`report_pdf.DISCLAIMER`).
 - `fallback.external_sources`: four queries (open, tier-1 sites, tier-2 sites, "judgment"), accept case pages or commentary that carries the party words AND the citation (never a page titled for another case), rank Taxmann > SCC Online > LiveLaw > Bar & Bench > CaseMine > vLex > Manupatra > others, show up to 4 (one per publisher first).
+
+## Phase 25: List-formatted briefs
+- `extractor._holding`: a numbered/lettered/bulleted item (or table row) citing ONE authority gives that authority the whole item as its proposition (dash, colon and `;` never truncate it; a leading title+citation is dropped). An item citing several authorities is split like prose. A title-only claim in a `;`-run falls back to the sentence's lead-in only if that asserts something. The previous-sentence borrow never takes a sentence that holds another citation. `_MAX_HOLDING` = 900.
+- `extractor.content_words` / `MIN_CONTENT_WORDS`: what is left of a claim after party pairs, citations, lead-ins ("this position is supported by the following authorities") are removed. `verifier.tests_proposition` treats fewer than 4 such words as a title (bare reference, Reference Only), whatever spelling of the party names the claim uses.
+- `compilation._parse_flat`: when a citation repeats, the occurrence that says most (content words) supplies the claim; all locations stay listed.

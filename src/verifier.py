@@ -16,6 +16,7 @@ from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
 from src import evidence
 from src.acronyms import expand_name, normalise_abbreviations
+from src.extractor import MIN_CONTENT_WORDS, content_words
 from src.retriever import title_year, split_parties
 from src.types import RawCitation, RetrievalResult, VerificationResult
 
@@ -135,7 +136,11 @@ def tests_proposition(citation: RawCitation) -> bool:
             rest = rest.replace(piece, " ")
     rest = re.sub(r"\([^)]*\)|\[[^\]]*\]|[\d.,;:/()\-]+", " ", rest)  # citations, years, page refs
     words = [w for w in _LEAD_INS.sub(" ", rest).split() if len(w) > 2]
-    return len(words) >= MIN_PROPOSITION_WORDS
+    if len(words) < MIN_PROPOSITION_WORDS:
+        return False
+    # a party title spelled differently from the extracted case name ("Chairman & MD, NTPC Ltd. v. Reshmi Constructions, Builders
+    # & Contractors") is still only a title: nothing is asserted about the case
+    return len(content_words(claim, citation.get("case_name") or "", citation.get("reporter") or "")) >= MIN_CONTENT_WORDS
 
 
 def unvouched_result(citation: RawCitation, retrieval: RetrievalResult) -> Optional[VerificationResult]:

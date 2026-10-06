@@ -71,7 +71,6 @@ _ABBREV = re.compile(
 _INITIAL = re.compile(r"\b[A-Z]\.")
 _BOUNDARY = re.compile(r"[.;!?]\s+|\n\s*\n")
 _SENT_END = re.compile(r"[.;!?](?=\s|$)|\n\s*\n")
-_MAX_HOLDING = 600
 
 
 def _collapse(s: str) -> str:
@@ -217,21 +216,82 @@ def _clean_holding(s: str) -> str:
     return _collapse(s).strip(" ,;:")
 
 
-def _holding(text: str, masked: str, cs: int, ce: int, name: str) -> str:
+_MAX_HOLDING = 900
+_LIST_MARK = re.compile(r"^[ \t]*(?:\(?\d{1,3}[.)]|\([a-zA-Z]{1,4}\)|[ivxIVX]{1,5}[.)]|[a-zA-Z][.)]|[\u2022\u25aa\u25e6\u25cf*\-\u2013\u2014])[ \t]+")
+_LEAD_SEP = re.compile(r"^[\s,;:\-\u2013\u2014|]+")
+_STRONG_BOUNDARY = re.compile(r"[.!?]\s+|\n\s*\n")
+_STRONG_END = re.compile(r"[.!?](?=\s|$)|\n\s*\n")
+MIN_CONTENT_WORDS = 4
+_GLUE = {"the", "and", "for", "see", "also", "dated", "vide", "cf", "per", "ibid", "supra", "infra", "para", "paras", "paragraph"}
+
+
+_BOILERPLATE = re.compile(   # lead-ins that introduce a list of authorities but assert nothing about any of them
+    r"\b(?:this|the)\s+(?:position|principle|proposition|view|submission)\s+is\s+(?:supported|borne\s+out|fortified|reinforced)\s+by\b"
+    r"|\bthe\s+following\s+(?:authorities|decisions|judgments|precedents|cases)\b"
+    r"|\bsee\s+(?:also\s+)?(?:the\s+)?(?:consolidated\s+)?table\b[^:)]*|\bfull\s+case-?law\s+analysis\b|\bat\s+part\s+[ivx]+\s+below\b", re.I)
+
+
+def content_words(claim: str, name: str = "", reporter: str = "") -> List[str]:
+    """The words of a claim that are NOT a case title or citation: party pairs, citations, brackets, years and lead-ins removed.
+    A claim left with fewer than MIN_CONTENT_WORDS of them asserts nothing: it is only a title."""
+    t = claim or ""
+    for piece in (name, reporter):
+        if piece:
+            t = t.replace(piece, " ")
+    for st, en, _ in reversed(_find_matches(t)):
+        t = t[:st] + " " + t[en:]
+    t = _PAIR_RE.sub(" ", t)
+    t = _BOILERPLATE.sub(" ", t)
+    t = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", t)
+    t = re.sub(r"[\d.,;:/()\-\u2013\u2014|]+", " ", t)
+    return [w for w in t.split() if len(w) > 2 and w.lower() not in _GLUE]
+
+
+def _holding(text: str, masked: str, cs: int, ce: int, name: str, spans: Optional[List[Tuple[int, int, str]]] = None) -> str:
+    spans = spans or []
+    # 1. a numbered / lettered / bulleted item (or a table row): the proposition is the WHOLE item, never cut at a dash, colon or semicolon
+    ls = text.rfind("\n", 0, cs) + 1
+    le = text.find("\n", ce)
+    le = len(text) if le < 0 else le
+    line = text[ls:le]
+    mark = _LIST_MARK.match(line)
+    one_citation = sum(1 for st, _, _ in spans if ls <= st < le) <= 1   # an item citing several authorities is split by ';' like prose
+    if (mark or "|" in line) and one_citation:
+        body_start = ls + (mark.end() if mark else 0)
+        before = _collapse(text[body_start:cs]).strip(" ,;:|-\u2013\u2014")
+        after = _LEAD_SEP.sub("", text[ce:le])
+        heading = len(before.split()) <= 20 and not _BOUNDARY.search(masked[body_start:cs].strip())
+        if "|" in line:   # a table row: the assertion is in the cells that are not just a title/citation
+            cells = [c for c in (x.strip() for x in line.split("|")) if c]
+            keep = [c for c in cells if len(content_words(c, name)) >= MIN_CONTENT_WORDS]
+            claim = _clean_holding(" ".join(keep)) if keep else ""
+        else:
+            claim = _clean_holding(after if heading else text[body_start:le])
+        if len(claim) >= 12:
+            return claim[:_MAX_HOLDING].rstrip()
+    # 2. the sentence around the citation
     bounds = [m.end() for m in _BOUNDARY.finditer(masked[:cs])]
     sstart = bounds[-1] if bounds else 0
     m = _SENT_END.search(masked, ce)
     send = m.end() if m else len(text)
-    sentence = text[sstart:cs] + text[ce:send]
-    cleaned = _clean_holding(sentence)
+    cleaned = _clean_holding(text[sstart:cs] + text[ce:send])
+    if len(content_words(cleaned, name)) < MIN_CONTENT_WORDS:
+        # a title-only claim: the citation is one of a ';'-separated run (A, cite; B, cite; and C, cite), so take the whole
+        # sentence of the run (strong boundaries only), lead-in and trailing assertion included
+        sb = [m2.end() for m2 in _STRONG_BOUNDARY.finditer(masked[:cs])]
+        ss = sb[-1] if sb else 0
+        lead = text[ss:cs]
+        for st, en, _ in sorted([sp for sp in spans if ss <= sp[0] < cs], reverse=True):   # the other authorities of the run are not this one's claim
+            lead = lead[:st - ss] + " " + lead[en - ss:]
+        lead = _clean_holding(_PAIR_RE.sub(" ", lead))
+        if len(content_words(lead, name)) >= MIN_CONTENT_WORDS:
+            cleaned = lead
     content = cleaned.replace(name, "") if name else cleaned
     if len(content.strip(" ,.;:()")) < 40 and bounds:
         pstart = bounds[-2] if len(bounds) >= 2 else 0
-        prev = _collapse(text[pstart:sstart])
-        cleaned = f"{prev} {cleaned}".strip()
-    if len(cleaned) > _MAX_HOLDING:
-        cleaned = cleaned[:_MAX_HOLDING].rstrip()
-    return cleaned
+        if not any(pstart <= st < sstart for st, _, _ in spans):   # never borrow a sentence that holds another citation
+            cleaned = f"{_collapse(text[pstart:sstart])} {cleaned}".strip()
+    return cleaned[:_MAX_HOLDING].rstrip()
 
 
 def extract_citations(text: str) -> List[RawCitation]:
@@ -259,7 +319,7 @@ def extract_with_offsets(text: str) -> List[Tuple[RawCitation, int, int]]:
             reporter=raw,
             year=_year(raw),
             court=_infer_court(kind, raw),
-            claimed_holding=_holding(text, masked, s, e, name),
+            claimed_holding=_holding(text, masked, s, e, name, matches),
         ), s, e))
         prev_end, prev_name = e, name
     return out

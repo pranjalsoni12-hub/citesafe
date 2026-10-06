@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.context import context_name
 from src.documents import Document, pages_from_text
 from src.doctype import pleading_markers
-from src.extractor import (_BOUNDARY, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations,
+from src.extractor import (_BOUNDARY, content_words, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations,
                            scrub_noise, sanitize_case_name, _PARTY)
 from src.retriever import split_parties
 from src.types import RawCitation
@@ -506,8 +506,9 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
                     pages[i].append(_page_of(s_, spans))
                 if not cites[i]["case_name"] and c["case_name"]:
                     cites[i] = RawCitation(**{**cites[i], "case_name": c["case_name"]})  # type: ignore[typeddict-item]
-                if not cites[i]["claimed_holding"] and c["claimed_holding"]:
-                    cites[i] = RawCitation(**{**cites[i], "claimed_holding": c["claimed_holding"]})  # type: ignore[typeddict-item]
+                old, new = cites[i]["claimed_holding"], c["claimed_holding"]
+                if len(content_words(new, cites[i]["case_name"])) > len(content_words(old, cites[i]["case_name"])):
+                    cites[i] = RawCitation(**{**cites[i], "claimed_holding": new})   # type: ignore[typeddict-item]  # the occurrence that says most wins
                 continue
             by_key[key] = len(cites)
             cites.append(c)

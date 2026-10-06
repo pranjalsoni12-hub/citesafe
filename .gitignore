@@ -32,3 +32,7 @@ venv/
 .env.local
 node_modules/
 __pycache__/
+
+# Client documents and generated reports must never be published
+*.docx
+CiteSafe-Report-*.pdf
