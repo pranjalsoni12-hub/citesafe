@@ -262,3 +262,35 @@ def test_a_fabricated_card_names_the_brief_pinpoint_and_the_failure_reason():
     fab = _card(verdict="FABRICATED_PRECEDENT", reason="No matching judgment found on IndianKanoon (searched 4 ways).", evidence={})
     text = " ".join(_text(_run([fab])).split())
     assert "Mentioned in brief: Para 8, Line 11" in text and "No matching judgment found on IndianKanoon" in text
+
+
+def test_indiankanoons_compact_dlt_header_still_yields_the_typo_suggestion():
+    """Live Classic Motors: IK prints 'Equivalent citations: ..., 65(1997)DLT166, ...' with no spaces."""
+    from src.retriever import citation_in_text
+    text = "Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996\n\nEquivalent citations: 1997IAD(DELHI)190, 1(1997)CLT65, 65(1997)DLT166, 1997(40)DRJ462\n" + "x. " * 1000
+    assert citation_in_text("65 (1999) DLT 166", text) is False and citation_in_text("65 (1997) DLT 166", text) is True
+    assert registry_citation(["65 (1999) DLT 166"], text) == ("65 (1997) DLT 166", False)
+
+
+def test_a_sibling_order_does_not_hide_the_reported_judgment_and_its_typo(tmp_path):
+    """Live Classic Motors: the date-windowed search returned an arbitration order of the same parties (no header citations);
+    the reported suit judgment (header: 65(1997)DLT166) only surfaces without the window."""
+    from src import db
+    from src.graph import Deps, _retrieve_one
+    sibling = "M/S. Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996\n\nJUDGMENT\n" + "This is a petition under Section 20. " * 120
+    reported = ("Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996\n\nEquivalent citations: 1997IAD(DELHI)190, 65(1997)DLT166\n\nJUDGMENT\n"
+                + "The suit is for a declaration. " * 120)
+    hit = lambda i, t: {"href": f"https://indiankanoon.org/doc/{i}/", "title": t, "body": ""}  # noqa: E731
+
+    def search(q):
+        if "fromdate" in q:
+            return [hit(892437, "M/S. Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996")]
+        return [hit(1073965, "Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996"), hit(892437, "M/S. Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996")]
+
+    db.init_db(tmp_path / "s.db")
+    d = Deps(search_fn=search, client=None, db_path=tmp_path / "s.db", doc_fn=lambda u: {"892437": sibling, "1073965": reported}[u.rstrip("/").rsplit("/", 1)[-1]])
+    c = RawCitation(id="c1", raw_text="65 (1999) DLT 166", case_name="Classic Motors Ltd. v. Maruti Udyog Ltd.", reporter="65 (1999) DLT 166",
+                    year=1999, court="Delhi High Court", claimed_holding="four-factor test", serial_no=1)
+    kind, r, _ = _retrieve_one(c, d)
+    assert kind == "retrieval" and r["canonical_url"].endswith("/1073965/") and r["citation_confirmed"] is False
+    assert registry_citation(["65 (1999) DLT 166"], r["snippet"]) == ("65 (1997) DLT 166", False)

@@ -38,7 +38,7 @@ _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("ITR", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*ITR\s+\d+(?:\s*\([A-Za-z]+\))?")),
     ("CTR", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*CTR\s+\d+(?:\s*\([A-Za-z]+\))?")),
     ("TAXMAN", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*taxmann\.com\s*\d+(?:\s*\([A-Za-z]+\))?|\b\d+\s+Taxman\s+\d+", re.I)),
-    ("DLT", re.compile(r"\b\d{4}\s*\(\d+\)\s*DLT\s+\d+|\(\d{4}\)\s*\d+\s*DLT\s+\d+|\b\d{1,3}\s*\(\d{4}\)\s*DLT\s+\d+")),
+    ("DLT", re.compile(r"\b\d{4}\s*\(\d+\)\s*DLT\s*\d+|\(\d{4}\)\s*\d+\s*DLT\s*\d+|\b\d{1,3}\s*\(\d{4}\)\s*DLT\s*\d+")),
     ("COMPCAS", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*Comp\.?\s*Cas\.?\s+\d+(?:\s*\([A-Za-z]+\))?")),
     ("MANU", re.compile(r"\bMANU\s*/\s*[A-Z]{2,5}\s*/\s*\d{3,6}\s*/\s*\d{4}")),  # Manupatra vendor id
     ("SCC", re.compile(r"\(\d{4}\)\s*\d+\s*SCC(?:\s*\([A-Za-z]+\))?\s+\d+")),

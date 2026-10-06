@@ -427,7 +427,7 @@ def citation_in_text(reporter: Optional[str], text: Optional[str], head_chars: i
     if any(re.sub(r"[^a-z0-9]", "", v.lower()) in head for v in variants):
         return True
     families = {_reporter_family(v) for v in variants} - {""}
-    if any(re.search(rf"\b{fam}\b", raw_head) for fam in families):
+    if any(re.search(rf"\b{fam}(?![A-Za-z])", raw_head) for fam in families):   # IK prints 'DLT166' with no space
         return False
     return None
 

@@ -302,6 +302,32 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
                     r = {**r, "canonical_url": alt["url"], "canonical_title": alt["title"], "docsource": alt.get("docsource")}
                     text, confirmed = alt_text, alt_confirmed
                     break
+        if confirmed is None and r.get("match_basis") != "CITATION" and citation_variants(c["reporter"]):
+            # Found by party names, and this document's header says nothing about the cited reporter: a sibling order of the
+            # same parties may be the reported judgment (Classic Motors: an arbitration order vs the suit judgment).
+            # Prefer an alternative whose header lists the citation, or a near-miss of it (a typo to suggest).
+            best = None
+            pool = list(r.get("alternatives") or [])
+            try:   # the date-windowed search can miss the reported judgment: ask once more by party names alone
+                more = _retriever.parse_results((deps.search_fn or _retriever.default_search)(_retriever.build_relaxed_query(name))) if name else []
+            except Exception:
+                more = []
+            seen = {x["url"].rstrip("/") for x in pool} | {r["canonical_url"].rstrip("/")}
+            pool += [h for h in more if h["url"].rstrip("/") not in seen and accept(h)]
+            for alt in pool[:5]:
+                try:
+                    alt_text = fetch(alt["url"])
+                except Exception:
+                    continue
+                alt_confirmed = citation_in_text(c["reporter"], alt_text) if alt_text else None
+                near = alt_confirmed is False and registry_citation(citation_variants(c["reporter"]), alt_text) is not None
+                if alt_confirmed is True or near:
+                    best = (alt, alt_text, alt_confirmed)
+                    if alt_confirmed is True:
+                        break
+            if best:
+                alt, text, confirmed = best
+                r = {**r, "canonical_url": alt["url"], "canonical_title": alt["title"], "docsource": alt.get("docsource")}
         r = {**r, "snippet": text, "citation_confirmed": confirmed}
     return "retrieval", r, r["relaxed"]
 
@@ -369,7 +395,7 @@ def registry_citation(brief_cites: List[str], text: Optional[str], head_chars: i
     own = {norm(b) for b in brief_cites}
     found = None
     for hit, _, _ in extract_with_offsets(text[:head_chars]):
-        raw = hit["raw_text"]
+        raw = re.sub(r"(?<=\d)(?=\()|(?<=\))(?=[A-Za-z])|(?<=[A-Za-z])(?=\d)", " ", hit["raw_text"])   # '65(1997)DLT166' -> '65 (1997) DLT 166'
         if norm(raw) in own:
             found = found or (raw, True)
         elif any(near_citations(raw, b) for b in brief_cites):
