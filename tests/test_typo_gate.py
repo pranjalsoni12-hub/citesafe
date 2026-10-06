@@ -206,3 +206,43 @@ def test_a_legacy_run_locks_the_pdf_and_both_actions_resolve_it(env):
                                                       "claim": "Liberty includes travel.", "run_id": rid, "citation_id": "c1"}).json()
     assert ok["status"] == "resolved" and ok["summary"]["pending"] == 0 and ok["summary"]["score"] is not None
     assert c.get(f"/api/runs/{rid}/pdf", headers=h).status_code == 200
+
+
+# ---------- Citation Corrected During Audit ----------
+
+CORRECTED = {"kind": "corrected", "original_citation": "(1985) 1 SCC 248", "locations": ["Para 2, Line 4"],
+             "verified_citation": "(1978) 1 SCC 248", "court": "Supreme Court of India"}
+ACCEPT = {"case_name": "Maneka Gandhi v. Union of India", "reporter": "(1978) 1 SCC 248", "claim": "Liberty includes travel.", "citation_id": "c1"}
+
+
+def test_accepting_a_suggestion_records_the_original_citation_from_the_stored_card(env):
+    c, state = env
+    h = login(c, ALICE)
+    rid = _seed(state, ALICE)
+    r = c.post("/api/vet-citation", headers=h, json={**ACCEPT, "run_id": rid, "original_citation": "forged", "discrepancy": {"kind": "corrected"}}).json()
+    assert r["data"]["discrepancy"] == CORRECTED and r["data"]["original_citation"] == "(1985) 1 SCC 248"
+    assert r["summary"]["pending"] == 0 and r["summary"]["score"] is not None          # a resolved card, not a pending one
+    stored = next(v for v in c.get(f"/api/history/{rid}", headers=h).json()["verdicts"] if v["id"] == "c1")
+    assert stored["discrepancy"] == CORRECTED and stored["original_citation"] == "(1985) 1 SCC 248"
+
+
+def test_a_later_ordinary_recheck_keeps_the_corrected_notice(env):
+    c, state = env
+    h = login(c, ALICE)
+    rid = _seed(state, ALICE)
+    c.post("/api/vet-citation", headers=h, json={**ACCEPT, "run_id": rid})
+    again = c.post("/api/vet-citation", headers=h, json={**ACCEPT, "run_id": rid}).json()
+    assert again["data"]["discrepancy"] == CORRECTED
+    other = c.post("/api/vet-citation", headers=h, json={**ACCEPT, "reporter": "(1980) 1 SCC 1", "run_id": rid}).json()
+    assert not (other["data"].get("discrepancy") or {}).get("kind") == "corrected"     # a different citation is a different audit
+
+
+def test_other_paths_never_claim_a_correction(env):
+    c, state = env
+    h = login(c, ALICE)
+    rid = _seed(state, ALICE)
+    lalita = c.post("/api/vet-citation", headers=h, json={"case_name": "Lalita Kumari v. Govt. of U.P.", "reporter": "(2014) 2 SCC 1",
+                                                          "claim": "x", "run_id": rid, "citation_id": "c2"}).json()
+    assert not lalita["data"].get("discrepancy") and not lalita["data"].get("original_citation")
+    kept = c.post("/api/vet-citation", headers=h, json={**ACCEPT, "reporter": "(1985) 1 SCC 248", "run_id": rid, "strict_original": True}).json()
+    assert kept["data"]["discrepancy"]["kind"] == "declined" and not kept["data"].get("original_citation")

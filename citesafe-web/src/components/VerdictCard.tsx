@@ -191,12 +191,15 @@ function SourceLink({ url, label }: { url: string; label?: string }) {
 }
 
 /** Reasons can run long: show two lines, expand on demand. */
-function Reason({ text }: { text: string }) {
+function Reason({ text, label }: { text: string; label?: string }) {
   const [open, setOpen] = useState(false);
   const long = text.length > 160;
   return (
     <div className="mt-2 text-sm text-stone-700">
-      <p className={cn(long && !open && "line-clamp-2")}>{text}</p>
+      <p className={cn(long && !open && "line-clamp-2")}>
+        {label && <span className="font-medium text-ink">{label} </span>}
+        {text}
+      </p>
       {long && (
         <button type="button" onClick={() => setOpen((o) => !o)} className="mt-1 text-xs font-medium underline">
           {open ? "Show less" : "Show more"}
@@ -244,6 +247,24 @@ function DiscrepancyNotice({
           CiteSafe verified the authority using the authentic record ({d.valid.citation}). Please correct the typo in your
           brief before filing.
         </p>
+      </div>
+    );
+  }
+  if (d.kind === "corrected") {
+    return (
+      <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
+        <p className="font-semibold">Citation Corrected During Audit:</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <li>
+            Originally cited in brief as: {d.original_citation}
+            {d.locations.length ? ` at ${d.locations.join(" | ")}` : ""}.
+          </li>
+          <li>
+            Verified against authentic court record: {d.verified_citation}
+            {d.court ? ` (${d.court})` : ""}.
+          </li>
+        </ul>
+        <p className="mt-1.5">Please update this citation in your brief prior to court filing.</p>
       </div>
     );
   }
@@ -430,11 +451,22 @@ export function VerdictCard({
 
       {v.verdict === "VERIFIED_GOOD_LAW" && (
         <p className="mt-2 text-sm">
-          <span className="font-medium">Claimed:</span> {v.claim}
+          <span className="font-medium">Claimed in brief:</span> {v.claim}
         </p>
       )}
 
-      {v.verdict !== "FABRICATED_PRECEDENT" && !pending && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && <Reason text={v.reason} />}
+      {v.verdict !== "FABRICATED_PRECEDENT" && !pending && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && (
+        <Reason
+          text={v.reason}
+          label={
+            v.verdict === "VERIFIED_GOOD_LAW"
+              ? v.evidence?.quotation_accuracy === "reference_only"
+                ? "Note:"
+                : "Court Held:"
+              : undefined
+          }
+        />
+      )}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
       {corroborationOf(v) && <MentionedIn c={corroborationOf(v)!} />}
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && v.url && !corroborationOf(v) && (

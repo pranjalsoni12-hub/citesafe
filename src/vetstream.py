@@ -79,6 +79,8 @@ def discrepancy_block(result: VerificationResult, variants: Optional[List[Dict]]
         valid, typos = d["valid"], d["typos"]
         return {"kind": "internal", "valid": {"citation": valid, "locations": where(valid)},
                 "typos": [{"citation": t, "locations": where(t)} for t in typos]}
+    if d["kind"] == "corrected":   # already in its final shape (built by the API from the stored card)
+        return d
     if d["kind"] == "declined":   # counsel kept the original citation; the registry match stays on record as context
         return {"kind": "declined", "cited": d["cited"], "court_records": d.get("court_records"), "court": d.get("court"),
                 "locations": where(d["cited"])}

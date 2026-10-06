@@ -319,6 +319,17 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
     if charged:
         await run_in_threadpool(userdb.add_units_charged, body.run_id, user.email, charged, db_path)
     summary = None
+    if run is not None and old:
+        flat = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower())  # noqa: E731
+        od = old.get("discrepancy") or {}
+        if runs.is_pending(old) and not body.strict_original and verdict["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+            # the advocate accepted the court record's citation: keep a trace so the brief gets corrected before filing
+            # (built from the STORED card, never from the request)
+            verdict["original_citation"] = od.get("cited")
+            verdict["discrepancy"] = {"kind": "corrected", "original_citation": od.get("cited"), "locations": od.get("locations") or [],
+                                      "verified_citation": verdict["citation"], "court": od.get("court")}
+        elif od.get("kind") == "corrected" and not verdict.get("discrepancy") and flat(verdict["citation"]) == flat(od.get("verified_citation")):
+            verdict["original_citation"], verdict["discrepancy"] = old.get("original_citation"), od   # an ordinary recheck keeps it
     if run is not None:
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
             verdict["brief_location"] = old["brief_location"]

@@ -22,6 +22,13 @@ export type Discrepancy =
       typos: { citation: string; locations: string[] }[];
     }
   | {
+      kind: "corrected"; // counsel accepted the court record's citation
+      original_citation: string;
+      locations: string[];
+      verified_citation: string;
+      court: string | null;
+    }
+  | {
       kind: "declined"; // counsel kept the original citation
       cited: string;
       court_records: string | null;
@@ -41,6 +48,8 @@ export type Discrepancy =
 
 export interface Verdict {
   id: string;
+  /** The citation as typed in the brief, when counsel accepted the court record's version. */
+  original_citation?: string | null;
   /** Internal Discrepancy (a typo elsewhere in the brief) or a Potential Citation Typo awaiting the advocate. */
   discrepancy?: Discrepancy | null;
   serial_no?: number | null;

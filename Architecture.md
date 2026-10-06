@@ -357,3 +357,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - `is_pending` (server `vetstream`, web `lib/score.ts`): `UNVERIFIED_REFERENCE` + `discrepancy.kind == "external"`. Resolving a card replaces its verdict, so older saved runs (no `action`) are covered too.
 - `/api/health` returns `commit` (`RAILWAY_GIT_COMMIT_SHA`, 7 chars); the web footer (`BuildStamp`) shows "web <VERCEL_GIT_COMMIT_SHA> · api <commit>" and turns amber when they differ (a frontend and API deployed from different commits: the old frontend scores a typo card at half weight and offers an export the new API refuses with 409).
 - Export button: disabled, greyed, tooltip "Resolve pending citation typos to unlock export"; Keep Original surfaces every failure on the card.
+
+## Phase 30: Corrected-citation trail and paired labels
+- `api.vet_one`: accepting a pending external typo stamps the new Verified/Misquoted verdict with `original_citation` and `discrepancy = {kind: corrected, original_citation, locations, verified_citation, court}`, all from the stored card; an ordinary recheck of the same citation keeps it. It is never pending and never changes the score.
+- Web and PDF banner "Citation Corrected During Audit"; Verified cards read "Claimed in brief:" then "Court Held:" ("Note:" when reference-only).

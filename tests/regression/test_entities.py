@@ -326,3 +326,19 @@ def test_no_internal_notice_for_a_semi_verified_or_fabricated_entity(monkeypatch
                           "(2009) 1 SCC 267": ("verdict", _verdict("UNVERIFIED_REFERENCE", None, None), {})})
     _, v, _ = vet_entity(_c(), ["(2009) 1 SCC 269", "(2009) 1 SCC 267"], None)
     assert not v.get("discrepancy")
+
+
+def test_the_pdf_prints_the_corrected_citation_notice_and_pairs_the_labels():
+    d = {"kind": "corrected", "original_citation": "65 (1999) DLT 166", "locations": ["Para 2, Line 4"],
+         "verified_citation": "65 (1997) DLT 166", "court": "Delhi High Court"}
+    good = _card(citation="65 (1997) DLT 166", case_name="Classic Motors Ltd. v. Maruti Udyog Ltd.", discrepancy=d, original_citation="65 (1999) DLT 166")
+    semi = _card(id="c2", serial_no=2, verdict="UNVERIFIED_REFERENCE", evidence={}, reason="Seen on a legal digest.")
+    ref = _card(id="c3", serial_no=3, evidence={"quotation_accuracy": "reference_only"}, reason="Citation confirmed. The brief quotes no holding.")
+    text = " ".join(_text(_run([good, semi, ref])).split())
+    assert "Citation Corrected During Audit" in text
+    assert "Originally cited in brief as: 65 (1999) DLT 166 at Para 2, Line 4." in text
+    assert "Verified against authentic court record: 65 (1997) DLT 166 (Delhi High Court)." in text
+    assert "Please update this citation in your brief prior to court filing." in text
+    assert text.count("Court Held:") == 1 and text.count("Note: Citation confirmed") == 1       # Verified states what the court held; reference-only says so honestly
+    assert "Finding: Seen on a legal digest." in text and "Finding: The judgment says so" not in text
+    assert text.count("Claimed in brief:") >= 2

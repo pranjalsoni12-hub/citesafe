@@ -363,7 +363,9 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
     else:
         body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["narr"]))
-        body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["narr"]))
+        held = ("Note:" if (v.get("evidence") or {}).get("quotation_accuracy") == "reference_only" else "Court Held:") \
+            if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
+        body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     cor = _corroboration(v)
     if cor:
         meta = ", ".join(x for x in (cor.get("court"), cor.get("decision_date")) if x)
@@ -421,6 +423,13 @@ def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
         out.append(Paragraph(f"&bull; Also cited as {_t(v['citation'])}{_t(_at(v.get('locations') or []))}.", S["cell"]))
         out.append(Paragraph(f"CiteSafe verified the authority using the authentic record ({_t(v['citation'])}). "
                              "Please correct the typo in your brief before filing.", S["narr"]))
+    elif d.get("kind") == "corrected":
+        court = f" ({_t(d['court'])})" if d.get("court") else ""
+        where = f" at {_t(' | '.join(d['locations']))}" if d.get("locations") else ""
+        out.append(Paragraph("<b>Citation Corrected During Audit:</b>", S["cell"]))
+        out.append(Paragraph(f"&bull; Originally cited in brief as: {_t(d['original_citation'])}{where}.", S["cell"]))
+        out.append(Paragraph(f"&bull; Verified against authentic court record: {_t(d['verified_citation'])}{court}.", S["cell"]))
+        out.append(Paragraph("Please update this citation in your brief prior to court filing.", S["narr"]))
     elif d.get("kind") == "declined":   # a pending external typo never reaches a report (build_pdf refuses it)
         court = f" ({_t(d['court'])})" if d.get("court") else ""
         out.append(Paragraph(f"<b>Counsel kept the original citation</b> ({_t(d['cited'])}). Court records locate this case as "
