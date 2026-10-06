@@ -304,6 +304,7 @@ def _merge_parallel(triples: List[Tuple[RawCitation, int, int]], text: str) -> L
 
 
 _PARA_NO = re.compile(r"^\s*[\(\[]?(\d{1,3})\s*[.)\]]")
+_NUMBERED_LINE = re.compile(r"(?m)^[ \t]*(\d{1,3})\.[ \t]+(?=\S)")
 _BLANK = re.compile(r"\n[ \t]*\n+")
 
 
@@ -321,11 +322,11 @@ def _location(text: str, spans: List[Tuple[int, int, int]], offset: int, numbere
     before = [m for m in seps if m.end() <= rel]
     para_start = before[-1].end() if before else 0
     para = len(before) + 1 if seps else None
-    if numbered:
-        m = _PARA_NO.match(page_text[para_start:rel + 1])
-        if m:
-            para = int(m.group(1))
     base = para_start if seps else 0
+    if numbered:   # a court order prints its own paragraph numbers ("15. In the case of..."): the last one before the citation
+        marks = list(_NUMBERED_LINE.finditer(page_text[:rel]))
+        if marks:
+            para, base = int(marks[-1].group(1)), marks[-1].start()
     line = page_text[base:rel].count("\n") + 1
     return {"page": page if len(spans) > 1 else None, "para": para, "line": line}
 

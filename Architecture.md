@@ -319,3 +319,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 ## Phase 22: Web-named Kanoon documents
 - `fallback.resolve_kanoon_doc`: when the IK waterfall and the citing-document pivot find nothing, Serper (`site:indiankanoon.org "<distinctive name>" "<citation>"`, then `"<A>" vs "<B>"`) names up to 3 candidate documents; each is fetched directly via the IK API and accepted only if its own text shows the cited case (title names both parties, decided not after the cited year, header forum fits, header does not list the reporter with another number). Accepted -> normal proposition audit and a permanent KANOON alias (citation -> doc id, re-validated on read).
 - PDF: legend pills coloured per status; cards sorted by Sr. No.; `location_text` normalises every stored location form.
+
+## Phase 23: Semi-Verified card layout
+- Card face: "Mentioned in: <citing case> (<court>, <date>)", "Location: Para N" (the order's own printed paragraph), "Context", and "Read Judgment Excerpt on IndianKanoon (Para N)". The link uses a real `#p_N` element when the document has several, else a text-fragment anchor on the citation (IK pages held in one block have only `p_1`).
+- "Also found in other legal sources (X)": publisher + linked title only (`fallback.external_sources`, recognised publishers, title must carry every distinctive party word). Advisory footer at the bottom of every Semi-Verified card and PDF entry.

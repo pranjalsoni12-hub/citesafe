@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, ChevronDown, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
-import type { Corroboration, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Corroboration, ExternalSource, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
 
 const ICON = {
@@ -24,6 +24,65 @@ export function corroborationOf(v: { verdict: VerdictKind; evidence?: { corrobor
 export function cleanLocation(s: string) {
   const body = s.replace(/^\s*(?:\[Brief:\s*|Mentioned\s+in\w*\s*:?\s*)|\]\s*$/g, "").replace(/[\s|]+$/, "").trim();
   return body ? `Mentioned in: ${body}` : "";
+}
+
+export const SEMI_CAUTION =
+  "Found across multiple legal databases and judicial orders. As the full standalone judgment transcript could not be directly retrieved from public court records, verify the exact ratio before final submission.";
+
+/** The primary judicial reference, shown on the card face: which order cites the authority, where, and how. */
+function MentionedIn({ c }: { c: Corroboration }) {
+  const meta = [c.court, c.decision_date].filter(Boolean).join(", ");
+  return (
+    <div className="mt-3 space-y-1.5 rounded-lg bg-stone-50 p-3 text-sm leading-relaxed">
+      <p>
+        <span className="font-medium">Mentioned in:</span> {c.order_title}
+        {meta ? ` (${meta})` : ""}
+      </p>
+      {c.para ? (
+        <p>
+          <span className="font-medium">Location:</span> Para {c.para}
+        </p>
+      ) : null}
+      {c.quote ? (
+        <p>
+          <span className="font-medium">Context:</span> <span className="italic">“{c.quote}”</span>
+        </p>
+      ) : null}
+      <SourceLink url={c.link ?? c.url} label={`Read Judgment Excerpt on IndianKanoon${c.para ? ` (Para ${c.para})` : ""}`} />
+    </div>
+  );
+}
+
+function AlsoFoundIn({ sources }: { sources: ExternalSource[] }) {
+  const [open, setOpen] = useState(false);
+  if (!sources.length) return null;
+  return (
+    <div className="mt-3 text-sm">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1 font-medium text-stone-700 hover:underline"
+      >
+        Also found in other legal sources ({sources.length})
+        <ChevronDown size={14} aria-hidden className={cn("transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <ul className="mt-2 space-y-2">
+          {sources.map((s) => (
+            <li key={s.url} className="flex items-start gap-2">
+              <span className="mt-0.5 shrink-0 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                {s.publisher}
+              </span>
+              <a href={s.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-start gap-1 underline underline-offset-2">
+                {s.title || s.domain} <ExternalLink size={13} className="mt-1 shrink-0" aria-hidden />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_locations"> }) {
@@ -93,6 +152,7 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 export interface CardData {
   brief_location?: string | null;
   brief_locations?: string[];
+  sources?: ExternalSource[];
   evidence?: { quotation_accuracy?: string | null; corroboration?: Corroboration | null } | null;
   verdict: VerdictKind;
   serial_no?: number | null;
@@ -242,20 +302,15 @@ export function VerdictCard({
 
       {v.verdict !== "FABRICATED_PRECEDENT" && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && <Reason text={v.reason} />}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
-      {corroborationOf(v) && (
-        <p className="mt-3 rounded-lg bg-stone-50 p-3 text-sm leading-relaxed">
-          <span className="font-medium">Corroborated in:</span>{" "}
-          {[corroborationOf(v)!.court, corroborationOf(v)!.para ? `Para ${corroborationOf(v)!.para}` : "", corroborationOf(v)!.line ? `Line ${corroborationOf(v)!.line}` : ""].filter(Boolean).join(", ")}
-          {corroborationOf(v)!.quote ? <>: <span className="italic">“{corroborationOf(v)!.quote}”</span></> : null}
-          <SourceLink url={corroborationOf(v)!.url} label="View the citing order on IndianKanoon" />
-        </p>
-      )}
+      {corroborationOf(v) && <MentionedIn c={corroborationOf(v)!} />}
       {v.verdict === "UNVERIFIED_REFERENCE" && v.url && !corroborationOf(v) && (
         <p className="mt-3 text-sm">
           <span className="font-medium">Seen only on:</span> {v.court || "a web source"}
           <SourceLink url={v.url} label="View the source" />
         </p>
       )}
+
+      {v.verdict === "UNVERIFIED_REFERENCE" && <AlsoFoundIn sources={v.sources ?? []} />}
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 
@@ -271,6 +326,9 @@ export function VerdictCard({
           }
           onVerify={onRecheck}
         />
+      )}
+      {v.verdict === "UNVERIFIED_REFERENCE" && (
+        <p className="mt-4 border-t border-stone-200 pt-3 text-xs italic leading-relaxed text-stone-600">{SEMI_CAUTION}</p>
       )}
     </article>
   );

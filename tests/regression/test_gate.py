@@ -55,7 +55,7 @@ def test_the_reported_case_a_tribunal_titled_hit_is_unverified_and_the_model_is_
     kind, v, _ = vet_citation(sunbeam(), d)
     assert kind == "verdict" and v["status"] == "UNVERIFIED_REFERENCE" and llm.calls == 0
     assert v["canonical_title"] == "CIT v. Sunbeam Auto Ltd."                        # the brief's name, not the tribunal's
-    assert "suggests it is a genuine reported decision" in v["discrepancy_notes"]
+    assert "Referred to in" in v["discrepancy_notes"]
 
 
 def test_an_indiankanoon_hit_with_no_forum_but_a_tribunal_header_is_stopped_at_the_gate(tmp_path):

@@ -26,6 +26,8 @@ export interface Verdict {
   brief_location?: string | null;
   /** Every place the authority is mentioned ('Mentioned in: Page 1, Para 2, Line 4'), first one first. */
   brief_locations?: string[];
+  /** Semi-Verified only: other recognised legal sources that carry the case. */
+  sources?: ExternalSource[];
   /** Why this status was given: what kind of evidence, and which forums were compared. */
   evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "distorted" | "reference_only" | null; corroboration?: Corroboration | null };
   verdict: VerdictKind;
@@ -173,11 +175,21 @@ export interface Insights {
   source: "mem0" | "history" | "none";
 }
 
+/** A recognised legal database or tax publisher that also carries a case. */
+export interface ExternalSource {
+  publisher: string;
+  domain: string;
+  title: string;
+  url: string;
+}
+
 /** A court or tribunal order on IndianKanoon that cites an authority whose own judgment could not be found. */
 export interface Corroboration {
   court: string | null;
   order_title: string;
+  decision_date?: string | null;
   url: string;
+  link?: string;
   para: number | null;
   line: number | null;
   quote: string | null;

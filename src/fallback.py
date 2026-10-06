@@ -19,7 +19,7 @@ from src.verifier import title_matches, year_plausible
 SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in OR site:scconline.com"
 NAKED_SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in"
 _UNVERIFIED_TAIL = evidence.UNVERIFIED_TAIL
-OFFICIAL_NOTE = ("Found on an official court record or trusted legal reporter." + _UNVERIFIED_TAIL)
+OFFICIAL_NOTE = "Found on an official court record or trusted legal reporter." + _UNVERIFIED_TAIL
 UNVERIFIED_NOTE = "This citation was found on the web." + _UNVERIFIED_TAIL
 
 
@@ -28,8 +28,7 @@ def unverified_note(url: str, page_title: str = "") -> str:
     if classify(url) == "KANOON":
         return evidence.kanoon_lead_note(page_title)
     host = domain_of(url)
-    return (f"This citation appears on {host or 'a web page'}, which is not an official court record, so it is a lead "
-            "rather than a confirmation." + _UNVERIFIED_TAIL)
+    return f"Seen on {host or 'a web page'}, which is not an official court record." + _UNVERIFIED_TAIL
 
 _OFFICIAL = ("sci.gov.in", "nic.in", "ecourts.gov.in", "gov.in")           # court portals
 _TRUSTED = ("livelaw.in", "scconline.com", "barandbench.com", "verdictum.in", "indiankanoon.org")  # reporters/digests
@@ -201,6 +200,71 @@ def resolve_kanoon_doc(case_name: str, reporter: Optional[str], year: Optional[i
         if len(tried) >= MAX_DOC_CANDIDATES * 2:
             break
     return None
+
+
+PUBLISHERS = {   # domain -> display name: recognised legal databases and tax publishers only
+    "taxmann.com": "Taxmann", "casemine.com": "CaseMine", "scconline.com": "SCC Online", "livelaw.in": "LiveLaw",
+    "barandbench.com": "Bar & Bench", "courtkutchehry.com": "CourtKutchehry", "vlex.in": "vLex", "manupatra.com": "Manupatra",
+    "verdictum.in": "Verdictum", "taxtmi.com": "TaxTMI", "taxsutra.com": "Taxsutra", "taxscan.in": "Taxscan", "itatonline.org": "ITAT Online", "taxguru.in": "TaxGuru",
+}
+MAX_SOURCES = 3
+
+
+def publisher_of(url: str) -> Optional[str]:
+    host = domain_of(url)
+    return next((name for dom, name in PUBLISHERS.items() if host == dom or host.endswith("." + dom)), None)
+
+
+_SHORT_CITE = re.compile(r"\b(\d{1,4})\s+([A-Za-z][A-Za-z.&]*(?:\s+[A-Z][A-Za-z.]*)?)\s+(\d{1,5})\b")
+
+
+def short_citation(reporter: Optional[str]) -> str:
+    """'(2011) 332 ITR 167 (Del)' -> '332 ITR 167': the core a publisher prints, without the year bracket or court suffix."""
+    cite = (citation_variants(reporter) or [""])[0]
+    m = _SHORT_CITE.search(cite)
+    return f"{m.group(1)} {m.group(2).strip()} {m.group(3)}" if m else cite
+
+
+def _norm_words(text: str) -> set:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _distinctive(name: str) -> List[str]:
+    """Every significant word of the private party's name ('Sunbeam Auto' -> sunbeam, auto): a source must carry all of them."""
+    return [w for w in re.findall(r"[a-z0-9]+", name.lower()) if len(w) > 2 and w not in {"the", "and", "ltd", "limited", "pvt", "private", "co"}]
+
+
+def external_sources(case_name: str, reporter: Optional[str], web_search: Callable[[str], List[Dict]]) -> List[Dict]:
+    """Up to three recognised legal databases / tax publishers that carry this case, for the 'Also found in' list. A page counts
+    only if its title or snippet names the case (both parties, or the citation string). One unrestricted web query; SearchUnavailable
+    propagates (the caller simply shows no list)."""
+    from src.retriever import private_party, strip_corporate
+    cite = short_citation(reporter)
+    if not cite and not case_name:
+        return []
+    name = strip_corporate(private_party(case_name)) if case_name else ""
+    queries = [" ".join(x for x in (f'"{name}"' if name else "", f'"{cite}"' if cite else "") if x)]
+    if name and cite:
+        queries.append(f'"{name}" {cite} judgment')
+    out: List[Dict] = []
+    seen: set = set()
+    for q in queries:
+        for r in web_search(q) or []:
+            url = r.get("href") or r.get("url") or ""
+            pub = publisher_of(url)
+            if not pub or url in seen:
+                continue
+            title = clean_title(r.get("title") or "")   # no case-name fallback: a title like "Order" must not pass for the case
+            blob = f"{r.get('title') or ''} {r.get('body') or r.get('snippet') or ''}"
+            names_case = bool(case_name) and title_matches(case_name, title) and all(t in _norm_words(title) for t in _distinctive(name))
+            has_cite = bool(cite) and bool(_citation_regex(cite).search(blob))
+            if not names_case and not (has_cite and not case_name):   # a page about ANOTHER case that merely cites it is not a source for this one
+                continue
+            seen.add(url)
+            out.append({"publisher": pub, "domain": domain_of(url), "title": title or (r.get("title") or "").strip(), "url": url})
+            if len(out) >= MAX_SOURCES:
+                return out
+    return out
 
 
 def resolve(case_name: str, reporter: Optional[str], year: Optional[int],

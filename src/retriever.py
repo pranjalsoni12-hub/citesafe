@@ -305,6 +305,21 @@ _DOC_URL_RE = re.compile(r"^https://indiankanoon\.org/doc/(\d+)/?$")
 DOC_HEAD_CHARS, DOC_TAIL_CHARS = 4_000_000, 1_000_000
 
 
+_RAW_HTML: Dict[str, str] = {}   # the last few fetched documents' HTML (bounded), so an anchor needs no second API call
+
+
+def paragraph_anchor(url: Optional[str], citation_pattern: "re.Pattern[str]") -> Optional[str]:
+    """'#p_15': the id of the paragraph element in which the citation sits, only when the document really is split into
+    several p_N elements (a judgment held in one block has just p_1, and a link to it would go nowhere)."""
+    m = _DOC_URL_RE.match(url or "")
+    raw = _RAW_HTML.get(f"https://api.indiankanoon.org/doc/{m.group(1)}/") if m else None
+    if not raw or len(set(re.findall(r'id="p_(\d+)"', raw))) < 3:
+        return None
+    hit = citation_pattern.search(raw)
+    ids = re.findall(r'id="(p_\d+)"', raw[:hit.start()]) if hit else []
+    return f"#{ids[-1]}" if ids else None
+
+
 def fetch_doc_text(url: Optional[str]) -> Optional[str]:
     """Plain text of an IndianKanoon judgment via the API doc endpoint.
 
@@ -327,6 +342,10 @@ def fetch_doc_text(url: Optional[str]) -> Optional[str]:
             return None
         raise
     raw = data.get("doc") if isinstance(data, dict) else None
+    if isinstance(raw, str):
+        _RAW_HTML[doc_url] = raw
+        while len(_RAW_HTML) > 8:
+            _RAW_HTML.pop(next(iter(_RAW_HTML)))
     text = html_to_text(raw) if isinstance(raw, str) else ""
     if not text:
         return None

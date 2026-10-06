@@ -356,7 +356,7 @@ def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
         return "unresolved", "error"
 
 
-def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
+def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
     """Whole pipeline for ONE citation: ('verdict', VerificationResult, retrieval) or
     ('unresolved', reason, None). `fresh` skips the in-memory verdict cache (a human asked to re-verify).
     Never raises."""
@@ -386,6 +386,19 @@ def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[st
         return kind, payload, None
     except Exception:
         return "unresolved", "error", None
+
+
+def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
+    """_vet_citation, plus: a Semi-Verified Record lists the recognised legal databases that also carry the case."""
+    kind, payload, retrieval = _vet_citation(c, deps, fresh=fresh)
+    if kind == "verdict" and payload["status"] == "UNVERIFIED_REFERENCE" and not payload.get("sources"):
+        ws = _web_search(deps)
+        if ws is not None:
+            try:
+                payload = {**payload, "sources": fallback.external_sources(c["case_name"], c["reporter"], ws)}
+            except Exception:   # an outage or a bad page only means no list
+                pass
+    return kind, payload, retrieval
 
 
 def build_graph(deps: Deps):

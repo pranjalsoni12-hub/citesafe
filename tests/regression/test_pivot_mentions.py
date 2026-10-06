@@ -132,7 +132,7 @@ def test_the_pdf_lists_every_location_inline_and_labels_the_judicial_mention():
            "verdicts": [_verdict()], "unresolved": [], "summary": {"score": 50, "good": 0, "misquoted": 0, "fabricated": 0, "unverified": 1}, "mode": "full"}
     text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(build_pdf(run))).pages).split())
     assert "Mentioned in: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2" in text
-    assert "Semi-Verified Record" in text and "Corroborated in: Income Tax Appellate Tribunal - Kolkata, Para 1, Line 1" in text
+    assert "Semi-Verified Record" in text and "Mentioned in: Puspa Devi (Income Tax Appellate Tribunal - Kolkata)" in text and "Location: Para 1" in text
     assert "[Brief" not in text
 
 

@@ -33,6 +33,7 @@ class VerificationResult(TypedDict):
     court: Optional[str]  # source court/forum of the retrieved judgment (IndianKanoon docsource), if known
     match_basis: Optional[Literal["CITATION", "PARTY_NAMES", "PARTY_YEAR_FORUM"]]  # which search attempt found it
     citation_confirmed: Optional[bool]  # the cited string appears in the judgment's text (None = not checked)
+    sources: Optional[list]  # recognised legal databases / tax publishers that also carry the case (Semi-Verified only)
     corroboration: Optional[dict]  # a court/tribunal order that cites the authority when the judgment itself was not found
     quotation_accuracy: Optional[str]  # "verbatim" | "paraphrased" | "distorted" for quoted text; None when nothing was quoted
 

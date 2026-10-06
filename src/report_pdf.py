@@ -49,6 +49,9 @@ def location_text(v: Dict[str, Any]) -> str:
     return "Mentioned in: " + " | ".join(parts) if parts else ""
 
 
+SEMI_CAUTION = ("Found across multiple legal databases and judicial orders. As the full standalone judgment transcript could not be "
+                "directly retrieved from public court records, verify the exact ratio before final submission.")
+
 ATTESTATION = (
     "CiteSafe checked each authority listed here against the text of the judgment retrieved from IndianKanoon "
     "(indiankanoon.org) at the time stated above. A citation found on no source (IndianKanoon, court portals or legal "
@@ -337,16 +340,29 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["narr"]))
     cor = _corroboration(v)
     if cor:
-        where = ", ".join([x for x in (cor.get("court"), f"Para {cor['para']}" if cor.get("para") else "",
-                                      f"Line {cor['line']}" if cor.get("line") else "") if x])
-        quote = f': &ldquo;{_t(cor["quote"])}&rdquo;' if cor.get("quote") else ""
-        link = (f' <link href="{escape(cor["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>View citing order</u></link>'
-                if cor.get("url") else "")
-        body.append(Paragraph(f'<b>Corroborated in:</b> {_t(where)}{quote}{link}', S["narr"]))
+        meta = ", ".join(x for x in (cor.get("court"), cor.get("decision_date")) if x)
+        para = cor.get("para")
+        body.append(Paragraph(f'<b>Mentioned in:</b> {_t(cor.get("order_title") or "an order")}' + (f" ({_t(meta)})" if meta else ""), S["cell"]))
+        if para:
+            body.append(Paragraph(f"<b>Location:</b> Para {para}", S["cell"]))
+        if cor.get("quote"):
+            body.append(Paragraph(f'<b>Context:</b> &ldquo;{_t(cor["quote"])}&rdquo;', S["narr"]))
+        if cor.get("url"):
+            label = "Read Judgment Excerpt on IndianKanoon" + (f" (Para {para})" if para else "")
+            body.append(Paragraph(f'<link href="{escape(cor.get("link") or cor["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>{label}</u></link>', S["narr"]))
     elif v["verdict"] == "UNVERIFIED_REFERENCE" and v.get("url"):
         host = _t(v.get("court") or "a web source")
         body.append(Paragraph(f'<b>Seen only on:</b> {host} <link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#0F0E0D">'
                               f'<u>View source</u></link>', S["narr"]))
+    if v["verdict"] == "UNVERIFIED_REFERENCE":
+        srcs = v.get("sources") or []
+        if srcs:
+            body.append(Paragraph(f"<b>Also found in other legal sources ({len(srcs)})</b>", S["cell"]))
+            for x in srcs:
+                body.append(Paragraph(f'&bull; <b>{_t(x.get("publisher"))}</b> &mdash; <link href="{escape(x.get("url") or "", {chr(34): "&quot;"})}" '
+                                      f'color="#0F0E0D"><u>{_t(x.get("title") or x.get("domain"))}</u></link>', S["cell"]))
+            body.append(Spacer(1, 6))
+        body.append(Paragraph(f"<i>{_t(SEMI_CAUTION)}</i>", S["small"]))
     if v.get("match_note"):
         body.append(Paragraph(f'<font color="#B45309"><i>{_t(v["match_note"])}</i></font>', S["cell"]))
     if embedded:
@@ -364,7 +380,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
 LEGEND_VERDICTS = [
     ("Verified Good Law", "Primary judgment retrieved from official records; asserted legal test or proposition accurately "
                           "reflects the court's holding."),
-    ("Semi-Verified Record", "Standalone judgment unindexed, but authority is corroborated and quoted within reported "
+    ("Semi-Verified Record", "Standalone judgment unindexed, but the authority is cited within reported "
                              "High Court / Supreme Court decisions."),
     ("Misquoted Judgment", "Precedent exists, but the asserted proposition or holding directly contradicts, reverses, or "
                            "misrepresents the court's ratio."),

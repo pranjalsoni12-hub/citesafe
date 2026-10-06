@@ -80,6 +80,7 @@ def verdict_dict(citation: RawCitation, result: VerificationResult, location=Non
         "match_note": match_note(result["status"], citation["reporter"], result.get("citation_confirmed"),
                                  result.get("match_basis")),
         **_where(location),
+        "sources": result.get("sources") or [],
         "evidence": evidence_block(_CLASS[result["status"]], basis=result.get("match_basis"), cited_court=citation["court"],
                                    hit_forum=result.get("court"), source=result.get("canonical_url"),
                                    from_cache=result.get("source") == "CACHE", quotation_accuracy=result.get("quotation_accuracy"),
