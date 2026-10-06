@@ -8,7 +8,7 @@ import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
 import type { Authorities, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
 import { ScoreGauge } from "./ScoreGauge";
-import { JUDICIAL_MENTION, VerdictCard, corroborationOf } from "./VerdictCard";
+import { VerdictCard } from "./VerdictCard";
 
 const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } };
 
@@ -49,13 +49,11 @@ export function VerificationResults({
   mode?: RunMode;
 }) {
   const counts = countVerdicts(verdicts.filter((v) => v.verdict !== "EXISTENCE_CONFIRMED"));
-  const unverifiedAll = verdicts.filter((v) => v.verdict === "UNVERIFIED_REFERENCE");
-  const mentionOnly = unverifiedAll.length > 0 && unverifiedAll.every((v) => corroborationOf(v));
+  // declining safety; Semi-Verified only when there is one; Fabricated always shown (0 is proof worth showing)
   const counters: { kind: VerdictKind; n: number }[] = [
     { kind: "VERIFIED_GOOD_LAW", n: counts.verified },
-    ...(counts.authentic ? [{ kind: "AUTHENTIC_RECORD" as const, n: counts.authentic }] : []),
-    { kind: "MISQUOTED_JUDGMENT", n: counts.misquoted },
     ...(counts.unverified ? [{ kind: "UNVERIFIED_REFERENCE" as const, n: counts.unverified }] : []),
+    { kind: "MISQUOTED_JUDGMENT", n: counts.misquoted },
     { kind: "FABRICATED_PRECEDENT", n: counts.fabricated },
   ];
   const ordered = finished
@@ -123,12 +121,12 @@ export function VerificationResults({
                   Export Verified PDF Report
                 </button>
               )}
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
                 {counters.map(({ kind, n }) => (
                   <div key={kind} className={cn("rounded-xl p-3 text-center", VERDICT_STYLE[kind].bg)}>
                     <p className={cn("font-serif text-2xl", VERDICT_STYLE[kind].text)}>{n}</p>
                     <p className={cn("text-[11px] font-semibold leading-tight", VERDICT_STYLE[kind].text)}>
-                      {kind === "UNVERIFIED_REFERENCE" && mentionOnly ? JUDICIAL_MENTION : VERDICT_META[kind].label}
+                      {VERDICT_META[kind].label}
                     </p>
                   </div>
                 ))}

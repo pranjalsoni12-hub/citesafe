@@ -4,8 +4,7 @@ CitationStatus = Literal[
     "VERIFIED_GOOD_LAW",
     "MISQUOTED_JUDGMENT",
     "FABRICATED_PRECEDENT",
-    "AUTHENTIC_RECORD",       # found on an official court portal / trusted reporter, not on IndianKanoon
-    "UNVERIFIED_REFERENCE",   # found only on non-official web commentary
+    "UNVERIFIED_REFERENCE",   # shown as "Semi-Verified Record": real, but its text was not read (court order cites it, official record or web page)
 ]
 
 

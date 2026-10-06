@@ -24,7 +24,6 @@ from src.verifier import citation_year, tests_proposition, unvouched_result, tit
 
 SCORE_WEIGHTS = {
     "VERIFIED_GOOD_LAW": 1.0,
-    "AUTHENTIC_RECORD": 1.0,
     "UNVERIFIED_REFERENCE": 0.5,
     "MISQUOTED_JUDGMENT": 0.25,
     "FABRICATED_PRECEDENT": 0.0,
@@ -131,11 +130,9 @@ def _doc_id(url: Optional[str]) -> Optional[str]:
 
 
 def _unindexed_result(c: RawCitation, kind: str, info: dict, source: str = "LIVE_SCRAPE") -> VerificationResult:
-    """AUTHENTIC_RECORD / UNVERIFIED_REFERENCE: the case was found, but not as a judgment text we can read."""
-    authentic = kind in ("AUTHENTIC", "authentic")
+    """Semi-Verified Record (UNVERIFIED_REFERENCE): the case was found, but not as a judgment text we can read."""
     return VerificationResult(
-        citation_id=c["id"], status="AUTHENTIC_RECORD" if authentic else "UNVERIFIED_REFERENCE",
-        confidence=0.9 if authentic else 0.5, canonical_title=info.get("title") or c["case_name"] or None,
+        citation_id=c["id"], status="UNVERIFIED_REFERENCE", confidence=0.5, canonical_title=info.get("title") or c["case_name"] or None,
         canonical_url=info.get("source_url"), retrieved_text=None, discrepancy_notes=info.get("note"),
         evidence_quote=None, actual_holding=None, source=source, court=info.get("domain"),
         match_basis=None, citation_confirmed=None, corroboration=info.get("corroboration"))
@@ -232,7 +229,7 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
         if not r["found"] and lead and (lead["kind"] == "AUTHENTIC" or not mention):
             return "verdict", _unindexed_result(c, lead["kind"], {
                 "title": lead["title"], "source_url": lead["source_url"], "domain": fallback.domain_of(lead["source_url"] or ""),
-                "note": fallback.AUTHENTIC_NOTE if lead["kind"] == "AUTHENTIC"
+                "note": fallback.OFFICIAL_NOTE if lead["kind"] == "AUTHENTIC"
                 else fallback.unverified_note(lead["source_url"] or "")}, source="CACHE"), False
         if not r["found"] and (c["reporter"] or name):
             if ws is not None:  # self-healing: court portals and legal digests, before anyone says Fabricated
@@ -340,7 +337,7 @@ def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
                                   "status": "UNVERIFIED_REFERENCE", "note": gated["discrepancy_notes"]}
             return "exists", payload
         if kind == "verdict":
-            if payload["status"] in ("AUTHENTIC_RECORD", "UNVERIFIED_REFERENCE"):
+            if payload["status"] == "UNVERIFIED_REFERENCE":
                 return "exists", {"found": True, "canonical_url": payload["canonical_url"],
                                   "canonical_title": payload["canonical_title"], "match_basis": None,
                                   "citation_confirmed": None, "docsource": payload["court"],

@@ -12,11 +12,8 @@ const ICON = {
   MISQUOTED_JUDGMENT: TriangleAlert,
   FABRICATED_PRECEDENT: OctagonAlert,
   EXISTENCE_CONFIRMED: Check,
-  AUTHENTIC_RECORD: Check,
   UNVERIFIED_REFERENCE: TriangleAlert,
 };
-
-export const JUDICIAL_MENTION = "Judicial Mention / Semi-Verified Record";
 
 /** An amber reference backed by a court or tribunal order that cites it is shown as a Judicial Mention. */
 export function corroborationOf(v: { verdict: VerdictKind; evidence?: { corroboration?: Corroboration | null } | null }) {
@@ -61,7 +58,7 @@ function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_location
   );
 }
 
-export function VerdictBadge({ verdict, label }: { verdict: VerdictKind; label?: string }) {
+export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
   const Icon = ICON[verdict];
   return (
     <span
@@ -70,7 +67,7 @@ export function VerdictBadge({ verdict, label }: { verdict: VerdictKind; label?:
         VERDICT_STYLE[verdict].badge,
       )}
     >
-      <Icon size={13} strokeWidth={3} aria-hidden /> {label ?? VERDICT_META[verdict].label}
+      <Icon size={13} strokeWidth={3} aria-hidden /> {VERDICT_META[verdict].label}
     </span>
   );
 }
@@ -108,6 +105,7 @@ export interface CardData {
   actual_holding: string | null;
   reason: string;
   url: string | null;
+  court?: string | null;
 }
 
 function SourceLink({ url, label }: { url: string; label?: string }) {
@@ -197,7 +195,7 @@ export function VerdictCard({
           {v.citation}
         </h3>
         <div className="flex flex-col items-end gap-1.5">
-          <VerdictBadge verdict={v.verdict} label={corroborationOf(v) ? JUDICIAL_MENTION : undefined} />
+          <VerdictBadge verdict={v.verdict} />
           <QuotationBadge accuracy={v.evidence?.quotation_accuracy} />
         </div>
       </div>
@@ -244,7 +242,6 @@ export function VerdictCard({
 
       {v.verdict !== "FABRICATED_PRECEDENT" && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && <Reason text={v.reason} />}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
-      {v.verdict === "AUTHENTIC_RECORD" && v.url && <SourceLink url={v.url} label="View the official record" />}
       {corroborationOf(v) && (
         <p className="mt-3 rounded-lg bg-stone-50 p-3 text-sm leading-relaxed">
           <span className="font-medium">Corroborated in:</span>{" "}
@@ -253,18 +250,23 @@ export function VerdictCard({
           <SourceLink url={corroborationOf(v)!.url} label="View the citing order on IndianKanoon" />
         </p>
       )}
-      {v.verdict === "UNVERIFIED_REFERENCE" && v.url && !corroborationOf(v) && <SourceLink url={v.url} label="View the source it was found on" />}
+      {v.verdict === "UNVERIFIED_REFERENCE" && v.url && !corroborationOf(v) && (
+        <p className="mt-3 text-sm">
+          <span className="font-medium">Seen only on:</span> {v.court || "a web source"}
+          <SourceLink url={v.url} label="View the source" />
+        </p>
+      )}
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 
-      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "AUTHENTIC_RECORD" && v.verdict !== "EXISTENCE_CONFIRMED" && (
+      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "EXISTENCE_CONFIRMED" && (
         <RecheckPanel
           initial={{ case_name: v.case_name ?? "", reporter: v.reporter ?? "", claim: v.claim }}
           prompt={
             v.verdict === "FABRICATED_PRECEDENT"
               ? "Nothing matched. If the case name or citation has a typo, correct it and verify again."
               : v.verdict === "UNVERIFIED_REFERENCE"
-                ? "Only non-official sources mention this. Correct the case name or citation if there is a typo, then verify again."
+                ? "The judgment text was not read. Correct the case name or citation if there is a typo, then verify again."
                 : "Check that the case, citation and claim below are what your brief actually says, fix any slip, and verify again."
           }
           onVerify={onRecheck}

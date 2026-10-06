@@ -2,7 +2,7 @@
 before anyone calls it Fabricated.
 
 Order: a domain-restricted web search; an indiankanoon.org/doc/<id>/ link -> the full judgment (verified as
-normal); an official portal or trusted reporter -> re-query IndianKanoon by clean title -> else AUTHENTIC_RECORD
+normal); an official portal or trusted reporter -> re-query IndianKanoon by clean title -> else a Semi-Verified Record
 with the source link; any other site -> UNVERIFIED_REFERENCE. A result only counts if it names the cited parties
 and carries the citation string or year, so an unrelated page can never make a made-up case look real.
 """
@@ -18,9 +18,8 @@ from src.verifier import title_matches
 
 SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in OR site:scconline.com"
 NAKED_SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in"
-AUTHENTIC_NOTE = ("Authentic judicial authority verified in court records/digests; full transcript unindexed on "
-                  "Kanoon for automated line-by-line quote check.")
 _UNVERIFIED_TAIL = evidence.UNVERIFIED_TAIL
+OFFICIAL_NOTE = ("Found on an official court record or trusted legal reporter." + _UNVERIFIED_TAIL)
 UNVERIFIED_NOTE = "This citation was found on the web." + _UNVERIFIED_TAIL
 
 
@@ -149,7 +148,7 @@ def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
             web_search: Callable[[str], List[Dict]],
             kanoon_title_search: Callable[[str], List[Dict]],
             accept: Optional[Callable[[Dict], bool]] = None) -> Optional[Tuple[str, Dict]]:
-    """('kanoon', hit) | ('authentic', info) | ('unverified', info) | None.
+    """('kanoon', hit) | ('unverified', info) | None.
 
     `web_search(query)` returns raw web results ({href, title, body}); `kanoon_title_search(query)` is the
     IndianKanoon search used for the title re-query. SearchUnavailable from web_search propagates (an outage is
@@ -193,8 +192,9 @@ def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
     if official:
         r = official[0]
         url = r.get("href") or r.get("url") or ""
-        return "authentic", {"source_url": url, "title": clean_title(r.get("title") or "", case_name),
-                             "domain": domain_of(url), "note": AUTHENTIC_NOTE}
+        return "unverified", {"source_url": url, "title": clean_title(r.get("title") or "", case_name),
+                              "domain": domain_of(url), "note": OFFICIAL_NOTE.replace("an official court record or trusted legal reporter",
+                                                                                      f"an official court record or trusted legal reporter ({domain_of(url)})")}
 
     # 3. everything else that mentions this citation is a lead, never a confirmation
     if relevant_hits:

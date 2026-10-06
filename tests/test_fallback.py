@@ -101,12 +101,12 @@ def test_official_portal_title_is_requeried_on_kanoon(tmp_path):
     assert any(q.startswith('title: "') for q in ik.queries)
 
 
-def test_court_portal_only_is_an_authentic_record_with_the_link_and_note(tmp_path):
+def test_court_portal_only_is_a_semi_verified_record_with_the_link_and_note(tmp_path):
     web = Web(web_hit(PORTAL_URL, "K.S. Puttaswamy v. Union of India - Supreme Court of India", "(2017) 10 SCC 1"))
     llm = LLM()
     kind, v, _ = vet_citation(cit(), deps(tmp_path, web=web, llm=llm))
-    assert kind == "verdict" and v["status"] == "AUTHENTIC_RECORD" and v["canonical_url"] == PORTAL_URL
-    assert "unindexed on Kanoon" in v["discrepancy_notes"] and llm.calls == 0
+    assert kind == "verdict" and v["status"] == "UNVERIFIED_REFERENCE" and v["canonical_url"] == PORTAL_URL
+    assert "official court record" in v["discrepancy_notes"] and llm.calls == 0
 
 
 def test_a_blog_only_is_an_unverified_reference(tmp_path):
@@ -140,7 +140,7 @@ def test_no_web_search_injected_in_tests_means_the_old_behaviour(tmp_path):
 def test_naked_citation_must_appear_literally(tmp_path):
     naked = cit(name="", reporter=OPEN_CITE, claim="Privacy is a fundamental right.")
     ok = Web(web_hit(PORTAL_URL, "Puttaswamy judgment (2017) 10 SCC 1 - Supreme Court of India", "reported at (2017) 10 SCC 1"))
-    assert vet_citation(naked, deps(tmp_path / "one", web=ok))[1]["status"] == "AUTHENTIC_RECORD"
+    assert vet_citation(naked, deps(tmp_path / "one", web=ok))[1]["status"] == "UNVERIFIED_REFERENCE"
     mention = Web(web_hit(PORTAL_URL, "Some other judgment - Supreme Court of India", "relying on (2017) 10 SCC 1 the Court"))
     assert vet_citation(naked, deps(tmp_path / "three", web=mention))[1]["status"] == "UNVERIFIED_REFERENCE"
     nope = Web(web_hit(PORTAL_URL, "Another judgment - Supreme Court of India", "(2013) 4 SCC 1"))
@@ -150,17 +150,17 @@ def test_naked_citation_must_appear_literally(tmp_path):
 def test_existence_only_sees_the_unindexed_authority_too(tmp_path):
     web = Web(web_hit(PORTAL_URL, "K.S. Puttaswamy v. Union of India - Supreme Court of India", "(2017) 10 SCC 1"))
     kind, payload = check_existence(cit(), deps(tmp_path, web=web))
-    assert kind == "exists" and payload["status"] == "AUTHENTIC_RECORD" and payload["canonical_url"] == PORTAL_URL
+    assert kind == "exists" and payload["status"] == "UNVERIFIED_REFERENCE" and payload["canonical_url"] == PORTAL_URL
 
 
 # ---- alias cache ----
 
 def test_a_resolved_citation_is_remembered_and_skips_search(tmp_path):
     d = deps(tmp_path, web=Web(web_hit(PORTAL_URL, "K.S. Puttaswamy v. Union of India - Supreme Court of India", "(2017) 10 SCC 1")))
-    assert vet_citation(cit(), d)[1]["status"] == "AUTHENTIC_RECORD"
+    assert vet_citation(cit(), d)[1]["status"] == "UNVERIFIED_REFERENCE"
     again = deps(tmp_path, ik=IK(), web=Web())           # fresh search seams that would find nothing
     kind, v, _ = vet_citation(cit(), again)
-    assert v["status"] == "AUTHENTIC_RECORD" and v["source"] == "CACHE"
+    assert v["status"] == "UNVERIFIED_REFERENCE" and v["source"] == "CACHE"
     assert again.web_search_fn.queries == []             # the lead saves the web call ...
     assert again.search_fn.queries                       # ... but never the IndianKanoon waterfall
 
@@ -232,8 +232,8 @@ def test_no_user_facing_text_says_canonical():
 
 def test_pdf_header_says_case_name_and_new_statuses_render():
     from src.report_pdf import build_pdf
-    verdicts = [{"id": "a", "verdict": "AUTHENTIC_RECORD", "citation": "(2017) 10 SCC 1", "case_name": "A v. B", "title": "A v. B",
-                 "claim": "x", "reason": fallback.AUTHENTIC_NOTE, "url": PORTAL_URL, "court": "main.sci.gov.in", "serial_no": 1,
+    verdicts = [{"id": "a", "verdict": "UNVERIFIED_REFERENCE", "citation": "(2017) 10 SCC 1", "case_name": "A v. B", "title": "A v. B",
+                 "claim": "x", "reason": fallback.OFFICIAL_NOTE, "url": PORTAL_URL, "court": "main.sci.gov.in", "serial_no": 1,
                  "actual_holding": None},
                 {"id": "b", "verdict": "UNVERIFIED_REFERENCE", "citation": "(2011) 5 SCC 5", "case_name": "C v. D", "title": "C v. D",
                  "claim": "x", "reason": fallback.UNVERIFIED_NOTE, "url": "https://blog.example/x", "court": "blog.example",

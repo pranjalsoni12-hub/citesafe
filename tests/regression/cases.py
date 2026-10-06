@@ -65,7 +65,7 @@ E2E_CASES = [
     ("official-portal-title-only", dict(name="Foo Ltd. v. Union of India", rep="(2019) 7 SCC 77", year=2019, court="Supreme Court",
                                         claim="The Court held that the levy is invalid."),
      dict(ik=[], web=[("https://main.sci.gov.in/j/1.pdf", "Foo Ltd. v. Union of India - Supreme Court of India", "(2019) 7 SCC 77")]),
-     "AUTHENTIC_RECORD"),
+     "UNVERIFIED_REFERENCE"),
     ("snippet-only-mention", dict(name="Foo Ltd. v. Union of India", rep="(2019) 7 SCC 77", year=2019, court="Supreme Court",
                                   claim="The Court held that the levy is invalid."),
      dict(ik=[], web=[("https://main.sci.gov.in/j/2.pdf", "Bar Ltd. v. State of Kerala - Supreme Court of India",

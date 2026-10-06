@@ -3,7 +3,6 @@ import type { Verdict, VerdictKind } from "./types";
 /** Same weights as the backend (src/graph.py SCORE_WEIGHTS). */
 const WEIGHTS: Record<VerdictKind, number> = {
   VERIFIED_GOOD_LAW: 1,
-  AUTHENTIC_RECORD: 1,
   UNVERIFIED_REFERENCE: 0.5,
   MISQUOTED_JUDGMENT: 0.25,
   FABRICATED_PRECEDENT: 0,
@@ -15,7 +14,6 @@ export const SEVERITY: Record<VerdictKind, number> = {
   MISQUOTED_JUDGMENT: 1,
   UNVERIFIED_REFERENCE: 1,
   VERIFIED_GOOD_LAW: 2,
-  AUTHENTIC_RECORD: 2,
   EXISTENCE_CONFIRMED: 2,
 };
 
@@ -30,7 +28,6 @@ export function countVerdicts(verdicts: Pick<Verdict, "verdict">[]) {
   const n = (k: VerdictKind) => verdicts.filter((v) => v.verdict === k).length;
   return {
     verified: n("VERIFIED_GOOD_LAW"),
-    authentic: n("AUTHENTIC_RECORD"),
     misquoted: n("MISQUOTED_JUDGMENT"),
     unverified: n("UNVERIFIED_REFERENCE"),
     fabricated: n("FABRICATED_PRECEDENT"),

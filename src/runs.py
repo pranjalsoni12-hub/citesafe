@@ -69,8 +69,8 @@ def summarize(verdicts: List[Dict[str, Any]], mode: str = "full") -> Dict[str, A
                 "fabricated": 0, "confirmed": n - unverified}
     score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[v["verdict"]] for v in verdicts) / n)
     count = lambda k: sum(1 for v in verdicts if v["verdict"] == k)  # noqa: E731
-    return {"score": score, "good": count("VERIFIED_GOOD_LAW") + count("AUTHENTIC_RECORD"),
-            "authentic": count("AUTHENTIC_RECORD"), "unverified": count("UNVERIFIED_REFERENCE"),
+    return {"score": score, "good": count("VERIFIED_GOOD_LAW"),
+            "unverified": count("UNVERIFIED_REFERENCE"),
             "misquoted": count("MISQUOTED_JUDGMENT"), "fabricated": count("FABRICATED_PRECEDENT")}
 
 

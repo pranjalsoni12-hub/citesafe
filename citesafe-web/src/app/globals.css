@@ -57,4 +57,5 @@ h3,
 /* The only three status colours: green (safe), amber (caution), red (critical). */
 .badge-green { background: #dcfce7; color: #15803d; border-color: #86efac; }
 .badge-amber { background: #fef3c7; color: #b45309; border-color: #fcd34d; }
+.badge-sky { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
 .badge-red { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }

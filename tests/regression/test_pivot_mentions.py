@@ -132,7 +132,7 @@ def test_the_pdf_lists_every_location_inline_and_labels_the_judicial_mention():
            "verdicts": [_verdict()], "unresolved": [], "summary": {"score": 50, "good": 0, "misquoted": 0, "fabricated": 0, "unverified": 1}, "mode": "full"}
     text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(build_pdf(run))).pages).split())
     assert "Mentioned in: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2" in text
-    assert "Judicial Mention / Semi-Verified Record" in text and "Corroborated in: Income Tax Appellate Tribunal - Kolkata, Para 1, Line 1" in text
+    assert "Semi-Verified Record" in text and "Corroborated in: Income Tax Appellate Tribunal - Kolkata, Para 1, Line 1" in text
     assert "[Brief" not in text
 
 
@@ -141,9 +141,9 @@ def test_older_runs_with_bracketed_locations_still_render_cleanly():
     assert location_text({"brief_location": "[Brief: Page 4, Line 18]"}) == "Mentioned in: Page 4, Line 18"
 
 
-def test_a_web_only_unverified_reference_keeps_its_name():
+def test_every_amber_reference_is_a_semi_verified_record():
     from src.report_pdf import _label
-    assert _label(_verdict(evidence={})) == "Unverified Reference"
+    assert _label(_verdict(evidence={})) == "Semi-Verified Record" and _label(_verdict()) == "Semi-Verified Record"
 
 
 def test_the_legal_test_calibration_is_in_both_prompts():

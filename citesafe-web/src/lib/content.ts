@@ -87,7 +87,7 @@ export const TIERS = [
 ];
 
 export const METRICS = [
-  { value: "100%", label: "Authentic Judicial Source Verification" },
+  { value: "100%", label: "Judicial Source Verification" },
   { value: "4,200+", label: "High Court & Supreme Court Judgments Mapped" },
   { value: "0", label: "Fake Citations Allowed Past Filing" },
   { value: "< 15s", label: "Average Verification Latency" },
@@ -96,9 +96,8 @@ export const METRICS = [
 
 export const VERDICT_META = {
   VERIFIED_GOOD_LAW: { label: "Verified Good Law", cls: "verified" },
-  AUTHENTIC_RECORD: { label: "Authentic Record", cls: "verified" },
   MISQUOTED_JUDGMENT: { label: "Misquoted Judgment", cls: "misquoted" },
-  UNVERIFIED_REFERENCE: { label: "Unverified Reference", cls: "misquoted" },
+  UNVERIFIED_REFERENCE: { label: "Semi-Verified Record", cls: "semi" },
   FABRICATED_PRECEDENT: { label: "Fabricated Precedent", cls: "fabricated" },
   EXISTENCE_CONFIRMED: { label: "Exists on IndianKanoon", cls: "verified" },
 } as const;
@@ -107,15 +106,15 @@ export const VERDICT_META = {
 const TONE = {
   green: { bar: "border-l-emerald-600", badge: "badge-green", text: "text-[#15803D]", bg: "bg-[#DCFCE7]" },
   amber: { bar: "border-l-amber-500", badge: "badge-amber", text: "text-[#B45309]", bg: "bg-[#FEF3C7]" },
+  sky: { bar: "border-l-sky-500", badge: "badge-sky", text: "text-[#075985]", bg: "bg-[#E0F2FE]" },
   red: { bar: "border-l-red-600", badge: "badge-red", text: "text-[#B91C1C]", bg: "bg-[#FEE2E2]" },
 } as const;
 
 export const VERDICT_STYLE = {
   VERIFIED_GOOD_LAW: TONE.green,
-  AUTHENTIC_RECORD: TONE.green,
   EXISTENCE_CONFIRMED: TONE.green,
   MISQUOTED_JUDGMENT: TONE.amber,
-  UNVERIFIED_REFERENCE: TONE.amber,
+  UNVERIFIED_REFERENCE: TONE.sky,
   FABRICATED_PRECEDENT: TONE.red,
 } as const;
 

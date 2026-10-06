@@ -28,15 +28,10 @@ STATUS_META: Dict[str, dict] = {
 
 # Statuses of the web product only (the legacy Streamlit app keeps exactly the three above).
 EXTRA_STATUS_META: Dict[str, dict] = {
-    "AUTHENTIC_RECORD": {"label": "Authentic Record", "cls": "green", "rank": 2,
-                         "bg": TOKENS["verified_bg"], "border": TOKENS["verified_bar"], "fg": TOKENS["verified_fg"],
-                         "meaning": "Found on an official court portal or trusted legal reporter.",
-                         "explain": "Authentic judicial authority verified in court records/digests; full transcript "
-                                    "unindexed on Kanoon for automated line-by-line quote check."},
-    "UNVERIFIED_REFERENCE": {"label": "Unverified Reference", "cls": "orange", "rank": 1,
+    "UNVERIFIED_REFERENCE": {"label": "Semi-Verified Record", "cls": "slate", "rank": 1,
                              "bg": TOKENS["misquoted_bg"], "border": TOKENS["misquoted_bar"], "fg": TOKENS["misquoted_fg"],
-                             "meaning": "Found only on non-official web commentary: needs manual review.",
-                             "explain": "Mentioned only on non-official web sources. Check it against the official report."},
+                             "meaning": "The authority is real, but the judgment text was not read: cited by a court order, or found on an official or web source.",
+                             "explain": "The judgment text could not be retrieved, so the brief's proposition was not compared. Check it against the official report."},
 }
 ALL_STATUS_META: Dict[str, dict] = {**STATUS_META, **EXTRA_STATUS_META}
 FREE_UNLOCKED_CARDS = 5  # temporary user-testing limit

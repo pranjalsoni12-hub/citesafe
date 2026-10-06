@@ -310,3 +310,8 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - `src/pivot.py`: when the waterfall finds no judgment, the orders that cite the authority are read; the party pair printed immediately before the citation (`fallback.pair_before`) is used to re-query IndianKanoon (title/forum/year gates unchanged). Not found: the best citing order becomes `evidence.corroboration` and the amber result is shown as "Judicial Mention / Semi-Verified Record" (status stays UNVERIFIED_REFERENCE). Web-only mentions keep "Unverified Reference".
 - Coordinates: Page / blank-line Para / Line, "Mentioned in: ..."; a repeated citation is one card with `brief_locations` (card dropdown, PDF inline with " | ").
 - Prompts: legal tests and statutory conditions are judged on the rule stated, not on which party won.
+
+## Phase 21: Authentic Record retired
+- Four statuses. An official-portal/trusted-reporter hit, a court order that cites the authority, or a web mention all give `UNVERIFIED_REFERENCE`, displayed as "Semi-Verified Record" (`fallback.OFFICIAL_NOTE`, `evidence.judicial_mention_note`). `userdb.upgrade_legacy` rewrites old saved `AUTHENTIC_RECORD` verdicts on load.
+- Summary chips in declining safety: Verified Good Law, Semi-Verified Record (only if >= 1), Misquoted Judgment, Fabricated Precedent (always).
+- Every PDF ends with the Auditing Taxonomy & Legend (verdicts + quotation accuracy scale) above the Attestation.

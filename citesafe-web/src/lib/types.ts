@@ -1,6 +1,5 @@
 export type VerdictKind =
   | "VERIFIED_GOOD_LAW"
-  | "AUTHENTIC_RECORD"
   | "MISQUOTED_JUDGMENT"
   | "UNVERIFIED_REFERENCE"
   | "FABRICATED_PRECEDENT"
@@ -131,7 +130,6 @@ export interface RunSummary {
   confirmed?: number;
   score: number | null;
   good: number;
-  authentic?: number;
   unverified?: number;
   misquoted: number;
   fabricated: number;

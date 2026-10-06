@@ -26,20 +26,16 @@ VERDICT = {  # label, text colour, fill colour
     "MISQUOTED_JUDGMENT": ("Misquoted Judgment", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "FABRICATED_PRECEDENT": ("Fabricated Precedent", colors.HexColor("#B91C1C"), colors.HexColor("#FEE2E2")),
     "EXISTENCE_CONFIRMED": ("Exists on IndianKanoon", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
-    "AUTHENTIC_RECORD": ("Authentic Record", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
-    "UNVERIFIED_REFERENCE": ("Unverified Reference", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
-}  # three colour classes only: green, amber, red
+    "UNVERIFIED_REFERENCE": ("Semi-Verified Record", colors.HexColor("#075985"), colors.HexColor("#E0F2FE")),
+}  # green, slate/sky (semi-verified), amber, red
 SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "UNVERIFIED_REFERENCE": 1, "VERIFIED_GOOD_LAW": 2,
-            "AUTHENTIC_RECORD": 2, "EXISTENCE_CONFIRMED": 2}
-JUDICIAL_MENTION = "Judicial Mention / Semi-Verified Record"
-
-
+            "EXISTENCE_CONFIRMED": 2}
 def _corroboration(v: Dict[str, Any]) -> Dict[str, Any]:
     return ((v.get("evidence") or {}).get("corroboration") or {}) if v.get("verdict") == "UNVERIFIED_REFERENCE" else {}
 
 
 def _label(v: Dict[str, Any]) -> str:
-    return JUDICIAL_MENTION if _corroboration(v) else VERDICT[v["verdict"]][0]
+    return VERDICT[v["verdict"]][0]
 
 
 def location_text(v: Dict[str, Any]) -> str:
@@ -56,8 +52,8 @@ def location_text(v: Dict[str, Any]) -> str:
 ATTESTATION = (
     "CiteSafe checked each authority listed here against the text of the judgment retrieved from IndianKanoon "
     "(indiankanoon.org) at the time stated above. A citation found on no source (IndianKanoon, court portals or legal "
-    "digests) is reported as a Fabricated Precedent; one found only on a court portal or trusted reporter is an Authentic "
-    "Record (its text was not available for a line-by-line check); where a judgment was found, an AI model compared the proposition stated in the brief "
+    "digests) is reported as a Fabricated Precedent; one whose existence is supported only by another court's order, an "
+    "official portal or the web is a Semi-Verified Record (the judgment text itself was not available for a line-by-line check); where a judgment was found, an AI model compared the proposition stated in the brief "
     "with the retrieved judgment text to decide between Verified Good Law and Misquoted Judgment. Later judicial "
     "history (for example, whether a judgment was overruled or reversed) was not assessed. This report is a "
     "verification aid for the advocate on record. It is not legal advice, and it is not certified by any court or "
@@ -79,11 +75,16 @@ def _style(name: str, **kw) -> ParagraphStyle:
 S = {
     "h1": _style("h1", fontName="Times-Bold", fontSize=20, leading=24),
     "h2": _style("h2", fontName="Times-Bold", fontSize=14, leading=18, spaceBefore=10, spaceAfter=4),
-    "h3": _style("h3", fontName="Times-Bold", fontSize=11, leading=14),
+    "h3": _style("h3", fontName="Times-Bold", fontSize=11, leading=14, spaceAfter=6),
     "body": _style("body"),
     "small": _style("small", fontSize=8, leading=10, textColor=MUTED),
     "cell": _style("cell", fontSize=8.5, leading=11),
-    "airy": _style("airy", fontSize=8.5, leading=13.5),
+    "narr": _style("narr", fontSize=8.5, leading=13.2, spaceAfter=10),          # 1.55 line height, 10pt between blocks
+    "toa": _style("toa", fontSize=8.5, leading=12.3),                           # 1.45 line height
+    "toab": _style("toab", fontName="Helvetica-Bold", fontSize=8.5, leading=12.3),
+    "legend": _style("legend", fontSize=8.5, leading=12.3),
+    "legendb": _style("legendb", fontName="Helvetica-Bold", fontSize=8.5, leading=12.3),
+    "airy": _style("airy", fontSize=8.5, leading=12.75),                        # 1.5 line height in comparison cells
     "loc": _style("loc", fontName="Courier", fontSize=7.5, leading=10, textColor=MUTED),
     "cellb": _style("cellb", fontName="Helvetica-Bold", fontSize=8.5, leading=11),
     "label": _style("label", fontName="Helvetica-Bold", fontSize=7, leading=9, textColor=MUTED),
@@ -183,8 +184,7 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     ist = when.astimezone(timezone(timedelta(hours=5, minutes=30)))
     vs = [v["verdict"] for v in run.get("verdicts", [])]   # counted from the verdicts themselves: always consistent with the cards
     n = vs.count
-    counts = {"good": n("VERIFIED_GOOD_LAW") + n("AUTHENTIC_RECORD"), "authentic": n("AUTHENTIC_RECORD"),
-              "unverified": n("UNVERIFIED_REFERENCE"), "misquoted": n("MISQUOTED_JUDGMENT"), "fabricated": n("FABRICATED_PRECEDENT")}
+    counts = {"good": n("VERIFIED_GOOD_LAW"), "unverified": n("UNVERIFIED_REFERENCE"), "misquoted": n("MISQUOTED_JUDGMENT"), "fabricated": n("FABRICATED_PRECEDENT")}
     total = len(run.get("verdicts", [])) + len(run.get("unresolved", []))
 
     left: List[Any] = []
@@ -223,17 +223,16 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     def chip(key, label, n):
         _, fg, bg = VERDICT[key]
         return Paragraph(f'<font color="{fg.hexval()}"><b>{n}</b> {label}</font>', _style("chip", fontSize=9, alignment=TA_CENTER))
-    authentic = counts.get("authentic", 0)
-    unverified = counts.get("unverified", 0)
-    cells = [("VERIFIED_GOOD_LAW", "Verified Good Law", counts.get("good", 0) - authentic),
-             ("AUTHENTIC_RECORD", "Authentic Record", authentic),
-             ("MISQUOTED_JUDGMENT", "Misquoted", counts.get("misquoted", 0)),
-             ("UNVERIFIED_REFERENCE", "Unverified Ref.", unverified),
-             ("FABRICATED_PRECEDENT", "Fabricated", counts.get("fabricated", 0))]
-    chips = Table([[chip(k, label, n) for k, label, n in cells]], colWidths=[34.8 * mm] * 5)
+    # declining safety; Semi-Verified only when there is one, Fabricated always (0 is proof worth showing)
+    cells = [("VERIFIED_GOOD_LAW", "Verified Good Law", counts["good"])]
+    if counts["unverified"] >= 1:
+        cells.append(("UNVERIFIED_REFERENCE", "Semi-Verified Record", counts["unverified"]))
+    cells += [("MISQUOTED_JUDGMENT", "Misquoted Judgment", counts["misquoted"]),
+              ("FABRICATED_PRECEDENT", "Fabricated Precedent", counts["fabricated"])]
+    chips = Table([[chip(k, label, n) for k, label, n in cells]], colWidths=[174 * mm / len(cells)] * len(cells))
     chips.setStyle(TableStyle([("BACKGROUND", (i_, 0), (i_, 0), VERDICT[k][2]) for i_, (k, _, _) in enumerate(cells)]
                               + [("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                                 ("LINEAFTER", (0, 0), (3, 0), 2, colors.white)]))
+                                 ("LINEAFTER", (0, 0), (len(cells) - 2, 0), 2, colors.white)]))
     unresolved = len(run.get("unresolved", []))
     meta = Paragraph(f"<b>Total citations checked:</b> {len(run.get('verdicts', []))} of {total}"
                      + (f" &nbsp;|&nbsp; <b>Not checked:</b> {unresolved} (lookup failed; no verdict given)" if unresolved else ""),
@@ -245,32 +244,32 @@ def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
     head = [Paragraph(h, S["label"]) for h in ("NO.", "CITATION", "CASE NAME", "VERDICT", "SOURCE")]
     rows = [head]
     style = [("LINEBELOW", (0, 0), (-1, 0), 0.8, INK), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-             ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-             ("LINEBELOW", (0, 1), (-1, -1), 0.3, RULE)]
+             ("TOPPADDING", (0, 0), (-1, -1), 10), ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+             ("LEFTPADDING", (0, 0), (-1, -1), 12), ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+             ("LINEBELOW", (0, 1), (-1, -1), 0.5, colors.HexColor("#F1F5F9"))]
     for i, v in enumerate(verdicts, 1):
         _, fg, bg = VERDICT[v["verdict"]]
         label = _label(v)
         serial = v.get("serial_no") if formal_order else None
         name = _t(v.get("title") or v.get("case_name") or v.get("citation"))
         court = f'<br/><font color="#5C554E" size="7">{_t(v["court"])}</font>' if v.get("court") else ""
-        official = v["verdict"] == "AUTHENTIC_RECORD"
         link = (f'<link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>'
-                f'{"View official record" if official else "View citing order" if _corroboration(v) else "View source" if v["verdict"] == "UNVERIFIED_REFERENCE" else "View on IndianKanoon"}</u></link>'
+                f'{"View citing order" if _corroboration(v) else "View source" if v["verdict"] == "UNVERIFIED_REFERENCE" else "View on IndianKanoon"}</u></link>'
                 if v.get("url") else "No record found")
-        rows.append([Paragraph(str(serial or i), S["cell"]), Paragraph(_t(v.get("citation")), S["cellb"]),
-                     Paragraph(name + court, S["cell"]),
-                     Paragraph(f'<font color="{fg.hexval()}"><b>{label}</b></font>', S["cell"]),
-                     Paragraph(link, S["cell"])])
+        rows.append([Paragraph(str(serial or i), S["toa"]), Paragraph(_t(v.get("citation")), S["toab"]),
+                     Paragraph(name + court, S["toa"]),
+                     Paragraph(f'<font color="{fg.hexval()}"><b>{label}</b></font>', S["toa"]),
+                     Paragraph(link, S["toa"])])
         style.append(("BACKGROUND", (3, i), (3, i), bg))
-    t = Table(rows, colWidths=[10 * mm, 33 * mm, 62 * mm, 31 * mm, 38 * mm], repeatRows=1)
+    t = Table(rows, colWidths=[16 * mm, 31 * mm, 55 * mm, 34 * mm, 38 * mm], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
 
 
 ACCENT = {  # thin left rule per status: emerald verified, amber misquoted / unverified, rose fabricated
-    "VERIFIED_GOOD_LAW": colors.HexColor("#10B981"), "AUTHENTIC_RECORD": colors.HexColor("#10B981"),
+    "VERIFIED_GOOD_LAW": colors.HexColor("#10B981"),
     "EXISTENCE_CONFIRMED": colors.HexColor("#10B981"), "MISQUOTED_JUDGMENT": colors.HexColor("#F59E0B"),
-    "UNVERIFIED_REFERENCE": colors.HexColor("#F59E0B"), "FABRICATED_PRECEDENT": colors.HexColor("#E11D48"),
+    "UNVERIFIED_REFERENCE": colors.HexColor("#0EA5E9"), "FABRICATED_PRECEDENT": colors.HexColor("#E11D48"),
 }
 ACCURACY = {  # label, text, fill (paraphrased is a neutral slate: a secondary badge, not a status colour)
     "verbatim": ("Verbatim", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
@@ -307,10 +306,10 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
                               ("LEFTPADDING", (0, 0), (0, -1), 7), ("RIGHTPADDING", (1, 0), (1, -1), 0),
                               ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
-    body: List[Any] = [head, Spacer(1, 6)]
+    body: List[Any] = [head, Spacer(1, 8)]
     if location_text(v) and v["verdict"] != "FABRICATED_PRECEDENT":
         body.append(Paragraph(_t(location_text(v)), S["loc"]))   # where in the document, directly above the claim
-        body.append(Spacer(1, 4))
+        body.append(Spacer(1, 12))
     if v["verdict"] == "MISQUOTED_JUDGMENT":
         t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"]), Paragraph("ACTUAL RATIO DECIDENDI", S["label"])],
                    [Paragraph(f'&ldquo;{_t(v.get("claim"))}&rdquo;', S["airy"]),
@@ -319,9 +318,9 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, -1), bg), ("BOX", (0, 0), (-1, -1), 0.5, RULE),
                                ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
                                ("LINEBELOW", (0, 0), (-1, 0), 0.3, RULE),
-                               ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                               ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-                               ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+                               ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 16),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 16),
+                               ("TOPPADDING", (0, 0), (-1, -1), 14), ("BOTTOMPADDING", (0, 0), (-1, -1), 14)]))
         body.append(t)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
@@ -334,8 +333,8 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     elif v["verdict"] == "EXISTENCE_CONFIRMED":
         body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
     else:
-        body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["cell"]))
-        body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
+        body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["narr"]))
+        body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["narr"]))
     cor = _corroboration(v)
     if cor:
         where = ", ".join([x for x in (cor.get("court"), f"Para {cor['para']}" if cor.get("para") else "",
@@ -343,7 +342,11 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         quote = f': &ldquo;{_t(cor["quote"])}&rdquo;' if cor.get("quote") else ""
         link = (f' <link href="{escape(cor["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>View citing order</u></link>'
                 if cor.get("url") else "")
-        body.append(Paragraph(f'<b>Corroborated in:</b> {_t(where)}{quote}{link}', S["cell"]))
+        body.append(Paragraph(f'<b>Corroborated in:</b> {_t(where)}{quote}{link}', S["narr"]))
+    elif v["verdict"] == "UNVERIFIED_REFERENCE" and v.get("url"):
+        host = _t(v.get("court") or "a web source")
+        body.append(Paragraph(f'<b>Seen only on:</b> {host} <link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#0F0E0D">'
+                              f'<u>View source</u></link>', S["narr"]))
     if v.get("match_note"):
         body.append(Paragraph(f'<font color="#B45309"><i>{_t(v["match_note"])}</i></font>', S["cell"]))
     if embedded:
@@ -353,14 +356,52 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         for e in embedded:
             body.append(Paragraph(f"&bull; {_t(e.get('cited_as'))} &mdash; {_t(e.get('citation'))} "
                                   f"(p. {_t(e.get('page_number'))}; {_t(e.get('role'))})", S["small"]))
-    body.append(Spacer(1, 6))
-    body.append(HRFlowable(width="100%", thickness=0.3, color=RULE, spaceAfter=7))
+    body.append(Spacer(1, 12))
+    body.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceAfter=16))   # 28pt between consecutive cards
     return KeepTogether(body)
+
+
+LEGEND_VERDICTS = [
+    ("Verified Good Law", "Primary judgment retrieved from official records; asserted legal test or proposition accurately "
+                          "reflects the court's holding."),
+    ("Semi-Verified Record", "Standalone judgment unindexed, but authority is corroborated and quoted within reported "
+                             "High Court / Supreme Court decisions."),
+    ("Misquoted Judgment", "Precedent exists, but the asserted proposition or holding directly contradicts, reverses, or "
+                           "misrepresents the court's ratio."),
+    ("Fabricated Precedent", "No record found across court portals, law reports, or digital registries. Indicative of LLM "
+                             "citation hallucination."),
+]
+LEGEND_ACCURACY = [
+    ("Verbatim", "Exact word-for-word string match (>90% overlap) against the official reported judgment text."),
+    ("Paraphrased", "Legal proposition and ratio decidendi are substantively sound, phrased in counsel's own words or condensed."),
+    ("Distorted", "Asserted holding or quote misstates or reverses the actual legal rule laid down by the court."),
+    ("Reference Only", "Authority was cited as a general reference without quoting an explicit proposition or excerpt."),
+]
+_LEGEND_BORDER = colors.HexColor("#E2E8F0")
+
+
+def _legend_table(head: str, rows: List[Any]) -> Table:
+    data = [[Paragraph(head, S["legendb"]), Paragraph("Definition", S["legendb"])]]
+    data += [[Paragraph(_t(k), S["legendb"]), Paragraph(_t(d), S["legend"])] for k, d in rows]
+    t = Table(data, colWidths=[40 * mm, 134 * mm])
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.75, _LEGEND_BORDER), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F8FAFC")),
+                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10)]))
+    return t
+
+
+def _legend() -> KeepTogether:
+    """The auditing taxonomy: what every status and every quotation-accuracy marker means. Never split across pages."""
+    return KeepTogether([Paragraph("Auditing Taxonomy &amp; Legend", S["h2"]),
+                         Paragraph("Part 1: Primary Verdicts", S["h3"]), _legend_table("Status", LEGEND_VERDICTS), Spacer(1, 12),
+                         Paragraph("Part 2: Quotation Accuracy Scale", S["h3"]), _legend_table("Marker", LEGEND_ACCURACY)])
 
 
 def build_pdf(run: Dict[str, Any]) -> bytes:
     """Render a run (as returned by userdb.get_run) to PDF bytes."""
     when = _parse_time(run.get("completed_at") or run.get("created_at"))
+    run = {**run, "verdicts": [{**v, "verdict": "UNVERIFIED_REFERENCE"} if v.get("verdict") == "AUTHENTIC_RECORD" else v
+                              for v in run.get("verdicts", [])]}   # older runs: Authentic Record is a Semi-Verified Record now
     verdicts = sorted(run.get("verdicts", []), key=lambda v: (SEVERITY[v["verdict"]], v.get("id", "")))
     formal = bool(verdicts) and all(v.get("serial_no") for v in verdicts)
     by_serial = {a["serial_no"]: a["secondary_citations_embedded"]
@@ -388,6 +429,6 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
                    Paragraph(f"Report generated {when:%d %B %Y, %H:%M} UTC. Run reference: {_t(run.get('run_id'))}",
                              S["small"])], _Seal(30 * mm)]], colWidths=[140 * mm, 34 * mm])
     att.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
-    story += [Spacer(1, 4), KeepTogether([Paragraph("Attestation", S["h2"]), att])]
+    story += [Spacer(1, 4), _legend(), Spacer(1, 8), KeepTogether([Paragraph("Attestation", S["h2"]), att])]
     doc.build(story, canvasmaker=_NumberedCanvas)
     return buf.getvalue()

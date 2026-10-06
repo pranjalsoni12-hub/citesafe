@@ -10,7 +10,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 from src.extractor import is_vendor_citation
 from src.graph import Deps, check_existence, vet_citation
 from src.retriever import citation_variants
-from src.evidence import JUDGMENT_FULL_TEXT, MENTION_ONLY, NONE, OFFICIAL_RECORD, evidence_block
+from src.evidence import JUDGMENT_FULL_TEXT, MENTION_ONLY, NONE, evidence_block
 from src.types import RawCitation, VerificationResult
 from src.ui_helpers import ALL_STATUS_META as STATUS_META
 
@@ -20,7 +20,7 @@ UNRESOLVED_REASONS = {"lookup": "IndianKanoon lookup failed", "llm": "AI verific
                       "error": "Unexpected error",
                       "not_confirmed": "Could not confirm: check this citation"}
 
-_CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMENT_FULL_TEXT, "AUTHENTIC_RECORD": OFFICIAL_RECORD,
+_CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMENT_FULL_TEXT,
           "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
 Emit = Callable[[Dict], Awaitable[None]]
@@ -92,7 +92,7 @@ def existence_dict(citation: RawCitation, retrieval: Dict, location=None) -> Dic
     basis = {"CITATION": "by its citation", "PARTY_NAMES": "by its party names",
              "PARTY_YEAR_FORUM": "by party names, year and forum"}.get(retrieval.get("match_basis") or "", "")
     confirmed = retrieval.get("citation_confirmed")
-    status = retrieval.get("status")  # AUTHENTIC_RECORD / UNVERIFIED_REFERENCE when found off IndianKanoon
+    status = retrieval.get("status")  # UNVERIFIED_REFERENCE (Semi-Verified Record) when found off IndianKanoon
     if status:
         return {
             "id": citation["id"], "verdict": status, "citation": citation["raw_text"],
