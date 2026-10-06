@@ -211,6 +211,14 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
                 cor = pivot.corroboration(citing, pair)
                 mention = {"title": name or pair or cor["order_title"], "source_url": cor["url"], "domain": cor["court"],
                            "corroboration": cor, "note": evidence.judicial_mention_note(cor)}
+        if not r["found"] and ws is not None and (c["reporter"] or name) and not lead:   # a fresh lead already spent this web call
+            # Direct document lookup: the web names the IndianKanoon document, the IK API fetches it, its own text must vouch for it.
+            try:
+                doc_hit = fallback.resolve_kanoon_doc(name, c["reporter"], year, c["court"], ws, deps.doc_fn or fetch_doc_text)
+            except APIUnavailable:
+                doc_hit = None
+            if doc_hit:
+                r = {**_retriever._result("web-named document", True, [doc_hit], "PARTY_YEAR_FORUM"), "relaxed": True}
         if not r["found"] and c["reporter"] and ws is not None and _vendor_only(c["reporter"]) and (mention is None or not pair):
             # Tier 2 for a proprietary citation: ask the web which case it is, then look THAT case up on IndianKanoon
             resolved = fallback.resolve_vendor_parties(c["reporter"], ws)

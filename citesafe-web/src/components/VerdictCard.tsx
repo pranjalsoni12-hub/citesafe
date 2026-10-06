@@ -22,7 +22,7 @@ export function corroborationOf(v: { verdict: VerdictKind; evidence?: { corrobor
 
 /** 'Mentioned in: Page 1, Para 2, Line 4'; older saved runs stored '[Brief: Page 1, Line 4]'. */
 export function cleanLocation(s: string) {
-  const body = s.replace(/^\[Brief:\s*|\]$/g, "").replace(/^Mentioned in:\s*/, "").trim();
+  const body = s.replace(/^\s*(?:\[Brief:\s*|Mentioned\s+in\w*\s*:?\s*)|\]\s*$/g, "").replace(/[\s|]+$/, "").trim();
   return body ? `Mentioned in: ${body}` : "";
 }
 

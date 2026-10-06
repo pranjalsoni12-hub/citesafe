@@ -14,7 +14,7 @@ from src import evidence
 from src.acronyms import expand_name
 from src.extractor import party_pair
 from src.retriever import citation_variants, parse_results
-from src.verifier import title_matches
+from src.verifier import title_matches, year_plausible
 
 SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in OR site:scconline.com"
 NAKED_SITES = "site:indiankanoon.org OR site:sci.gov.in OR site:livelaw.in"
@@ -142,6 +142,65 @@ def resolve_vendor_parties(reporter: Optional[str], web_search: Callable[[str], 
                     entry = seen.setdefault(key, {"name": name, "votes": 0, "source_url": r.get("href") or r.get("url")})
                     entry["votes"] += 1
     return max(seen.values(), key=lambda e: e["votes"]) if seen else None
+
+
+_ANY_DOC = re.compile(r"indiankanoon\.org/(?:doc|docfragment)/(\d+)", re.I)
+MAX_DOC_CANDIDATES = 3
+
+
+def kanoon_doc_ids(results: List[Dict], skip=()) -> List[str]:
+    """Distinct IndianKanoon document ids in a web result list, best rank first ('docfragment' pages count as their
+    document; search pages and anything else are ignored)."""
+    ids: List[str] = []
+    for r in results or []:
+        m = _ANY_DOC.search(r.get("href") or r.get("url") or "")
+        if m and m.group(1) not in ids and m.group(1) not in skip:
+            ids.append(m.group(1))
+    return ids
+
+
+def kanoon_doc_queries(case_name: str, reporter: Optional[str]) -> List[str]:
+    from src.acronyms import expand_name
+    from src.retriever import _sides, private_party, strip_corporate
+    cite = (citation_variants(reporter) or [""])[0]
+    queries: List[str] = []
+    if case_name:
+        queries.append(f'site:indiankanoon.org "{strip_corporate(private_party(case_name))}"' + (f' "{cite}"' if cite else ""))
+        sides = _sides(case_name)
+        if len(sides) == 2:
+            a, b = (strip_corporate(expand_name(x)[-1]) for x in sides)
+            queries.append(f'site:indiankanoon.org "{a}" vs "{b}"')
+    elif cite:
+        queries.append(f'site:indiankanoon.org "{cite}"')
+    return list(dict.fromkeys(queries))
+
+
+def resolve_kanoon_doc(case_name: str, reporter: Optional[str], year: Optional[int], court: Optional[str],
+                       web_search: Callable[[str], List[Dict]], fetch_fn: Callable[[Optional[str]], Optional[str]]) -> Optional[Dict]:
+    """Ask the web (Serper) which IndianKanoon document is this citation, then fetch that document DIRECTLY through the IK API
+    (IK's own search engine is bypassed). A document id from the web is never trusted: it is accepted only when the document's
+    own text shows the cited case - its title names both parties, it was not decided after the cited volume year, its header
+    forum fits the citation, and its header does not list this reporter with another number.
+    Returns an IK hit {url, title, snippet, docsource} or None. SearchUnavailable from the search propagates."""
+    from src.evidence import forum_from_text, forum_from_title, forum_plausible
+    from src.retriever import citation_in_text
+    tried: List[str] = []
+    for q in kanoon_doc_queries(case_name, reporter):
+        for doc_id in kanoon_doc_ids(web_search(q) or [], skip=tried)[:MAX_DOC_CANDIDATES]:
+            tried.append(doc_id)
+            url = f"https://indiankanoon.org/doc/{doc_id}/"
+            text = fetch_fn(url) or ""
+            title = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+            if not title:
+                continue
+            confirmed = citation_in_text(reporter, text)
+            names_ok = title_matches(case_name, title) if case_name else confirmed is True
+            forum = forum_from_text(text) or forum_from_title(title)
+            if names_ok and year_plausible(title, year) and forum_plausible(court, reporter, forum) and confirmed is not False:
+                return {"url": url, "title": title, "snippet": "", "docsource": forum}
+        if len(tried) >= MAX_DOC_CANDIDATES * 2:
+            break
+    return None
 
 
 def resolve(case_name: str, reporter: Optional[str], year: Optional[int],

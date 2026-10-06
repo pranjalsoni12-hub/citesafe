@@ -315,3 +315,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - Four statuses. An official-portal/trusted-reporter hit, a court order that cites the authority, or a web mention all give `UNVERIFIED_REFERENCE`, displayed as "Semi-Verified Record" (`fallback.OFFICIAL_NOTE`, `evidence.judicial_mention_note`). `userdb.upgrade_legacy` rewrites old saved `AUTHENTIC_RECORD` verdicts on load.
 - Summary chips in declining safety: Verified Good Law, Semi-Verified Record (only if >= 1), Misquoted Judgment, Fabricated Precedent (always).
 - Every PDF ends with the Auditing Taxonomy & Legend (verdicts + quotation accuracy scale) above the Attestation.
+
+## Phase 22: Web-named Kanoon documents
+- `fallback.resolve_kanoon_doc`: when the IK waterfall and the citing-document pivot find nothing, Serper (`site:indiankanoon.org "<distinctive name>" "<citation>"`, then `"<A>" vs "<B>"`) names up to 3 candidate documents; each is fetched directly via the IK API and accepted only if its own text shows the cited case (title names both parties, decided not after the cited year, header forum fits, header does not list the reporter with another number). Accepted -> normal proposition audit and a permanent KANOON alias (citation -> doc id, re-validated on read).
+- PDF: legend pills coloured per status; cards sorted by Sr. No.; `location_text` normalises every stored location form.

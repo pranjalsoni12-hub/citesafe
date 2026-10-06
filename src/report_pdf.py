@@ -43,7 +43,7 @@ def location_text(v: Dict[str, Any]) -> str:
     raw = v.get("brief_locations") or ([v["brief_location"]] if v.get("brief_location") else [])
     parts: List[str] = []
     for r in raw:
-        r = re.sub(r"^\[Brief:\s*|\]$|^Mentioned in:\s*", "", str(r)).strip()
+        r = re.sub(r"^\s*(?:\[Brief:\s*|Mentioned\s+in\w*\s*:?\s*)|\]\s*$", "", str(r)).strip(" |")
         if r and r not in parts:
             parts.append(r)
     return "Mentioned in: " + " | ".join(parts) if parts else ""
@@ -378,11 +378,32 @@ LEGEND_ACCURACY = [
     ("Reference Only", "Authority was cited as a general reference without quoting an explicit proposition or excerpt."),
 ]
 _LEGEND_BORDER = colors.HexColor("#E2E8F0")
+_H = colors.HexColor
+LEGEND_PILLS = {  # border, fill, text
+    "Verified Good Law": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
+    "Semi-Verified Record": (_H("#0284c7"), _H("#f0f9ff"), _H("#0369a1")),
+    "Misquoted Judgment": (_H("#f59e0b"), _H("#fffbeb"), _H("#92400e")),
+    "Fabricated Precedent": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
+    "Verbatim": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
+    "Paraphrased": (_H("#64748b"), _H("#f1f5f9"), _H("#334155")),
+    "Distorted": (_H("#f59e0b"), _H("#fffbeb"), _H("#92400e")),
+    "Reference Only": (_H("#9ca3af"), _H("#f3f4f6"), _H("#4b5563")),
+}
+
+
+def _legend_pill(text: str) -> Table:
+    border, fill, ink = LEGEND_PILLS[text]
+    t = Table([[Paragraph(f'<font color="{ink.hexval()}" size="7.5"><b>{_t(text)}</b></font>',
+                          _style("lp", fontSize=7.5, leading=10, alignment=TA_CENTER))]], colWidths=[34 * mm])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), fill), ("BOX", (0, 0), (-1, -1), 0.9, border),
+                           ("ROUNDEDCORNERS", [6, 6, 6, 6]), ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]))
+    return t
 
 
 def _legend_table(head: str, rows: List[Any]) -> Table:
     data = [[Paragraph(head, S["legendb"]), Paragraph("Definition", S["legendb"])]]
-    data += [[Paragraph(_t(k), S["legendb"]), Paragraph(_t(d), S["legend"])] for k, d in rows]
+    data += [[_legend_pill(k), Paragraph(_t(d), S["legend"])] for k, d in rows]
     t = Table(data, colWidths=[40 * mm, 134 * mm])
     t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.75, _LEGEND_BORDER), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F8FAFC")),
                            ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
@@ -402,11 +423,14 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
     when = _parse_time(run.get("completed_at") or run.get("created_at"))
     run = {**run, "verdicts": [{**v, "verdict": "UNVERIFIED_REFERENCE"} if v.get("verdict") == "AUTHENTIC_RECORD" else v
                               for v in run.get("verdicts", [])]}   # older runs: Authentic Record is a Semi-Verified Record now
-    verdicts = sorted(run.get("verdicts", []), key=lambda v: (SEVERITY[v["verdict"]], v.get("id", "")))
+    def _seq(v):   # Sr. No. when the brief numbers its authorities, else document order (c1, c2, ... c10)
+        m = re.search(r"\d+", str(v.get("id", "")))
+        return (v.get("serial_no") or 10 ** 6, int(m.group()) if m else 10 ** 6)
+    verdicts = sorted(run.get("verdicts", []), key=_seq)
     formal = bool(verdicts) and all(v.get("serial_no") for v in verdicts)
     by_serial = {a["serial_no"]: a["secondary_citations_embedded"]
                  for a in ((run.get("authorities") or {}).get("authorities") or [])}
-    toa_order = sorted(verdicts, key=lambda v: v["serial_no"]) if formal else verdicts
+    toa_order = verdicts
     buf = io.BytesIO()
     w, h = A4
     doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
