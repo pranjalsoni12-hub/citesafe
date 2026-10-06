@@ -110,9 +110,9 @@ def test_legend_pills_use_the_specified_colours():
 
 def test_location_text_normalises_every_variant_with_pipes():
     for raw in (["Mentioned int: Para 1, Line 23"], ["Mentioned in Para 1, Line 23"], ["[Brief: Para 1, Line 23]"], ["Mentioned in:Para 1, Line 23"]):
-        assert location_text({"brief_locations": raw}) == "Mentioned in: Para 1, Line 23"
-    assert location_text({"brief_locations": ["Mentioned in: Para 1, Line 23", "Mentioned int Para 5, Line 6"]}) == \
-        "Mentioned in: Para 1, Line 23 | Para 5, Line 6"
+        assert location_text({"brief_locations": raw}) == "Mentioned in brief: Para 1, Line 23"
+    assert location_text({"brief_locations": ["Mentioned in brief: Para 1, Line 23", "Mentioned int Para 5, Line 6"]}) == \
+        "Mentioned in brief: Para 1, Line 23 | Para 5, Line 6"
 
 
 def test_cards_follow_the_sequential_order_not_the_severity():

@@ -18,6 +18,7 @@ from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
 from src.extractor import extract_sections, sanitize_case_name, structural_problem
+from src.extractor import citation_year_value
 from src.retriever import SearchUnavailable, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
 from src.verifier import citation_year, tests_proposition, unvouched_result, title_matches, verify_citation, year_plausible, zero_hit_result
@@ -356,7 +357,28 @@ def check_existence(c: RawCitation, deps: Deps) -> Tuple[str, object]:
         return "unresolved", "error"
 
 
-def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
+def registry_citation(brief_cites: List[str], text: Optional[str], head_chars: int = 6000) -> Optional[Tuple[str, bool]]:
+    """(citation, known): the court record's own citation when it is a near-miss of what the brief cites (same reporter,
+    one number off), read from the judgment's header. `known` = it is one of the brief's own variants (the brief also
+    cites it correctly elsewhere). None when the header offers no such sibling."""
+    from src.entities import near_citations
+    from src.extractor import extract_with_offsets
+    if not text or len(text) < 2000:
+        return None
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())  # noqa: E731
+    own = {norm(b) for b in brief_cites}
+    found = None
+    for hit, _, _ in extract_with_offsets(text[:head_chars]):
+        raw = hit["raw_text"]
+        if norm(raw) in own:
+            found = found or (raw, True)
+        elif any(near_citations(raw, b) for b in brief_cites):
+            return raw, False
+    return found if len(own) > 1 else None
+
+
+def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
+                  brief_cites: Optional[List[str]] = None) -> Tuple[str, object, Optional[dict]]:
     """Whole pipeline for ONE citation: ('verdict', VerificationResult, retrieval) or
     ('unresolved', reason, None). `fresh` skips the in-memory verdict cache (a human asked to re-verify).
     Never raises."""
@@ -371,6 +393,11 @@ def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[s
             if kind != "retrieval":
                 return kind, payload, None
             retrieval = payload
+        if brief_cites is not None and retrieval.get("citation_confirmed") is False:
+            # the judgment's header lists this reporter under another number: a typo in the brief, not a different case
+            registry = registry_citation(brief_cites, retrieval.get("snippet"))
+            if registry:
+                return "typo", {"registry": registry[0], "known": registry[1], "retrieval": retrieval}, retrieval
         kind, payload = _verify_one(c, retrieval, deps, test_proposition=fresh or tests_proposition(c))
         if kind == "verdict":
             if payload["status"] == "UNVERIFIED_REFERENCE":   # the gate refused the document: forget it everywhere
@@ -388,9 +415,10 @@ def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[s
         return "unresolved", "error", None
 
 
-def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
+def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
+                 brief_cites: Optional[List[str]] = None) -> Tuple[str, object, Optional[dict]]:
     """_vet_citation, plus: a Semi-Verified Record lists the recognised legal databases that also carry the case."""
-    kind, payload, retrieval = _vet_citation(c, deps, fresh=fresh)
+    kind, payload, retrieval = _vet_citation(c, deps, fresh=fresh, brief_cites=brief_cites)
     if kind == "verdict" and payload["status"] == "UNVERIFIED_REFERENCE" and not payload.get("sources"):
         ws = _web_search(deps)
         if ws is not None:
@@ -399,6 +427,64 @@ def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False) -> Tuple[st
             except Exception:   # an outage or a bad page only means no list
                 pass
     return kind, payload, retrieval
+
+
+def _rank(kind: str, payload: object) -> int:
+    """How well one citation variant resolved: 0 exact, 1 found but not by its citation, 2 nothing found, 3 lookup failed."""
+    if kind != "verdict":
+        return 3
+    if payload["status"] == "FABRICATED_PRECEDENT":
+        return 2
+    if payload["status"] == "UNVERIFIED_REFERENCE":
+        return 1
+    return 0 if (payload.get("match_basis") == "CITATION" or payload.get("citation_confirmed") is True) else 1
+
+
+def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
+               fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
+    """Vet ONE entity cited under one or more citation strings (a typo in one place of the brief, the right string in
+    another). Variants are tried until one resolves exactly; that judgment is audited and the others are reported as
+    an Internal Discrepancy (scenario A, no extra card, no extra credit). When the court record shows the same case
+    under a near-miss citation (scenario B) the proposition is NOT audited: the verdict is a Semi-Verified Record
+    carrying the suggested citation, for the advocate to accept. Never raises."""
+    cites = [x for x in dict.fromkeys(cites or []) if x]
+    if not cites:
+        return vet_citation(c, deps, fresh=fresh)
+    best: Optional[Tuple[int, str, object, Optional[dict], str]] = None
+    external: Optional[Tuple[str, dict]] = None
+    for cite in cites:
+        cc = RawCitation(**{**c, "raw_text": cite, "reporter": cite, "year": citation_year_value(cite) or c["year"]})  # type: ignore[typeddict-item]
+        kind, payload, retrieval = vet_citation(cc, deps, fresh=fresh, brief_cites=cites)
+        if kind == "typo":
+            if external is None and not payload.get("known"):
+                external = (cite, payload)
+            continue
+        rank = _rank(kind, payload)
+        if best is None or rank < best[0]:
+            best = (rank, kind, payload, retrieval, cite)
+        if rank == 0:
+            break
+    if best is not None and best[0] == 0:
+        _, kind, payload, retrieval, cite = best
+        others = [x for x in cites if x != cite]
+        if others:
+            payload = {**payload, "discrepancy": {"kind": "internal", "valid": cite, "typos": others}}
+        return kind, {**payload, "resolved_citation": cite}, retrieval
+    if external is not None:
+        cite, info = external
+        r = info["retrieval"]
+        court = r.get("docsource")
+        note = (f"Potential citation typo: the brief cites {cite}, but court records locate this case as {info['registry']}"
+                + (f" ({court})" if court else "") + ". The proposition has not been audited yet; accept the suggestion to verify it.")
+        v = _unindexed_result(c, "UNVERIFIED", {"title": r.get("canonical_title"), "source_url": r.get("canonical_url"),
+                                                "domain": court, "note": note})
+        return "verdict", {**v, "discrepancy": {"kind": "external", "brief_cites": cites, "court_records": info["registry"],
+                                                "court": court, "cited": cite},
+                           "resolved_citation": cite}, r
+    if best is None:
+        return vet_citation(c, deps, fresh=fresh)
+    _, kind, payload, retrieval, cite = best
+    return kind, ({**payload, "resolved_citation": cite} if kind == "verdict" else payload), retrieval
 
 
 def build_graph(deps: Deps):

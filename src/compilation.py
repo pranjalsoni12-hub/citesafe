@@ -17,6 +17,7 @@ from src.documents import Document, pages_from_text
 from src.doctype import pleading_markers
 from src.extractor import (_BOUNDARY, content_words, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations,
                            scrub_noise, sanitize_case_name, _PARTY)
+from src.entities import cluster_indices, same_entity
 from src.retriever import split_parties
 from src.types import RawCitation
 
@@ -52,6 +53,7 @@ class Parsed:
     authorities: Dict[str, Any]  # the exact JSON schema served by /authorities
     notes: List[str] = field(default_factory=list)
     meta: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # per citation id: provenance for the analysis JSON
+    raw_mentions: int = 0  # distinct raw citation strings found before clustering (entities = len(citations))
 
 
 def _alnum(s: str) -> str:
@@ -331,16 +333,22 @@ def _location(text: str, spans: List[Tuple[int, int, int]], offset: int, numbere
     return {"page": page if len(spans) > 1 else None, "para": para, "line": line}
 
 
-def format_location(loc: Optional[Dict[str, Optional[int]]]) -> Optional[str]:
-    """'Mentioned in: Page 4, Para 2, Line 7' (parts that are unknown are left out)."""
+def location_body(loc: Optional[Dict[str, Optional[int]]]) -> Optional[str]:
+    """'Page 4, Para 2, Line 7' (parts that are unknown are left out)."""
     if not loc:
         return None
     parts = [f"{label} {loc[key]}" for key, label in (("page", "Page"), ("para", "Para"), ("line", "Line")) if loc.get(key)]
-    return f"Mentioned in: {', '.join(parts)}" if parts else None
+    return ", ".join(parts) or None
+
+
+def format_location(loc: Optional[Dict[str, Optional[int]]]) -> Optional[str]:
+    """'Mentioned in brief: Page 4, Para 2, Line 7': the place in the advocate's own draft, never in the judgment."""
+    body = location_body(loc)
+    return f"Mentioned in brief: {body}" if body else None
 
 
 def format_locations(locs: Optional[List[Dict[str, Optional[int]]]]) -> List[str]:
-    """Every distinct occurrence, in document order, as 'Mentioned in: ...' strings."""
+    """Every distinct occurrence, in document order, as 'Mentioned in brief: ...' strings."""
     out: List[str] = []
     for loc in locs or []:
         f = format_location(loc)
@@ -488,7 +496,7 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
     triples = extract_with_offsets(text)
     meta: Dict[str, Dict[str, Any]] = {}
     if triples:
-        cites, pages, snippets, sources, locs = [], [], [], [], []
+        cites, pages, snippets, sources, locs, tabled = [], [], [], [], [], []
         by_key: Dict[str, int] = {}
         for c, s_, e_ in triples:
             source = "text"
@@ -511,6 +519,8 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
                     cites[i] = RawCitation(**{**cites[i], "claimed_holding": new})   # type: ignore[typeddict-item]  # the occurrence that says most wins
                 continue
             by_key[key] = len(cites)
+            line = text[text.rfind("\n", 0, s_) + 1: (text.find("\n", e_) if text.find("\n", e_) != -1 else len(text))]
+            tabled.append("|" in line or "\t" in line)   # cited in a table row (the authorities table), not in prose
             cites.append(c)
             pages.append([_page_of(s_, spans)])
             snippets.append(_collapse(text[max(0, s_ - 80): e_ + 40]))
@@ -522,14 +532,15 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
         snippets = [c["raw_text"] for c in cites]
         sources = ["model" for _ in cites]
         locs = [[] for _ in cites]
+        tabled = [False for _ in cites]
     primaries, authorities = [], []
-    kept = [(scrub_noise(c), pg, snip, src, loc) for c, pg, snip, src, loc in zip(cites, pages, snippets, sources, locs)]
+    kept = [(scrub_noise(c), pg, snip, src, loc, tb) for c, pg, snip, src, loc, tb in zip(cites, pages, snippets, sources, locs, tabled)]
     kept = [k for k in kept if k[0] is not None]
-    for i, (c, pg, snip, src, loc) in enumerate(kept, start=1):
+    for i, (c, pg, snip, src, loc, tb) in enumerate(kept, start=1):
         c = RawCitation(**{**c, "serial_no": i})  # type: ignore[typeddict-item]
         primaries.append(c)
         meta[c["id"]] = {"serial": i, "raw_snippet": snip, "pages": pg, "appearance": "PRIMARY_AUTHORITY",
-                         "name_source": src, "proposition_source": "body", "location": (loc or [None])[0],
+                         "name_source": src, "proposition_source": "body", "in_table": tb, "location": (loc or [None])[0],
                          "locations": loc or []}
         authorities.append({
             "entry_type": "PRIMARY", "serial_no": i, "case_name": c["case_name"] or c["raw_text"],
@@ -540,11 +551,83 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
                                      "total_secondary_citations": 0, "authorities": authorities}, notes, meta)
 
 
+def _next_id(items: List[RawCitation]) -> str:
+    top = [int(re.sub(r"\D", "", x["id"]) or 0) for x in items]
+    return f"c{max(top + [0]) + 1}"
+
+
+def _own_variants(c: RawCitation, m: Dict[str, Any]) -> List[Dict[str, Any]]:
+    if m.get("variants"):
+        return [dict(v) for v in m["variants"]]
+    locs = [x for x in (m.get("locations") or [m.get("location")]) if x]
+    return [{"citation": c["reporter"] or c["raw_text"], "locations": list(locs),
+             "count": max(1, len(locs)), "in_table": m.get("name_source") == "table" or bool(m.get("in_table"))}]
+
+
+def cluster_entities(parsed: Parsed) -> Parsed:
+    """Merge every raw mention of one dispute into ONE authority (see src/entities.py). The surviving citation is the
+    most-cited variant (table-sourced on ties); all variants, with where each is cited, travel in meta['variants']."""
+    cites = parsed.citations
+    raw = len(cites)
+    groups = cluster_indices([(c["case_name"], c["reporter"]) for c in cites])
+    flat = parsed.hierarchy == "flat"
+    out: List[RawCitation] = []
+    meta: Dict[str, Dict[str, Any]] = {}
+    auth_by_serial = {a["serial_no"]: a for a in parsed.authorities["authorities"]}
+    authorities: List[Dict[str, Any]] = []
+    for n, group in enumerate(groups, start=1):
+        members = [cites[i] for i in group]
+        variants: List[Dict[str, Any]] = []
+        for c in members:
+            for v in _own_variants(c, parsed.meta.get(c["id"], {})):
+                same = next((x for x in variants if _alnum(x["citation"]) == _alnum(v["citation"])), None)
+                if same:
+                    same["locations"] += [l for l in v["locations"] if l not in same["locations"]]
+                    same["count"] += v["count"]
+                    same["in_table"] = same["in_table"] or v["in_table"]
+                else:
+                    variants.append(v)
+        variants.sort(key=lambda v: (-v["count"], not v["in_table"]))   # stable: first-seen wins the rest
+        lead = next(c for c in members if _alnum(c["reporter"] or c["raw_text"]) == _alnum(variants[0]["citation"]))
+        name = max((c["case_name"] for c in members), key=lambda x: len(x or ""), default="")
+        claim = max((c["claimed_holding"] for c in members),
+                    key=lambda t: len(content_words(t, name)) if t else -1, default="")
+        merged = RawCitation(**{**lead, "case_name": name, "claimed_holding": claim})   # type: ignore[typeddict-item]
+        if flat:
+            merged = RawCitation(**{**merged, "serial_no": n})   # type: ignore[typeddict-item]
+        m = dict(parsed.meta.get(lead["id"], {}))
+        locs: List[Dict[str, Optional[int]]] = []
+        pages: List[int] = []
+        for c in members:
+            mc = parsed.meta.get(c["id"], {})
+            locs += [l for l in (mc.get("locations") or []) if l not in locs]
+            pages += [p for p in (mc.get("pages") or []) if p not in pages]
+        m.update(variants=variants, locations=locs or m.get("locations") or [], pages=pages or m.get("pages") or [],
+                 mentions=sum(v["count"] for v in variants))
+        if locs:
+            m["location"] = locs[0]
+        if flat:
+            m["serial"] = n
+        out.append(merged)
+        meta[merged["id"]] = m
+        a = dict(auth_by_serial.get(lead.get("serial_no"), {}))
+        if a:
+            a.update(case_name=name or a.get("case_name"), citation=merged["reporter"], claimed_proposition_summary=claim)
+            a["serial_no"] = merged["serial_no"]
+            if len(variants) > 1:
+                a["citation_variants"] = [v["citation"] for v in variants]
+            authorities.append(a)
+    if not authorities:
+        authorities = parsed.authorities["authorities"]
+    return Parsed(parsed.hierarchy, out, {**parsed.authorities, "total_primary_authorities": len(out),
+                                          "authorities": authorities}, parsed.notes, meta, raw_mentions=raw)
+
+
 def parse_compilation(doc: Document, client=None) -> Parsed:
     """Parse a document into primary authorities (to verify) and embedded secondary citations (recorded)."""
     rows, toa_pages = _find_rows(doc)
     parsed = _parse_with_toa(doc, rows, toa_pages) if len(rows) >= 2 else None
-    return parsed or _parse_flat(doc, client)
+    return cluster_entities(parsed or _parse_flat(doc, client))
 
 
 def parse_text(text: str, client=None) -> Parsed:
@@ -642,10 +725,21 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
             guess = context_name(brief_text, s_, e_)
             if guess:
                 c = RawCitation(**{**c, "case_name": guess})  # type: ignore[typeddict-item]
-        if c["case_name"] and any(t(c["case_name"]) for t in tests):
-            continue  # the brief names an authority that is already in the compilation
+        owner = next((u for u, t in zip(updated, tests) if c["case_name"] and t(c["case_name"])), None)
+        if owner is not None:   # the brief names an authority that is already in the compilation
+            if same_entity(c["case_name"], c["reporter"], owner["case_name"], owner["reporter"]):
+                om = meta[owner["id"]]   # ...under another citation string: one entity, a variant to reconcile
+                variants = om.setdefault("variants", _own_variants(owner, om))
+                loc = _location(brief_text, spans, s_)
+                hit = next((v for v in variants if _alnum(v["citation"]) == norm), None)
+                if hit:
+                    hit["locations"].append(loc)
+                    hit["count"] += 1
+                else:
+                    variants.append({"citation": c["reporter"] or c["raw_text"], "locations": [loc], "count": 1, "in_table": False})
+            continue
         known.add(norm)
-        cid = f"c{len(updated) + 1}"
+        cid = _next_id(updated)
         c = RawCitation(**{**c, "id": cid, "serial_no": next_serial})  # type: ignore[typeddict-item]
         updated.append(c)
         meta[cid] = {"serial": next_serial, "raw_snippet": _collapse(brief_text[max(0, s_ - 80): e_ + 40]),
@@ -663,7 +757,7 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
     notes = list(compilation.notes)
     if added:
         notes.append(f"{added} authorit{'y' if added == 1 else 'ies'} cited only in the brief were added.")
-    return Parsed(compilation.hierarchy, updated, {
+    return cluster_entities(Parsed(compilation.hierarchy, updated, {
         "total_primary_authorities": len(authorities),
         "total_secondary_citations": compilation.authorities["total_secondary_citations"],
-        "authorities": authorities}, notes, meta)
+        "authorities": authorities}, notes, meta))

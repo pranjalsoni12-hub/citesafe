@@ -142,7 +142,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             {k: state[k] for k in ("authorities", "hierarchy", "notes", "analysis", "mode")})
         left = None if user.is_admin else await asyncio.to_thread(userdb.units_available, user.email, db_path)
         await channel.emit({"type": "run_started", "run_id": run_id, "total": n, "units_charged": charged,
-                            "units_left": left, "hierarchy": parsed.hierarchy, "notes": parsed.notes, "mode": mode,
+                            "units_left": left, "raw_mentions": parsed.raw_mentions or n, "hierarchy": parsed.hierarchy, "notes": parsed.notes, "mode": mode,
                             "document_type": category["document_type"]})
         await channel.emit({"type": "authorities", "data": parsed.authorities})
         await channel.emit({"type": "progress", "current": 0, "total": n, "citation": "",
@@ -161,7 +161,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
 
         locations = {c["id"]: format_locations((parsed.meta.get(c["id"]) or {}).get("locations")
                                                or [(parsed.meta.get(c["id"]) or {}).get("location")]) for c in citations}
-        verdicts, unresolved = await vet_all(citations, d, emit, mode=mode, locations=locations)
+        verdicts, unresolved = await vet_all(citations, d, emit, mode=mode, locations=locations,
+                                             variants={c["id"]: (parsed.meta.get(c["id"]) or {}).get("variants") or [] for c in citations})
         order = {c["id"]: i for i, c in enumerate(citations)}
         state["verdicts"].sort(key=lambda v: order.get(v["id"], 0))
         state["unresolved"].sort(key=lambda u: order.get(u["id"], 0))

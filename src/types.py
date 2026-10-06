@@ -35,6 +35,8 @@ class VerificationResult(TypedDict):
     citation_confirmed: Optional[bool]  # the cited string appears in the judgment's text (None = not checked)
     sources: Optional[list]  # recognised legal databases / tax publishers that also carry the case (Semi-Verified only)
     corroboration: Optional[dict]  # a court/tribunal order that cites the authority when the judgment itself was not found
+    discrepancy: Optional[dict]  # entity reconciliation: {"kind": "internal"|"external", ...}, see graph.vet_entity
+    resolved_citation: Optional[str]  # the citation variant that resolved (an entity may be cited several ways in the brief)
     quotation_accuracy: Optional[str]  # "verbatim" | "paraphrased" | "distorted" for quoted text; None when nothing was quoted
 
 

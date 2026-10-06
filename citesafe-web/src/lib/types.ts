@@ -14,8 +14,26 @@ export interface DocumentAnalysis {
   total_authorities_detected: number;
 }
 
+/** An authority the brief cites under more than one citation string (see src/graph.py vet_entity). */
+export type Discrepancy =
+  | {
+      kind: "internal";
+      valid: { citation: string; locations: string[] };
+      typos: { citation: string; locations: string[] }[];
+    }
+  | {
+      kind: "external";
+      cited: string;
+      brief_cites: string[];
+      court_records: string;
+      court: string | null;
+      locations: string[];
+    };
+
 export interface Verdict {
   id: string;
+  /** Internal Discrepancy (a typo elsewhere in the brief) or a Potential Citation Typo awaiting the advocate. */
+  discrepancy?: Discrepancy | null;
   serial_no?: number | null;
   match_basis?: "CITATION" | "PARTY_NAMES" | "PARTY_YEAR_FORUM" | null;
   citation_confirmed?: boolean | null;
@@ -24,7 +42,7 @@ export interface Verdict {
   match_note?: string | null;
   /** Where in the brief the citation sits, e.g. "[Brief: Page 4, Line 18]". */
   brief_location?: string | null;
-  /** Every place the authority is mentioned ('Mentioned in: Page 1, Para 2, Line 4'), first one first. */
+  /** Every place the authority is mentioned ('Mentioned in brief: Page 1, Para 2, Line 4'), first one first. */
   brief_locations?: string[];
   /** Semi-Verified only: other recognised legal sources that carry the case. */
   sources?: ExternalSource[];
@@ -52,6 +70,9 @@ export interface UnresolvedCitation {
   reporter: string | null;
   claim: string;
   reason: string;
+  /** Every citation string the brief uses for this authority. */
+  citations_tried?: string[];
+  brief_locations?: string[];
 }
 
 /** A case cited INSIDE a primary authority's text: recorded with provenance, never verified or scored. */

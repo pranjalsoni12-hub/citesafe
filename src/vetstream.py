@@ -8,7 +8,8 @@ import re
 from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 
 from src.extractor import is_vendor_citation
-from src.graph import Deps, check_existence, vet_citation
+from src.compilation import location_body
+from src.graph import Deps, check_existence, vet_entity
 from src.retriever import citation_variants
 from src.evidence import JUDGMENT_FULL_TEXT, MENTION_ONLY, NONE, evidence_block
 from src.types import RawCitation, VerificationResult
@@ -59,14 +60,32 @@ def _where(location) -> Dict:
     return {"brief_location": locs[0] if locs else None, "brief_locations": locs}
 
 
-def verdict_dict(citation: RawCitation, result: VerificationResult, location=None) -> Dict:
+def discrepancy_block(result: VerificationResult, variants: Optional[List[Dict]] = None) -> Optional[Dict]:
+    """The reconciliation notice of an entity cited under more than one citation string (see graph.vet_entity)."""
+    d = result.get("discrepancy")
+    if not d:
+        return None
+    places = {re.sub(r"[^a-z0-9]", "", (v.get("citation") or "").lower()): [b for b in (location_body(l) for l in v.get("locations") or []) if b]
+              for v in variants or []}
+    where = lambda cite: places.get(re.sub(r"[^a-z0-9]", "", (cite or "").lower()), [])  # noqa: E731
+    if d["kind"] == "internal":
+        valid, typos = d["valid"], d["typos"]
+        return {"kind": "internal", "valid": {"citation": valid, "locations": where(valid)},
+                "typos": [{"citation": t, "locations": where(t)} for t in typos]}
+    return {"kind": "external", "cited": d["cited"], "brief_cites": d["brief_cites"], "court_records": d["court_records"],
+            "court": d.get("court"), "locations": where(d["cited"])}
+
+
+def verdict_dict(citation: RawCitation, result: VerificationResult, location=None, variants=None) -> Dict:
     """One verdict in the shape the API, the UI, history and the PDF share."""
+    cited = result.get("resolved_citation") or citation["raw_text"]   # the variant that resolved, if the brief cites it several ways
     return {
         "id": citation["id"],
         "verdict": result["status"],
-        "citation": citation["raw_text"],
+        "citation": cited,
         "case_name": citation["case_name"],
-        "reporter": citation["reporter"],
+        "reporter": cited if result.get("resolved_citation") else citation["reporter"],
+        "discrepancy": discrepancy_block(result, variants),
         "title": result.get("canonical_title") or citation["case_name"],
         "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
         "actual_holding": result.get("actual_holding"),
@@ -117,8 +136,8 @@ def existence_dict(citation: RawCitation, retrieval: Dict, location=None) -> Dic
     }
 
 
-def unresolved_dict(citation: RawCitation, reason_code: str, location=None) -> Dict:
-    return {**_where(location), "id": citation["id"], "serial_no": citation.get("serial_no"), "citation": citation["raw_text"],
+def unresolved_dict(citation: RawCitation, reason_code: str, location=None, variants=None) -> Dict:
+    return {**_where(location), "citations_tried": [v["citation"] for v in variants or [] if v.get("citation")], "id": citation["id"], "serial_no": citation.get("serial_no"), "citation": citation["raw_text"],
             "name": citation_label(citation),
             "case_name": citation["case_name"], "reporter": citation["reporter"],
             "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
@@ -129,8 +148,20 @@ def citation_label(c: RawCitation) -> str:
     return c["case_name"] or c["raw_text"]
 
 
+def _exists_any(c: RawCitation, cites: List[str], deps: Deps) -> Tuple[str, object]:
+    """Existence check of an entity: the first of its citation variants that IndianKanoon (or the web check) confirms."""
+    out: Tuple[str, object] = check_existence(c, deps)
+    for cite in cites:
+        if out[0] == "exists":
+            break
+        if cite and cite != c["reporter"]:
+            out = check_existence(RawCitation(**{**c, "raw_text": cite, "reporter": cite}), deps)  # type: ignore[typeddict-item]
+    return out
+
+
 async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
-                  concurrency: Optional[int] = None, mode: str = "full", locations: Optional[Dict[str, object]] = None) -> Tuple[List[Dict], List[Dict]]:
+                  concurrency: Optional[int] = None, mode: str = "full", locations: Optional[Dict[str, object]] = None,
+                  variants: Optional[Dict[str, List[Dict]]] = None) -> Tuple[List[Dict], List[Dict]]:
     """Vet every citation under a semaphore; emit progress / citation_resolved / citation_unresolved events.
     Returns (verdict dicts, unresolved dicts)."""
     total = len(citations)
@@ -146,17 +177,18 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             await emit({"type": "progress", "current": started, "total": total, "citation": c["raw_text"],
                         "message": f"Evaluating {citation_label(c)}..."})
             if mode == "existence_only":
-                kind, payload = await asyncio.to_thread(check_existence, c, deps)
+                kind, payload = await asyncio.to_thread(_exists_any, c, [v["citation"] for v in (variants or {}).get(c["id"]) or []], deps)
                 kind = "verdict" if kind == "exists" else kind
             else:
-                kind, payload, _ = await asyncio.to_thread(vet_citation, c, deps)
+                vs = (variants or {}).get(c["id"]) or []
+                kind, payload, _ = await asyncio.to_thread(vet_entity, c, [v["citation"] for v in vs], deps)
         if kind == "verdict":
             loc = (locations or {}).get(c["id"])
-            v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc)
+            v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc, (variants or {}).get(c["id"]))
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
         else:
-            u = unresolved_dict(c, payload, (locations or {}).get(c["id"]))
+            u = unresolved_dict(c, payload, (locations or {}).get(c["id"]), (variants or {}).get(c["id"]))
             unresolved.append(u)
             await emit({"type": "citation_unresolved", **u})
 

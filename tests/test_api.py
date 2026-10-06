@@ -892,3 +892,18 @@ def test_cors_allows_vercel_preview_origins_and_refuses_others(env):
     bad = client.options("/api/health", headers={"Origin": "https://evil.example",
                                                    "Access-Control-Request-Method": "GET"})
     assert "access-control-allow-origin" not in bad.headers
+
+
+def test_typo_twins_of_one_authority_are_one_entity_and_one_credit(env):
+    """Run 2eebc701: 8 raw hits for 6 authorities was charged, counted and reported as 8."""
+    c, _ = env
+    h = login(c, ALICE)
+    twins = " ".join(f"Again, Case{i} Ltd. v. Other{i}, (2020) {i} SCC {i + 100}, says so." for i in range(1, 9))
+    ev, _ = stream(c, h, brief_of(8) + " " + twins)
+    started = ev[0]
+    assert started["type"] == "run_started" and started["total"] == 8 and started["raw_mentions"] == 16
+    assert started["units_charged"] == 1                                  # 16 raw strings, 8 entities: ceil(8 / 8)
+    done = ev[-1]
+    assert done["type"] == "completed" and done["total"] == 8
+    resolved = [e for e in ev if e["type"] == "citation_resolved"]
+    assert len(resolved) + len([e for e in ev if e["type"] == "citation_unresolved"]) == 8   # one card per entity, never a failed twin

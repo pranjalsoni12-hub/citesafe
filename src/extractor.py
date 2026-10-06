@@ -38,7 +38,7 @@ _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("ITR", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*ITR\s+\d+(?:\s*\([A-Za-z]+\))?")),
     ("CTR", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*CTR\s+\d+(?:\s*\([A-Za-z]+\))?")),
     ("TAXMAN", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*taxmann\.com\s*\d+(?:\s*\([A-Za-z]+\))?|\b\d+\s+Taxman\s+\d+", re.I)),
-    ("DLT", re.compile(r"\b\d{4}\s*\(\d+\)\s*DLT\s+\d+|\(\d{4}\)\s*\d+\s*DLT\s+\d+")),
+    ("DLT", re.compile(r"\b\d{4}\s*\(\d+\)\s*DLT\s+\d+|\(\d{4}\)\s*\d+\s*DLT\s+\d+|\b\d{1,3}\s*\(\d{4}\)\s*DLT\s+\d+")),
     ("COMPCAS", re.compile(r"[\[(]\d{4}[\])]\s*\d+\s*Comp\.?\s*Cas\.?\s+\d+(?:\s*\([A-Za-z]+\))?")),
     ("MANU", re.compile(r"\bMANU\s*/\s*[A-Z]{2,5}\s*/\s*\d{3,6}\s*/\s*\d{4}")),  # Manupatra vendor id
     ("SCC", re.compile(r"\(\d{4}\)\s*\d+\s*SCC(?:\s*\([A-Za-z]+\))?\s+\d+")),
@@ -60,6 +60,7 @@ _LEAD_STOP = {"See", "Also", "Cf", "Cf.", "Vide", "In", "Per", "Compare", "Follo
               "Furthermore", "Thus", "Hence", "Finally", "Firstly", "Secondly", "Thirdly", "Similarly", "Accordingly",
               "Therefore", "Further", "Additionally", "Recently", "Subsequently", "Lastly", "Notably", "Indeed",
               "Reliance", "Relying", "Reference", "Refer", "As", "Per", "Under", "Even", "Again"}
+TABLE_HEADERS = {"principle", "sr", "sno", "case", "date", "particulars", "citation", "proposition", "ratio"}   # column headings of an authorities table, never part of a party name
 _CONNECTORS = {"of", "and", "&", "for", "by"}  # lowercase glue words a party name never starts with
 _TRAIL_RE = re.compile(
     r"(?:,?\s*(?:reported\s+(?:in|at)|reported|cited\s+as|decided\s+in|at))$", re.I
@@ -193,6 +194,8 @@ def _case_name(text: str, masked: str, start: int, lower: int) -> str:
     if bounds:
         lo += bounds[-1].end()
     prefix = text[lo:start]
+    if "|" in prefix:   # a table cell never continues into the next one
+        prefix = prefix.rsplit("|", 1)[1]
     prev = None
     while prev != prefix:
         prev = prefix
@@ -202,7 +205,7 @@ def _case_name(text: str, masked: str, start: int, lower: int) -> str:
     if not m:
         return ""
     p1 = m.group("p1").split()
-    while p1 and (p1[0] in _LEAD_STOP or p1[0] in _CONNECTORS):
+    while p1 and (p1[0] in _LEAD_STOP or p1[0] in _CONNECTORS or (len(p1) > 1 and p1[0].lower().strip(".:") in TABLE_HEADERS)):
         p1.pop(0)
     if not p1:
         return ""
@@ -430,6 +433,10 @@ def sanitize_case_name(name: Optional[str]) -> str:
     """A clean case name, or ''. Already-clean names pass through unchanged; a sentence, a lead-in or a paragraph is
     cut down to its last 'X v. Y' pair; anything else that is not a short name is dropped (never sent to a search)."""
     name = _collapse(name or "")
+    words = name.split()
+    while len(words) > 2 and words[0].lower().strip(".:|") in TABLE_HEADERS:   # 'Principle Larsen & Toubro ...'
+        words.pop(0)
+    name = " ".join(words)
     if not name:
         return ""
     first = name.split()[0]

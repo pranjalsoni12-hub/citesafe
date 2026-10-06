@@ -71,7 +71,7 @@ def test_the_pdf_card_lists_sources_ends_with_the_caution_and_says_mentioned_in(
          "evidence": {"corroboration": {"court": "Delhi High Court", "order_title": "ITO vs DG Housing", "decision_date": "1 March 2012", "url": "https://indiankanoon.org/doc/1/",
                                         "para": 15, "line": 2, "quote": "CIT vs. Sunbeam Auto Ltd. (2011) 332 ITR 167 (Del)"}}}
     text = _pdf(v)
-    assert "Mentioned in: ITO vs DG Housing (Delhi High Court, 1 March 2012)" in text and "Location: Para 15" in text and "Context: " in text
+    assert "Cited in order: ITO vs DG Housing (Delhi High Court, 1 March 2012)" in text and "Location: Para 15" in text and "Context: " in text
     assert "Read Judgment Excerpt on IndianKanoon (Para 15)" in text and "Also found in other legal sources (1)" in text and "Taxmann" in text
     assert SEMI_CAUTION in text
 

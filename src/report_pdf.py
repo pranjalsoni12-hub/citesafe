@@ -39,14 +39,14 @@ def _label(v: Dict[str, Any]) -> str:
 
 
 def location_text(v: Dict[str, Any]) -> str:
-    """'Mentioned in: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2' (older runs stored '[Brief: ...]' strings)."""
+    """'Mentioned in brief: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2' (older runs stored '[Brief: ...]' strings)."""
     raw = v.get("brief_locations") or ([v["brief_location"]] if v.get("brief_location") else [])
     parts: List[str] = []
     for r in raw:
-        r = re.sub(r"^\s*(?:\[Brief:\s*|Mentioned\s+in\w*\s*:?\s*)|\]\s*$", "", str(r)).strip(" |")
+        r = re.sub(r"^\s*(?:\[Brief:\s*|Mentioned\s+in\w*(?:\s+brief)?\s*:?\s*)|\]\s*$", "", str(r)).strip(" |")
         if r and r not in parts:
             parts.append(r)
-    return "Mentioned in: " + " | ".join(parts) if parts else ""
+    return "Mentioned in brief: " + " | ".join(parts) if parts else ""
 
 
 SEMI_CAUTION = ("Found across multiple legal databases and judicial orders. As the full standalone judgment transcript could not be "
@@ -336,7 +336,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                               ("LEFTPADDING", (0, 0), (0, -1), 7), ("RIGHTPADDING", (1, 0), (1, -1), 0),
                               ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
     body: List[Any] = [head, Spacer(1, 8)]
-    if location_text(v) and v["verdict"] != "FABRICATED_PRECEDENT":
+    if location_text(v):
         body.append(Paragraph(_t(location_text(v)), S["loc"]))   # where in the document, directly above the claim
         body.append(Spacer(1, 12))
     if v["verdict"] == "MISQUOTED_JUDGMENT":
@@ -353,7 +353,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(t)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
-                              "Do not cite it until you have the judgment in hand.", S["cell"])]],
+                              "Do not cite it until you have the judgment in hand." + (f"<br/><b>Why:</b> {_t(v.get('reason'))}" if v.get("reason") else ""), S["cell"])]],
                   colWidths=[174 * mm])
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), bg), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
                                ("LEFTPADDING", (0, 0), (-1, -1), 7), ("TOPPADDING", (0, 0), (-1, -1), 5),
@@ -368,7 +368,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     if cor:
         meta = ", ".join(x for x in (cor.get("court"), cor.get("decision_date")) if x)
         para = cor.get("para")
-        body.append(Paragraph(f'<b>Mentioned in:</b> {_t(cor.get("order_title") or "an order")}' + (f" ({_t(meta)})" if meta else ""), S["cell"]))
+        body.append(Paragraph(f'<b>Cited in order:</b> {_t(cor.get("order_title") or "an order")}' + (f" ({_t(meta)})" if meta else ""), S["cell"]))
         if para:
             body.append(Paragraph(f"<b>Location:</b> Para {para}", S["cell"]))
         if cor.get("quote"):
@@ -389,6 +389,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                       f'color="#0F0E0D"><u>{_t(x.get("title") or x.get("domain"))}</u></link>', S["cell"]))
             body.append(Spacer(1, 6))
         body.append(Paragraph(f"<i>{_t(SEMI_CAUTION)}</i>", S["small"]))
+    body += _discrepancy(v.get("discrepancy"))
     if v.get("match_note"):
         body.append(Paragraph(f'<font color="#B45309"><i>{_t(v["match_note"])}</i></font>', S["cell"]))
     if embedded:
@@ -401,6 +402,34 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     body.append(Spacer(1, 12))
     body.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceAfter=16))   # 28pt between consecutive cards
     return KeepTogether(body)
+
+
+def _at(locs: List[str]) -> str:
+    return " in the brief at " + " | ".join(locs) if locs else " in the brief"
+
+
+def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
+    """The reconciliation notice of an authority the brief cites under more than one citation string."""
+    if not d:
+        return []
+    out: List[Any] = [Spacer(1, 4)]
+    if d.get("kind") == "internal":
+        v = d["valid"]
+        out.append(Paragraph("<b>Internal Discrepancy Detected:</b>", S["cell"]))
+        for t in d["typos"]:
+            out.append(Paragraph(f"&bull; Cited as {_t(t['citation'])}{_t(_at(t.get('locations') or []))}.", S["cell"]))
+        out.append(Paragraph(f"&bull; Correctly cited as {_t(v['citation'])}{_t(_at(v.get('locations') or []))}.", S["cell"]))
+        out.append(Paragraph(f"CiteSafe verified this authority using the authentic record ({_t(v['citation'])}). Please correct the typo"
+                             f" at {_t(' | '.join(t for x in d['typos'] for t in (x.get('locations') or [])) or 'the brief')} in your brief before filing.",
+                             S["narr"]))
+    else:
+        court = f" ({_t(d['court'])})" if d.get("court") else ""
+        out.append(Paragraph("<b>Potential Citation Typo Detected:</b>", S["cell"]))
+        out.append(Paragraph(f"&bull; Brief cites: {_t(d['cited'])}{_t(_at(d.get('locations') or []))}.", S["cell"]))
+        out.append(Paragraph(f"&bull; Court records locate: {_t(d['court_records'])}{court}.", S["cell"]))
+        out.append(Paragraph("The proposition was not audited against an unconfirmed citation. Correct the citation in the brief and re-verify.",
+                             S["narr"]))
+    return out
 
 
 LEGEND_VERDICTS = [
@@ -486,8 +515,16 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
     if run.get("unresolved"):
         story += [Spacer(1, 6), Paragraph("Could not confirm / not checked" if run.get("mode") == "existence_only"
                                           else "Not checked (no verdict given)", S["h3"])]
-        for u in run["unresolved"]:
-            story.append(Paragraph(f"&bull; {_t(u.get('name'))} &mdash; {_t(u.get('reason'))}", S["cell"]))
+        for u in run["unresolved"]:   # a diagnostic card per authority: where the brief cites it, what was tried, why it failed
+            tried = u.get("citations_tried") or ([u["citation"]] if u.get("citation") else [])
+            locs = location_text(u)
+            lines = [Paragraph(f"<b>{_t(u.get('name'))}</b>" + (f" &bull; Sr. No. {u['serial_no']}" if u.get("serial_no") else ""), S["cell"])]
+            if locs:
+                lines.append(Paragraph(_t(locs), S["loc"]))
+            if tried:
+                lines.append(Paragraph(f"<b>Citations tried:</b> {_t(' ; '.join(tried))}", S["cell"]))
+            lines.append(Paragraph(f"<b>Reason:</b> {_t(u.get('reason'))}. No verdict was given; retry once the source is reachable.", S["cell"]))
+            story.append(KeepTogether(lines + [Spacer(1, 6)]))
     story += [Paragraph("Verification Details", S["h2"])]
     story += [_detail(i, v, by_serial.get(v.get("serial_no"))) for i, v in enumerate(verdicts, 1)]
     att = Table([[[Paragraph(_t(AUDIT_NOTE_EXISTENCE if run.get("mode") == "existence_only" else AUDIT_NOTE), S["body"]),

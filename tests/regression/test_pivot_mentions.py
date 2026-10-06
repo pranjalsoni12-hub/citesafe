@@ -107,20 +107,20 @@ def test_a_repeated_citation_is_one_card_with_every_place_listed():
     parsed = parse_compilation(load_document("b.txt", TEXT.encode()))
     assert len(parsed.citations) == 1
     meta = parsed.meta[parsed.citations[0]["id"]]
-    assert format_locations(meta["locations"]) == ["Mentioned in: Page 2, Para 2, Line 1", "Mentioned in: Page 3, Para 2, Line 1"]
+    assert format_locations(meta["locations"]) == ["Mentioned in brief: Page 2, Para 2, Line 1", "Mentioned in brief: Page 3, Para 2, Line 1"]
 
 
 def test_format_drops_unknown_parts_and_has_no_brief_word():
-    assert format_location({"page": 1, "para": 2, "line": 4}) == "Mentioned in: Page 1, Para 2, Line 4"
-    assert format_location({"page": None, "para": None, "line": 9}) == "Mentioned in: Line 9"
+    assert format_location({"page": 1, "para": 2, "line": 4}) == "Mentioned in brief: Page 1, Para 2, Line 4"
+    assert format_location({"page": None, "para": None, "line": 9}) == "Mentioned in brief: Line 9"
     assert format_location({"page": None, "para": None, "line": None}) is None
 
 
 def _verdict(**extra):
     v = {"id": "c1", "verdict": "UNVERIFIED_REFERENCE", "citation": CITE, "case_name": "CIT v. Amitabh Bachchan", "title": "CIT v. Amitabh Bachchan",
          "claim": "x.", "reason": "note", "url": "https://indiankanoon.org/doc/12345/", "court": "ITAT", "serial_no": 1,
-         "brief_location": "Mentioned in: Page 1, Para 2, Line 4",
-         "brief_locations": ["Mentioned in: Page 1, Para 2, Line 4", "Mentioned in: Page 3, Para 7, Line 2"],
+         "brief_location": "Mentioned in brief: Page 1, Para 2, Line 4",
+         "brief_locations": ["Mentioned in brief: Page 1, Para 2, Line 4", "Mentioned in brief: Page 3, Para 7, Line 2"],
          "evidence": {"corroboration": {"court": "Income Tax Appellate Tribunal - Kolkata", "order_title": "Puspa Devi", "url": "https://indiankanoon.org/doc/12345/",
                                         "para": 1, "line": 1, "quote": "CIT v. Amitabh Bachchan, (2016) 384 ITR 200 (SC)"}}}
     v.update(extra)
@@ -131,14 +131,14 @@ def test_the_pdf_lists_every_location_inline_and_labels_the_judicial_mention():
     run = {"run_id": "r", "created_at": "2026-10-06 10:00:00", "title": "t", "citations_total": 1, "status": "completed",
            "verdicts": [_verdict()], "unresolved": [], "summary": {"score": 50, "good": 0, "misquoted": 0, "fabricated": 0, "unverified": 1}, "mode": "full"}
     text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(build_pdf(run))).pages).split())
-    assert "Mentioned in: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2" in text
-    assert "Semi-Verified Record" in text and "Mentioned in: Puspa Devi (Income Tax Appellate Tribunal - Kolkata)" in text and "Location: Para 1" in text
+    assert "Mentioned in brief: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2" in text
+    assert "Semi-Verified Record" in text and "Cited in order: Puspa Devi (Income Tax Appellate Tribunal - Kolkata)" in text and "Location: Para 1" in text
     assert "[Brief" not in text
 
 
 def test_older_runs_with_bracketed_locations_still_render_cleanly():
     from src.report_pdf import location_text
-    assert location_text({"brief_location": "[Brief: Page 4, Line 18]"}) == "Mentioned in: Page 4, Line 18"
+    assert location_text({"brief_location": "[Brief: Page 4, Line 18]"}) == "Mentioned in brief: Page 4, Line 18"
 
 
 def test_every_amber_reference_is_a_semi_verified_record():

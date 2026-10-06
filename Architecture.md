@@ -321,7 +321,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - PDF: legend pills coloured per status; cards sorted by Sr. No.; `location_text` normalises every stored location form.
 
 ## Phase 23: Semi-Verified card layout
-- Card face: "Mentioned in: <citing case> (<court>, <date>)", "Location: Para N" (the order's own printed paragraph), "Context", and "Read Judgment Excerpt on IndianKanoon (Para N)". The link uses a real `#p_N` element when the document has several, else a text-fragment anchor on the citation (IK pages held in one block have only `p_1`).
+- Card face: "Cited in order: <citing case> (<court>, <date>)", "Location: Para N" (the order's own printed paragraph), "Context", and "Read Judgment Excerpt on IndianKanoon (Para N)". The link uses a real `#p_N` element when the document has several, else a text-fragment anchor on the citation (IK pages held in one block have only `p_1`).
 - "Also found in other legal sources (X)": publisher + linked title only (`fallback.external_sources`, recognised publishers, title must carry every distinctive party word). Advisory footer at the bottom of every Semi-Verified card and PDF entry.
 
 ## Phase 24: Case name first, ranked sources, audit wording
@@ -337,3 +337,11 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - Prompts open with the impartial-auditor directive; the model returns `finding` (supports | paraphrase | not_addressed | inverted | alien_subject), not a verdict.
 - `verifier.rubric_verdict`: inverted counts only with a passage (contradicting or supporting quote) that is in the judgment and shares claim words, then `confirm_inversion` (an independent second reviewer) must agree; alien_subject counts only when no 1,500-character window of the judgment covers >= 40% of the claim's subject words (`best_window_coverage`); everything else is Verified Good Law (Paraphrased). A snippet can never prove absence; a missing finding never accuses.
 - Tests: `tests/regression/test_rubric.py` (NTPC and Rekhi guards, evidence gates, directive text); `tests/_fakes.accusing` builds a rubric-compliant accusation for fakes.
+
+## Phase 27: Entity clustering and billing
+- `src/entities.py`: `party_key` (distinctive words of each side, abbreviations expanded, corporate tags and table headings dropped), `near_citations` (same reporter series, at most one number differs: page, volume or year), `same_entity`, `cluster_indices`. Order-independent; two decisions between the same parties in different series, or differing in several numbers, stay separate.
+- `compilation.cluster_entities` runs at the end of `parse_compilation` and `merge_with_brief`, so billing (`userdb.units_for(len(citations))`), the Table of Authorities and the report all see the same M. `Parsed.raw_mentions` records N; `run_started` carries `raw_mentions`. The lead citation is the most-cited, table-sourced on ties; `meta[id]['variants']` = `[{citation, count, in_table, locations}]`.
+- `graph.vet_entity`: variants are tried until one resolves exactly (`match_basis == CITATION` or header-confirmed). Scenario A: the valid variant is audited, the rest become `discrepancy = {kind: internal, valid, typos}`. Scenario B: a judgment found by party names whose header lists a near-miss citation (`registry_citation`) returns `kind: external`, a Semi-Verified Record with no audit; Accept re-verifies through `POST /api/vet-citation` (same entity, no new credit). Scenario C unchanged.
+- `extractor`: DLT's own `65 (1997) DLT 166` shape is recognised; `TABLE_HEADERS` (Principle, Case, Date...) never prefix a party name (`_case_name` also stops at a `|` cell boundary).
+- Labels: brief pinpoints "Mentioned in brief: Page X, Para Y, Line Z"; citing order "Cited in order:". PDF: "Internal Discrepancy Detected" / "Potential Citation Typo Detected" blocks, diagnostic cards for unchecked and fabricated authorities.
+- Tests: `tests/regression/test_entities.py`, `tests/test_api.py::test_typo_twins_of_one_authority_are_one_entity_and_one_credit`.

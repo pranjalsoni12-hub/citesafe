@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, ChevronDown, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
-import type { Corroboration, ExternalSource, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Corroboration, Discrepancy, ExternalSource, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
 
 const ICON = {
@@ -20,10 +20,10 @@ export function corroborationOf(v: { verdict: VerdictKind; evidence?: { corrobor
   return v.verdict === "UNVERIFIED_REFERENCE" ? (v.evidence?.corroboration ?? null) : null;
 }
 
-/** 'Mentioned in: Page 1, Para 2, Line 4'; older saved runs stored '[Brief: Page 1, Line 4]'. */
+/** 'Mentioned in brief: Page 1, Para 2, Line 4' (a place in the advocate's own draft); older saved runs stored '[Brief: Page 1, Line 4]'. */
 export function cleanLocation(s: string) {
-  const body = s.replace(/^\s*(?:\[Brief:\s*|Mentioned\s+in\w*\s*:?\s*)|\]\s*$/g, "").replace(/[\s|]+$/, "").trim();
-  return body ? `Mentioned in: ${body}` : "";
+  const body = s.replace(/^\s*(?:\[Brief:\s*|Mentioned\s+in\w*(?:\s+brief)?\s*:?\s*)|\]\s*$/g, "").replace(/[\s|]+$/, "").trim();
+  return body ? `Mentioned in brief: ${body}` : "";
 }
 
 export const SEMI_CAUTION =
@@ -35,7 +35,7 @@ function MentionedIn({ c }: { c: Corroboration }) {
   return (
     <div className="mt-3 space-y-1.5 rounded-lg bg-stone-50 p-3 text-sm leading-relaxed">
       <p>
-        <span className="font-medium">Mentioned in:</span> {c.order_title}
+        <span className="font-medium">Cited in order:</span> {c.order_title}
         {meta ? ` (${meta})` : ""}
       </p>
       {c.para ? (
@@ -109,7 +109,7 @@ function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_location
       {open && (
         <ul className="mt-1.5 space-y-1 border-l border-stone-200 pl-3">
           {rest.map((r) => (
-            <li key={r}>{r.replace(/^Mentioned in:\s*/, "")}</li>
+            <li key={r}>{r.replace(/^Mentioned in(?: brief)?:\s*/, "")}</li>
           ))}
         </ul>
       )}
@@ -150,6 +150,7 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 }
 
 export interface CardData {
+  discrepancy?: Discrepancy | null;
   brief_location?: string | null;
   brief_locations?: string[];
   sources?: ExternalSource[];
@@ -193,6 +194,92 @@ function Reason({ text }: { text: string }) {
           {open ? "Show less" : "Show more"}
         </button>
       )}
+    </div>
+  );
+}
+
+const at = (locs: string[]) => (locs.length ? ` in the brief at ${locs.join(" | ")}` : " in the brief");
+
+/** Scenario A (a typo elsewhere in the brief) and scenario B (every citation is off; the court record differs). */
+function DiscrepancyNotice({
+  d,
+  caseName,
+  claim,
+  onRecheck,
+}: {
+  d: Discrepancy;
+  caseName: string;
+  claim: string;
+  onRecheck?: (values: RecheckValues) => Promise<string | null>;
+}) {
+  const [state, setState] = useState<"idle" | "busy" | "kept">("idle");
+  const [error, setError] = useState<string | null>(null);
+  if (d.kind === "internal") {
+    return (
+      <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
+        <p className="font-semibold">Internal Discrepancy Detected:</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          {d.typos.map((t) => (
+            <li key={t.citation}>
+              Cited as {t.citation}
+              {at(t.locations)}.
+            </li>
+          ))}
+          <li>
+            Correctly cited as {d.valid.citation}
+            {at(d.valid.locations)}.
+          </li>
+        </ul>
+        <p className="mt-1.5">
+          CiteSafe verified this authority using the authentic record ({d.valid.citation}). Please correct the typo at{" "}
+          {d.typos.flatMap((t) => t.locations).join(" | ") || "the brief"} in your brief before filing.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
+      <p className="font-semibold">Potential Citation Typo Detected:</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5">
+        <li>
+          Brief cites: {caseName}, {d.cited}
+          {at(d.locations)}.
+        </li>
+        <li>
+          Court records locate: {d.court_records}
+          {d.court ? ` (${d.court})` : ""}.
+        </li>
+      </ul>
+      {state !== "kept" && onRecheck && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={state === "busy"}
+            onClick={async () => {
+              setState("busy");
+              setError(null);
+              const err = await onRecheck({ case_name: caseName, reporter: d.court_records, claim });
+              if (err) {
+                setError(err);
+                setState("idle");
+              }
+            }}
+            className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+          >
+            {state === "busy" ? "Verifying…" : "Accept Suggestion & Verify"}
+          </button>
+          <button
+            type="button"
+            disabled={state === "busy"}
+            onClick={() => setState("kept")}
+            className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700"
+          >
+            Keep Original Unverified
+          </button>
+        </div>
+      )}
+      {state === "kept" && <p className="mt-2 text-xs">Kept as cited: the proposition stays unverified.</p>}
+      {error && <p className="mt-2 text-xs text-[#B91C1C]">{error}</p>}
     </div>
   );
 }
@@ -271,6 +358,9 @@ export function VerdictCard({
         </p>
       )}
       {showMatched && <p className="mt-1 text-xs text-stone-500">Matched: {v.title}</p>}
+      {v.discrepancy && (
+        <DiscrepancyNotice d={v.discrepancy} caseName={caseName} claim={v.claim} onRecheck={onRecheck} />
+      )}
 
       {v.verdict === "FABRICATED_PRECEDENT" && (
         <div className="mt-3 rounded-lg bg-[#FEE2E2] p-4 text-[#B91C1C]">
