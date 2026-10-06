@@ -19,7 +19,7 @@ from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
 from src.extractor import extract_sections, sanitize_case_name, structural_problem
 from src.extractor import citation_year_value
-from src.retriever import SearchUnavailable, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
+from src.retriever import SearchUnavailable, build_citation_query, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
 from src.verifier import citation_year, tests_proposition, unvouched_result, title_matches, verify_citation, year_plausible, zero_hit_result
 
@@ -455,6 +455,62 @@ def vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
     return kind, payload, retrieval
 
 
+def verify_original(c: RawCitation, deps: Deps, *, registry: Optional[str] = None,
+                    court: Optional[str] = None) -> Tuple[str, object, Optional[dict]]:
+    """Counsel kept the citation as written. Verbatim lookup of THAT string only: IndianKanoon's exact-citation query (a hit
+    must carry the cited string in its own header), then the domain-restricted web check by the citation string. No party-name
+    relaxation and no registry suggestion. A hit is audited as normal; nothing found anywhere is Fabricated Precedent (the
+    standing rule: both checks ran); if the web check could not run the answer is 'could not confirm'. Never raises."""
+    try:
+        c = _clean(c)
+        variants = citation_variants(c["reporter"])
+        if not variants:
+            return "unresolved", "not_confirmed", None
+        cite = variants[0]
+        year = citation_year(c)
+        search = deps.search_fn or _retriever.default_search
+        fetch = deps.doc_fn or fetch_doc_text
+        q = build_citation_query(cite)
+        accept = (lambda h: title_matches(c["case_name"], h["title"]) and year_plausible(h["title"], year)) if c["case_name"] else (lambda h: True)
+        for hit in [h for h in _retriever.parse_results(search(q)) if accept(h)][:3]:
+            try:
+                text = fetch(hit["url"])
+            except APIUnavailable:
+                return "unresolved", "lookup", None
+            except Exception:
+                text = None
+            if text and citation_in_text(c["reporter"], text) is True:   # the judgment's own header carries the cited string
+                r = {**_retriever._result(q, False, [hit], "CITATION"), "snippet": text, "citation_confirmed": True}
+                kind, payload = _verify_one(c, r, deps, test_proposition=True)
+                return kind, payload, (r if kind == "verdict" else None)
+        ws = _web_search(deps)
+        web_ran = ws is not None or deps.search_fn is not None
+        if ws is not None:
+            from src import fallback as _fb
+            party = _retriever.private_party(c["case_name"]) if c["case_name"] else ""
+            res = ws(f'"{cite}"' + (f' "{party}"' if party else "")) or []
+            for r in res:
+                blob = f"{r.get('title') or ''} {r.get('body') or r.get('snippet') or ''}"
+                if re.sub(r"\W", "", cite.lower()) in re.sub(r"\W", "", blob.lower()) and (
+                        not c["case_name"] or title_matches(c["case_name"], blob[:400])):
+                    url = r.get("href") or r.get("url") or ""
+                    return "verdict", _unindexed_result(c, "UNVERIFIED", {
+                        "title": c["case_name"], "source_url": url, "domain": _fb.domain_of(url),
+                        "note": _fb.unverified_note(url)}), None
+        if evidence.decide_missing(web_ran, "vendor" if _vendor_only(c["reporter"]) else "open", bool(structural_problem(c["reporter"]))) == evidence.NOT_CONFIRMED:
+            return "unresolved", "not_confirmed", None
+        note = f"Counsel chose to verify original citation {cite}; no official reported decision found."
+        if registry:
+            note += f" Court records locate this case as {registry}" + (f" ({court})" if court else "") + "; that suggestion was not taken."
+        v = zero_hit_result(c, note)
+        return "verdict", {**v, "discrepancy": {"kind": "declined", "cited": cite, "court_records": registry, "court": court},
+                           "resolved_citation": cite}, None
+    except SearchUnavailable:
+        return "unresolved", "lookup", None
+    except Exception:
+        return "unresolved", "error", None
+
+
 def _rank(kind: str, payload: object) -> int:
     """How well one citation variant resolved: 0 exact, 1 found but not by its citation, 2 nothing found, 3 lookup failed."""
     if kind != "verdict":
@@ -490,7 +546,10 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
             best = (rank, kind, payload, retrieval, cite)
         if rank == 0:
             break
-    if best is not None and best[0] == 0:
+    if best is not None and best[0] <= 1 and best[2].get("status") in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT") \
+            and best[2].get("citation_confirmed") is not False:
+        # A judgment was read. However it was found (live, alias or the precedent cache, which carries no match basis),
+        # every OTHER citation string the brief uses for this entity is reported as a discrepancy.
         _, kind, payload, retrieval, cite = best
         others = [x for x in cites if x != cite]
         if others:

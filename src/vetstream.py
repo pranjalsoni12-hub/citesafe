@@ -5,7 +5,7 @@ and the rest carry on.
 """
 import asyncio
 import re
-from typing import Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
@@ -25,6 +25,12 @@ _CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMEN
           "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
 Emit = Callable[[Dict], Awaitable[None]]
+
+
+def is_pending(v: Dict[str, Any]) -> bool:
+    """A card waiting for counsel: the brief's citation looks like a typo of a court record and nobody has decided yet."""
+    d = v.get("discrepancy") or {}
+    return v.get("verdict") == "UNVERIFIED_REFERENCE" and d.get("kind") == "external" and d.get("action") == "required"
 
 
 def clean_claim(claim: str, case_name: str) -> str:
@@ -72,7 +78,10 @@ def discrepancy_block(result: VerificationResult, variants: Optional[List[Dict]]
         valid, typos = d["valid"], d["typos"]
         return {"kind": "internal", "valid": {"citation": valid, "locations": where(valid)},
                 "typos": [{"citation": t, "locations": where(t)} for t in typos]}
-    return {"kind": "external", "cited": d["cited"], "brief_cites": d["brief_cites"], "court_records": d["court_records"],
+    if d["kind"] == "declined":   # counsel kept the original citation; the registry match stays on record as context
+        return {"kind": "declined", "cited": d["cited"], "court_records": d.get("court_records"), "court": d.get("court"),
+                "locations": where(d["cited"])}
+    return {"kind": "external", "action": "required", "cited": d["cited"], "brief_cites": d["brief_cites"], "court_records": d["court_records"],
             "court": d.get("court"), "locations": where(d["cited"])}
 
 

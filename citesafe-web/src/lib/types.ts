@@ -22,7 +22,16 @@ export type Discrepancy =
       typos: { citation: string; locations: string[] }[];
     }
   | {
+      kind: "declined"; // counsel kept the original citation
+      cited: string;
+      court_records: string | null;
+      court: string | null;
+      locations: string[];
+    }
+  | {
       kind: "external";
+      /** "required" while counsel has not yet accepted or kept the citation. */
+      action?: "required";
       cited: string;
       brief_cites: string[];
       court_records: string;
@@ -145,13 +154,15 @@ export interface RecheckValues {
 }
 
 export type RecheckResponse =
-  | { status: "resolved"; data: Verdict; summary: RunSummary | null }
+  | { status: "resolved"; data: Verdict; summary: RunSummary | null; units_left?: number | null }
   | { status: "unresolved"; reason: string; name: string };
 
 export interface RunSummary {
   mode?: RunMode;
   confirmed?: number;
   score: number | null;
+  /** Typo cards waiting for counsel: the score is withheld and the PDF locked while this is above 0. */
+  pending?: number;
   good: number;
   unverified?: number;
   misquoted: number;

@@ -12,8 +12,9 @@ function bandColor(score: number) {
 }
 
 /** Circular 0-100 meter. */
-export function ScoreGauge({ score }: { score: number }) {
-  const s = Math.max(0, Math.min(100, score));
+export function ScoreGauge({ score }: { score: number | null }) {
+  const pending = score === null;
+  const s = Math.max(0, Math.min(100, score ?? 0));
   return (
     <div
       className="relative h-36 w-36"
@@ -21,7 +22,8 @@ export function ScoreGauge({ score }: { score: number }) {
       aria-label="Citation Integrity Score"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={s}
+      aria-valuenow={pending ? undefined : s}
+      aria-valuetext={pending ? "Score pending" : undefined}
     >
       <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
         <circle cx="60" cy="60" r={R} fill="none" stroke="var(--color-line)" strokeWidth="10" />
@@ -30,7 +32,7 @@ export function ScoreGauge({ score }: { score: number }) {
           cy="60"
           r={R}
           fill="none"
-          stroke={bandColor(s)}
+          stroke={pending ? "var(--color-line)" : bandColor(s)}
           strokeWidth="10"
           strokeLinecap="round"
           strokeDasharray={C}
@@ -40,8 +42,14 @@ export function ScoreGauge({ score }: { score: number }) {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-serif text-4xl">{s}</span>
-        <span className="text-[11px] uppercase tracking-wider text-stone-500">of 100</span>
+        {pending ? (
+          <span className="px-3 text-center font-serif text-lg leading-tight text-stone-500">Score Pending</span>
+        ) : (
+          <>
+            <span className="font-serif text-4xl">{s}</span>
+            <span className="text-[11px] uppercase tracking-wider text-stone-500">of 100</span>
+          </>
+        )}
       </div>
     </div>
   );

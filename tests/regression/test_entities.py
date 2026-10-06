@@ -181,7 +181,7 @@ def test_scenario_b_a_near_miss_citation_is_suggested_and_not_audited(monkeypatc
     assert v["discrepancy"]["kind"] == "external" and v["discrepancy"]["court_records"] == "65 (1997) DLT 166"
     assert "has not been audited" in v["discrepancy_notes"]
     block = discrepancy_block(v, [{"citation": "65 (1999) DLT 166", "locations": [{"page": None, "para": 2, "line": 4}]}])
-    assert block == {"kind": "external", "cited": "65 (1999) DLT 166", "brief_cites": ["65 (1999) DLT 166"],
+    assert block == {"kind": "external", "action": "required", "cited": "65 (1999) DLT 166", "brief_cites": ["65 (1999) DLT 166"],
                      "court_records": "65 (1997) DLT 166", "court": "Delhi High Court", "locations": ["Para 2, Line 4"]}
 
 
@@ -237,9 +237,9 @@ def test_the_pdf_prints_the_internal_discrepancy_notice_once_per_entity():
          "typos": [{"citation": "(2009) 1 SCC 269", "locations": ["Para 3, Line 11"]}]}
     text = " ".join(_text(_run([_card(discrepancy=d)])).split())
     assert "Internal Discrepancy Detected" in text and "Cited as (2009) 1 SCC 269 in the brief at Para 3, Line 11" in text
-    assert "Correctly cited as (2009) 1 SCC 267 in the brief at Para 8, Line 11" in text
-    assert "verified this authority using the authentic record ((2009) 1 SCC 267)" in text
-    assert "Please correct the typo at Para 3, Line 11 in your brief before filing" in text
+    assert "Also cited as (2009) 1 SCC 267 in the brief at Para 8, Line 11" in text
+    assert "verified the authority using the authentic record ((2009) 1 SCC 267)" in text
+    assert "Please correct the typo in your brief before filing" in text
     assert "Total citations checked: 1 of 1" in text and "Not checked" not in text
     assert text.count("Boghara Polyfab") >= 1 and "Mentioned in brief: Para 8, Line 11" in text
 
@@ -294,3 +294,30 @@ def test_a_sibling_order_does_not_hide_the_reported_judgment_and_its_typo(tmp_pa
     kind, r, _ = _retrieve_one(c, d)
     assert kind == "retrieval" and r["canonical_url"].endswith("/1073965/") and r["citation_confirmed"] is False
     assert registry_citation(["65 (1999) DLT 166"], r["snippet"]) == ("65 (1997) DLT 166", False)
+
+
+# ---------- run 405d0413: the Internal Discrepancy notice must not depend on the cache path ----------
+
+@pytest.mark.parametrize("order", [["(2009) 1 SCC 267", "(2009) 1 SCC 269"], ["(2009) 1 SCC 269", "(2009) 1 SCC 267"]])
+def test_a_warm_cache_still_reports_the_internal_discrepancy(monkeypatch, order):
+    """Served from the precedent cache a retrieval carries no match_basis and no header check, so nothing ranks as 'exact'; the notice was dropped."""
+    warm = _verdict(basis=None, confirmed=None, source="CACHE")
+    _script(monkeypatch, {"(2009) 1 SCC 267": ("verdict", dict(warm), {}), "(2009) 1 SCC 269": ("verdict", dict(warm), {})})
+    kind, v, _ = vet_entity(_c(order[0]), order, None)
+    assert kind == "verdict" and v["status"] == "VERIFIED_GOOD_LAW"
+    assert v["discrepancy"]["kind"] == "internal" and len(v["discrepancy"]["typos"]) == 1
+    assert v["discrepancy"]["valid"] == v["resolved_citation"] and v["resolved_citation"] not in v["discrepancy"]["typos"]
+
+
+def test_a_confirmed_variant_beats_a_cache_sourced_one_for_the_valid_citation(monkeypatch):
+    _script(monkeypatch, {"(2009) 1 SCC 269": ("verdict", _verdict(basis=None, confirmed=None, source="CACHE"), {}),
+                          "(2009) 1 SCC 267": ("verdict", _verdict(), {})})
+    _, v, _ = vet_entity(_c("(2009) 1 SCC 269"), ["(2009) 1 SCC 269", "(2009) 1 SCC 267"], None)
+    assert v["discrepancy"] == {"kind": "internal", "valid": "(2009) 1 SCC 267", "typos": ["(2009) 1 SCC 269"]}
+
+
+def test_no_internal_notice_for_a_semi_verified_or_fabricated_entity(monkeypatch):
+    _script(monkeypatch, {"(2009) 1 SCC 269": ("verdict", _verdict("UNVERIFIED_REFERENCE", None, None), {}),
+                          "(2009) 1 SCC 267": ("verdict", _verdict("UNVERIFIED_REFERENCE", None, None), {})})
+    _, v, _ = vet_entity(_c(), ["(2009) 1 SCC 269", "(2009) 1 SCC 267"], None)
+    assert not v.get("discrepancy")

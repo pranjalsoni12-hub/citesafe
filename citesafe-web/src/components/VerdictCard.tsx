@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, ChevronDown, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
+import { isPending } from "@/lib/score";
 import type { Corroboration, Discrepancy, ExternalSource, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
 
@@ -117,8 +118,15 @@ function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_location
   );
 }
 
-export function VerdictBadge({ verdict }: { verdict: VerdictKind }) {
+export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKind; pending?: boolean }) {
   const Icon = ICON[verdict];
+  if (pending) {
+    return (
+      <span className="badge-amber inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-semibold">
+        <TriangleAlert size={13} strokeWidth={3} aria-hidden /> Typo Detected — Action Required
+      </span>
+    );
+  }
   return (
     <span
       className={cn(
@@ -206,13 +214,15 @@ function DiscrepancyNotice({
   caseName,
   claim,
   onRecheck,
+  onKeepOriginal,
 }: {
   d: Discrepancy;
   caseName: string;
   claim: string;
   onRecheck?: (values: RecheckValues) => Promise<string | null>;
+  onKeepOriginal?: (values: RecheckValues) => Promise<string | null>;
 }) {
-  const [state, setState] = useState<"idle" | "busy" | "kept">("idle");
+  const [state, setState] = useState<"idle" | "accepting" | "keeping">("idle");
   const [error, setError] = useState<string | null>(null);
   if (d.kind === "internal") {
     return (
@@ -226,13 +236,25 @@ function DiscrepancyNotice({
             </li>
           ))}
           <li>
-            Correctly cited as {d.valid.citation}
+            Also cited as {d.valid.citation}
             {at(d.valid.locations)}.
           </li>
         </ul>
         <p className="mt-1.5">
-          CiteSafe verified this authority using the authentic record ({d.valid.citation}). Please correct the typo at{" "}
-          {d.typos.flatMap((t) => t.locations).join(" | ") || "the brief"} in your brief before filing.
+          CiteSafe verified the authority using the authentic record ({d.valid.citation}). Please correct the typo in your
+          brief before filing.
+        </p>
+      </div>
+    );
+  }
+  if (d.kind === "declined") {
+    return (
+      <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
+        <p className="font-semibold">Original citation kept:</p>
+        <p className="mt-1">
+          You chose to keep {d.cited}.
+          {d.court_records ? ` Court records locate this case as ${d.court_records}${d.court ? ` (${d.court})` : ""}.` : ""} If
+          it was a typo after all, correct the citation below and verify again.
         </p>
       </div>
     );
@@ -250,35 +272,48 @@ function DiscrepancyNotice({
           {d.court ? ` (${d.court})` : ""}.
         </li>
       </ul>
-      {state !== "kept" && onRecheck && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={state === "busy"}
-            onClick={async () => {
-              setState("busy");
-              setError(null);
-              const err = await onRecheck({ case_name: caseName, reporter: d.court_records, claim });
-              if (err) {
-                setError(err);
-                setState("idle");
-              }
-            }}
-            className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
-          >
-            {state === "busy" ? "Verifying…" : "Accept Suggestion & Verify"}
-          </button>
-          <button
-            type="button"
-            disabled={state === "busy"}
-            onClick={() => setState("kept")}
-            className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700"
-          >
-            Keep Original Unverified
-          </button>
-        </div>
+      {onRecheck && onKeepOriginal && (
+        <>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={state !== "idle"}
+              onClick={async () => {
+                setState("accepting");
+                setError(null);
+                const err = await onRecheck({ case_name: caseName, reporter: d.court_records, claim });
+                if (err) {
+                  setError(err);
+                  setState("idle");
+                }
+              }}
+              className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+            >
+              {state === "accepting" ? "Verifying…" : "Accept Suggestion & Verify"}
+            </button>
+            <button
+              type="button"
+              disabled={state !== "idle"}
+              onClick={async () => {
+                setState("keeping");
+                setError(null);
+                const err = await onKeepOriginal({ case_name: caseName, reporter: d.cited, claim });
+                if (err) {
+                  setError(err);
+                  setState("idle");
+                }
+              }}
+              className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 disabled:opacity-60"
+            >
+              {state === "keeping" ? "Looking up…" : "Keep Original Citation"}
+            </button>
+          </div>
+          <p className="mt-1.5 text-[11px] text-[#92400E]/80">
+            Accept is free. Keeping the original looks up {d.cited} exactly as written and uses 1 draft unit. The score and the PDF
+            report stay locked until you choose.
+          </p>
+        </>
       )}
-      {state === "kept" && <p className="mt-2 text-xs">Kept as cited: the proposition stays unverified.</p>}
       {error && <p className="mt-2 text-xs text-[#B91C1C]">{error}</p>}
     </div>
   );
@@ -321,8 +356,11 @@ function EmbeddedCitations({ items }: { items: SecondaryCitation[] }) {
 export function VerdictCard({
   v,
   onRecheck,
+  onKeepOriginal,
   embedded,
 }: {
+  /** Keep Original Citation on a typo card: verbatim lookup of the string as written (costs 1 draft unit). */
+  onKeepOriginal?: (values: RecheckValues) => Promise<string | null>;
   v: CardData;
   /** Citations found inside this judgment (secondary): shown, never verified. */
   embedded?: SecondaryCitation[];
@@ -331,12 +369,13 @@ export function VerdictCard({
 }) {
   const caseName = v.case_name || v.title || v.citation;
   const squash = (t: string | null | undefined) => (t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const pending = isPending(v);
   const showMatched = !!v.title && v.verdict !== "FABRICATED_PRECEDENT" && squash(v.title) !== squash(caseName);
   return (
     <article
       className={cn(
         "rounded-xl border border-stone-200 border-l-4 bg-white p-5 shadow-sm transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-md",
-        VERDICT_STYLE[v.verdict].bar,
+        pending ? "border-l-amber-500" : VERDICT_STYLE[v.verdict].bar,
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -348,7 +387,7 @@ export function VerdictCard({
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
-          <VerdictBadge verdict={v.verdict} />
+          <VerdictBadge verdict={v.verdict} pending={pending} />
           <QuotationBadge accuracy={v.evidence?.quotation_accuracy} />
         </div>
       </div>
@@ -359,7 +398,7 @@ export function VerdictCard({
       )}
       {showMatched && <p className="mt-1 text-xs text-stone-500">Matched: {v.title}</p>}
       {v.discrepancy && (
-        <DiscrepancyNotice d={v.discrepancy} caseName={caseName} claim={v.claim} onRecheck={onRecheck} />
+        <DiscrepancyNotice d={v.discrepancy} caseName={caseName} claim={v.claim} onRecheck={onRecheck} onKeepOriginal={onKeepOriginal} />
       )}
 
       {v.verdict === "FABRICATED_PRECEDENT" && (
@@ -369,6 +408,7 @@ export function VerdictCard({
             Nothing matched on IndianKanoon, court portals or legal digests. Do not cite it until you have the
             judgment in hand.
           </p>
+          {v.discrepancy?.kind === "declined" && v.reason && <p className="mt-2 text-sm">{v.reason}</p>}
         </div>
       )}
 
@@ -394,25 +434,27 @@ export function VerdictCard({
         </p>
       )}
 
-      {v.verdict !== "FABRICATED_PRECEDENT" && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && <Reason text={v.reason} />}
+      {v.verdict !== "FABRICATED_PRECEDENT" && !pending && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && <Reason text={v.reason} />}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
       {corroborationOf(v) && <MentionedIn c={corroborationOf(v)!} />}
-      {v.verdict === "UNVERIFIED_REFERENCE" && v.url && !corroborationOf(v) && (
+      {v.verdict === "UNVERIFIED_REFERENCE" && !pending && v.url && !corroborationOf(v) && (
         <p className="mt-3 text-sm">
           <span className="font-medium">Seen only on:</span> {v.court || "a web source"}
           <SourceLink url={v.url} label="View the source" />
         </p>
       )}
 
-      {v.verdict === "UNVERIFIED_REFERENCE" && <AlsoFoundIn sources={v.sources ?? []} />}
+      {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 
-      {onRecheck && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "EXISTENCE_CONFIRMED" && (
+      {onRecheck && !pending && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "EXISTENCE_CONFIRMED" && (
         <RecheckPanel
           initial={{ case_name: v.case_name ?? "", reporter: v.reporter ?? "", claim: v.claim }}
           prompt={
-            v.verdict === "FABRICATED_PRECEDENT"
+            v.discrepancy?.kind === "declined"
+              ? "You kept the original citation. If it was a typo, correct the case name or citation and verify again."
+              : v.verdict === "FABRICATED_PRECEDENT"
               ? "Nothing matched. If the case name or citation has a typo, correct it and verify again."
               : v.verdict === "UNVERIFIED_REFERENCE"
                 ? "The judgment text was not read. Correct the case name or citation if there is a typo, then verify again."
@@ -421,7 +463,7 @@ export function VerdictCard({
           onVerify={onRecheck}
         />
       )}
-      {v.verdict === "UNVERIFIED_REFERENCE" && (
+      {v.verdict === "UNVERIFIED_REFERENCE" && !pending && (
         <p className="mt-4 border-t border-stone-200 pt-3 text-xs italic leading-relaxed text-stone-600">{SEMI_CAUTION}</p>
       )}
     </article>

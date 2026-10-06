@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from src import cachecheck, auth, config, db, memory, runs, userdb
 from src.auth import AuthError, User
 from src.documents import MAX_CHARS, Document, DocumentError, load_document, pages_from_text
-from src.graph import Deps, check_existence, vet_citation
+from src.graph import Deps, check_existence, verify_original, vet_citation
 from src.llm import get_client
 from src.report_pdf import build_pdf
 from src.types import RawCitation
@@ -147,7 +147,7 @@ class Verdict(BaseModel):
 
 class VetResponse(BaseModel):
     run_id: Optional[str] = None
-    score: int
+    score: Optional[int] = None   # None while a typo card awaits counsel
     counts: Counts
     verdicts: List[Verdict]
     unresolved: List[str]
@@ -164,6 +164,7 @@ class RecheckIn(BaseModel):
     reporter: Optional[str] = Field(default=None, max_length=200)
     claim: str = Field(default="", max_length=3000)
     fresh: bool = True
+    strict_original: bool = False   # counsel kept the citation as written: verbatim lookup of that string, costs 1 draft unit
     run_id: Optional[str] = Field(default=None, max_length=64)
     citation_id: Optional[str] = Field(default=None, max_length=64)
 
@@ -273,19 +274,39 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
         raise HTTPException(422, "Enter a case name or a citation.")
     db_path = deps.get("db_path")
     run = None
+    old = None
     if body.run_id:
         run = await run_in_threadpool(userdb.get_run, body.run_id, user.email, db_path)
         if run is None:
             raise HTTPException(404, "Run not found.")
-        if not await run_in_threadpool(userdb.bump_rechecks, body.run_id, user.email, db_path):
+        old = next((x for x in (run.get("verdicts") or []) + (run.get("unresolved") or []) if x.get("id") == (body.citation_id or "c1")), None)
+        # Resolving a typo card is the advocate's decision, not a free-form recheck: it never uses up the recheck allowance
+        resolving = bool(old and runs.is_pending(old)) or body.strict_original
+        if not resolving and not await run_in_threadpool(userdb.bump_rechecks, body.run_id, user.email, db_path):
             raise HTTPException(429, f"At most {userdb.MAX_RECHECKS} rechecks per brief.")
+    if body.strict_original and not (run and old and runs.is_pending(old)):
+        raise HTTPException(422, "Keep Original applies to a citation awaiting your decision.")
+    charged = 0
+    if body.strict_original and not user.is_admin:   # the lookup is work: one draft unit
+        if not await run_in_threadpool(userdb.reserve_units, user.email, 1, db_path):
+            available = await run_in_threadpool(userdb.units_available, user.email, db_path)
+            raise HTTPException(402, {"code": "quota_exceeded", "needed": 1, "available": available, "citations": 1})
+        charged = 1
     cid = body.citation_id or "c1"
     citation = RawCitation(id=cid, raw_text=reporter or case_name, case_name=case_name, reporter=reporter,
                            year=None, court=None, claimed_holding=claim)
     d = Deps(search_fn=deps.get("search_fn"), client=deps.get("client"), db_path=db_path, doc_fn=deps.get("doc_fn"))
     await run_in_threadpool(db.ensure_db, db_path)
     existence = bool(run and run.get("mode") == "existence_only")
-    if existence:  # an existence-only run never calls the model, a recheck included
+    if body.strict_original:
+        reg = (old.get("discrepancy") or {}) if old else {}
+        kind, payload, _ = await run_in_threadpool(lambda: verify_original(citation, d, registry=reg.get("court_records"), court=reg.get("court")))
+        if kind != "verdict":
+            if charged:
+                await run_in_threadpool(userdb.refund_units, user.email, charged, db_path)
+            return {"status": "unresolved", "reason": payload, "name": case_name or reporter}
+        verdict = verdict_dict(citation, payload)
+    elif existence:  # an existence-only run never calls the model, a recheck included
         kind, payload = await run_in_threadpool(check_existence, citation, d)
         verdict = existence_dict(citation, payload) if kind == "exists" else None
         if verdict is None:
@@ -295,9 +316,10 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
         if kind != "verdict":
             return {"status": "unresolved", "reason": payload, "name": case_name or reporter}
         verdict = verdict_dict(citation, payload)
+    if charged:
+        await run_in_threadpool(userdb.add_units_charged, body.run_id, user.email, charged, db_path)
     summary = None
     if run is not None:
-        old = next((x for x in (run.get("verdicts") or []) + (run.get("unresolved") or []) if x.get("id") == cid), None)
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
             verdict["brief_location"] = old["brief_location"]
             verdict["brief_locations"] = old.get("brief_locations") or [old["brief_location"]]
@@ -305,7 +327,8 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
         summary = state["summary"]
         await run_in_threadpool(lambda: userdb.save_state(body.run_id, user.email, state, score=summary["score"],
                                                           counts=summary, db_path=db_path))
-    return {"status": "resolved", "data": verdict, "summary": summary}
+    left = None if user.is_admin else await run_in_threadpool(userdb.units_available, user.email, db_path)
+    return {"status": "resolved", "data": verdict, "summary": summary, "units_left": left}
 
 
 # ---------- history, PDF, memory ----------
@@ -357,6 +380,10 @@ async def run_pdf(run_id: str, user: User = Depends(current_user), deps: dict = 
     run = await _owned_run(run_id, user, deps)
     if run["status"] == "running":
         raise HTTPException(409, "This brief is still being verified.")
+    pending = runs.pending_count(run)
+    if pending:   # a report is never issued while an authority awaits counsel's decision
+        raise HTTPException(409, f"{pending} citation{' needs' if pending == 1 else 's need'} your decision (possible citation typo). "
+                                 "Accept the suggestion or keep the original citation, then export the report.")
     pdf = await run_in_threadpool(build_pdf, run)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="CiteSafe-Report-{run_id[:8]}.pdf"'})

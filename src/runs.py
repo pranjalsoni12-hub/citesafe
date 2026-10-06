@@ -15,7 +15,7 @@ from src.extractor import sanitize_case_name
 from src.graph import Deps, SCORE_WEIGHTS
 from src.types import RawCitation
 from src.resilience import APIUnavailable
-from src.vetstream import PING_S, vet_all
+from src.vetstream import PING_S, is_pending, vet_all
 
 _tasks: Set[asyncio.Task] = set()  # strong references so background runs are not garbage collected
 
@@ -59,18 +59,24 @@ class RunChannel:
                 return
 
 
+def pending_count(run: Dict[str, Any]) -> int:
+    return sum(1 for v in run.get("verdicts") or [] if is_pending(v))
+
+
 def summarize(verdicts: List[Dict[str, Any]], mode: str = "full") -> Dict[str, Any]:
     """Score (same weights as src.graph) and counts over resolved verdicts. Existence-only runs have no score:
-    they report how many authorities were confirmed to exist."""
+    they report how many authorities were confirmed to exist. While a typo card awaits counsel the score is withheld
+    (`score` None, `pending` > 0) and the PDF cannot be exported."""
+    pending = sum(1 for v in verdicts if is_pending(v))
     n = len(verdicts)
     if mode == "existence_only":
         unverified = sum(1 for v in verdicts if v["verdict"] == "UNVERIFIED_REFERENCE")
         return {"mode": mode, "score": None, "good": n - unverified, "unverified": unverified, "misquoted": 0,
-                "fabricated": 0, "confirmed": n - unverified}
+                "fabricated": 0, "confirmed": n - unverified, "pending": 0}
     score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[v["verdict"]] for v in verdicts) / n)
     count = lambda k: sum(1 for v in verdicts if v["verdict"] == k)  # noqa: E731
-    return {"score": score, "good": count("VERIFIED_GOOD_LAW"),
-            "unverified": count("UNVERIFIED_REFERENCE"),
+    return {"score": None if pending else score, "pending": pending, "good": count("VERIFIED_GOOD_LAW"),
+            "unverified": count("UNVERIFIED_REFERENCE") - pending,
             "misquoted": count("MISQUOTED_JUDGMENT"), "fabricated": count("FABRICATED_PRECEDENT")}
 
 
@@ -178,7 +184,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
                                 score=summary["score"], counts=summary, db_path=db_path)
         await channel.emit({"type": "completed", "run_id": run_id, "score": summary["score"], "total": n,
                             "good_law": summary["good"], "misquoted": summary["misquoted"],
-                            "fabricated": summary["fabricated"], "mode": mode,
+                            "fabricated": summary["fabricated"], "mode": mode, "pending": summary.get("pending", 0),
                             "confirmed": summary.get("confirmed"),
                             "unresolved": [u["name"] for u in state["unresolved"]]})
         # memory last, and only after the user already has their results

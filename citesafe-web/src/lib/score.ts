@@ -1,4 +1,4 @@
-import type { Verdict, VerdictKind } from "./types";
+import type { Discrepancy, Verdict, VerdictKind } from "./types";
 
 /** Same weights as the backend (src/graph.py SCORE_WEIGHTS). */
 const WEIGHTS: Record<VerdictKind, number> = {
@@ -17,6 +17,11 @@ export const SEVERITY: Record<VerdictKind, number> = {
   EXISTENCE_CONFIRMED: 2,
 };
 
+/** A card waiting for counsel: the brief's citation looks like a typo of a court record. */
+export function isPending(v: { verdict: VerdictKind; discrepancy?: Discrepancy | null }): boolean {
+  return v.verdict === "UNVERIFIED_REFERENCE" && v.discrepancy?.kind === "external" && v.discrepancy.action === "required";
+}
+
 /** Integrity score over the citations that have a verdict (100 when there are none). */
 export function integrityScore(verdicts: Pick<Verdict, "verdict">[]): number {
   if (verdicts.length === 0) return 100;
@@ -24,12 +29,14 @@ export function integrityScore(verdicts: Pick<Verdict, "verdict">[]): number {
   return Math.round((100 * total) / verdicts.length);
 }
 
-export function countVerdicts(verdicts: Pick<Verdict, "verdict">[]) {
+export function countVerdicts(verdicts: Pick<Verdict, "verdict" | "discrepancy">[]) {
   const n = (k: VerdictKind) => verdicts.filter((v) => v.verdict === k).length;
+  const pending = verdicts.filter(isPending).length;
   return {
+    pending,
     verified: n("VERIFIED_GOOD_LAW"),
     misquoted: n("MISQUOTED_JUDGMENT"),
-    unverified: n("UNVERIFIED_REFERENCE"),
+    unverified: n("UNVERIFIED_REFERENCE") - pending,
     fabricated: n("FABRICATED_PRECEDENT"),
   };
 }

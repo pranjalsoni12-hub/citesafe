@@ -123,7 +123,7 @@ def save_state(run_id: str, user_email: str, state: dict, *, status: Optional[st
                 done = _now() if status != "running" else None
                 conn.execute("UPDATE runs SET status = ?, completed_at = COALESCE(?, completed_at) WHERE run_id = ?",
                              (status, done, run_id))
-            if score is not None and counts is not None:
+            if counts is not None and (score is not None or counts.get("pending")):   # a withheld score (typo pending) still stores the counts
                 conn.execute("UPDATE runs SET score = ?, good_count = ?, misquoted_count = ?, fabricated_count = ? "
                              "WHERE run_id = ?",
                              (score, counts["good"], counts["misquoted"], counts["fabricated"], run_id))
@@ -229,6 +229,17 @@ def bump_rechecks(run_id: str, user_email: str, db_path=None) -> bool:
             cur = conn.execute("UPDATE runs SET rechecks = rechecks + 1 WHERE run_id = ? AND user_email = ? "
                                "AND rechecks < ?", (run_id, user_email.strip().lower(), MAX_RECHECKS))
             return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def add_units_charged(run_id: str, user_email: str, units: int, db_path=None) -> None:
+    """Record extra work (a Keep Original lookup) on the run itself."""
+    conn = db.get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("UPDATE runs SET units_charged = units_charged + ? WHERE run_id = ? AND user_email = ?",
+                         (units, run_id, user_email.strip().lower()))
     finally:
         conn.close()
 

@@ -24,6 +24,7 @@ export function PreviewSlide({
         finished
         onRecheck={noop}
         onRecheckUnresolved={noop}
+        onKeepOriginal={noop}
         onExport={() => undefined}
       />
     );

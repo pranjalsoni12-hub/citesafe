@@ -69,6 +69,15 @@ async function errorFrom(res: Response): Promise<ApiError> {
   }
   if (res.status === 503) return new ApiError("API connection interrupted; please retry.", 503);
   if (res.status === 401) return new ApiError(typeof detail === "string" ? detail : "Please sign in again.", 401);
+  const quota = detail && typeof detail === "object" && (detail as { code?: string }).code === "quota_exceeded";
+  if (res.status === 402 && quota) {
+    const d = detail as { needed: number; available: number };
+    return new ApiError(
+      `This needs ${d.needed} draft unit and you have ${d.available}. Accept the suggestion instead (it is free), or add units.`,
+      402,
+      detail,
+    );
+  }
   const message = typeof detail === "string" ? detail : res.status === 404 ? "Not found." : `Request failed (${res.status}).`;
   return new ApiError(message, res.status, detail);
 }
@@ -198,10 +207,17 @@ export function verifyCitation(
   token: string,
   values: RecheckValues,
   target?: { runId: string; citationId: string },
+  strictOriginal = false,
 ): Promise<RecheckResponse> {
   return request<RecheckResponse>(
     "/api/vet-citation",
-    jsonInit("POST", { ...values, fresh: true, run_id: target?.runId, citation_id: target?.citationId }),
+    jsonInit("POST", {
+      ...values,
+      fresh: true,
+      run_id: target?.runId,
+      citation_id: target?.citationId,
+      strict_original: strictOriginal,
+    }),
     token,
   );
 }

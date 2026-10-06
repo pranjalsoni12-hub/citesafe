@@ -418,10 +418,13 @@ def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
         out.append(Paragraph("<b>Internal Discrepancy Detected:</b>", S["cell"]))
         for t in d["typos"]:
             out.append(Paragraph(f"&bull; Cited as {_t(t['citation'])}{_t(_at(t.get('locations') or []))}.", S["cell"]))
-        out.append(Paragraph(f"&bull; Correctly cited as {_t(v['citation'])}{_t(_at(v.get('locations') or []))}.", S["cell"]))
-        out.append(Paragraph(f"CiteSafe verified this authority using the authentic record ({_t(v['citation'])}). Please correct the typo"
-                             f" at {_t(' | '.join(t for x in d['typos'] for t in (x.get('locations') or [])) or 'the brief')} in your brief before filing.",
-                             S["narr"]))
+        out.append(Paragraph(f"&bull; Also cited as {_t(v['citation'])}{_t(_at(v.get('locations') or []))}.", S["cell"]))
+        out.append(Paragraph(f"CiteSafe verified the authority using the authentic record ({_t(v['citation'])}). "
+                             "Please correct the typo in your brief before filing.", S["narr"]))
+    elif d.get("kind") == "declined":
+        court = f" ({_t(d['court'])})" if d.get("court") else ""
+        out.append(Paragraph(f"<b>Counsel kept the original citation</b> ({_t(d['cited'])}). Court records locate this case as "
+                             f"{_t(d.get('court_records') or 'another citation')}{court}.", S["cell"]))
     else:
         court = f" ({_t(d['court'])})" if d.get("court") else ""
         out.append(Paragraph("<b>Potential Citation Typo Detected:</b>", S["cell"]))
@@ -490,7 +493,10 @@ def _legend() -> KeepTogether:
 
 
 def build_pdf(run: Dict[str, Any]) -> bytes:
-    """Render a run (as returned by userdb.get_run) to PDF bytes."""
+    """Render a run (as returned by userdb.get_run) to PDF bytes. Refuses a run with a typo card awaiting counsel."""
+    from src.vetstream import is_pending
+    if any(is_pending(v) for v in run.get("verdicts", [])):
+        raise ValueError("A citation awaits the advocate's decision; no report is issued until it is resolved.")
     when = _parse_time(run.get("completed_at") or run.get("created_at"))
     run = {**run, "verdicts": [{**v, "verdict": "UNVERIFIED_REFERENCE"} if v.get("verdict") == "AUTHENTIC_RECORD" else v
                               for v in run.get("verdicts", [])]}   # older runs: Authentic Record is a Semi-Verified Record now

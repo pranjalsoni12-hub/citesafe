@@ -30,6 +30,7 @@ export function VerificationResults({
   finished,
   onRecheck,
   onRecheckUnresolved,
+  onKeepOriginal,
   onExport,
   exporting = false,
   authorities = null,
@@ -40,6 +41,8 @@ export function VerificationResults({
   finished: boolean;
   onRecheck: (id: string, values: RecheckValues) => Promise<string | null>;
   onRecheckUnresolved: (id: string, values: RecheckValues) => Promise<string | null>;
+  /** Keep Original Citation on a typo card (verbatim lookup, 1 draft unit). */
+  onKeepOriginal: (id: string, values: RecheckValues) => Promise<string | null>;
   /** When given (a finished, saved run), shows the "Export Verified PDF Report" button. */
   onExport?: () => void;
   exporting?: boolean;
@@ -50,8 +53,10 @@ export function VerificationResults({
 }) {
   const counts = countVerdicts(verdicts.filter((v) => v.verdict !== "EXISTENCE_CONFIRMED"));
   // declining safety; Semi-Verified only when there is one; Fabricated always shown (0 is proof worth showing)
-  const counters: { kind: VerdictKind; n: number }[] = [
+  const pending = counts.pending;
+  const counters: { kind: VerdictKind | "PENDING"; n: number }[] = [
     { kind: "VERIFIED_GOOD_LAW", n: counts.verified },
+    ...(pending ? [{ kind: "PENDING" as const, n: pending }] : []),
     ...(counts.unverified ? [{ kind: "UNVERIFIED_REFERENCE" as const, n: counts.unverified }] : []),
     { kind: "MISQUOTED_JUDGMENT", n: counts.misquoted },
     { kind: "FABRICATED_PRECEDENT", n: counts.fabricated },
@@ -102,34 +107,43 @@ export function VerificationResults({
       {finished && mode !== "existence_only" && (
         <div className="border-y border-stone-200 py-8">
           <div className="flex flex-col items-center gap-6 sm:flex-row">
-            <ScoreGauge score={integrityScore(verdicts)} />
+            <ScoreGauge score={pending ? null : integrityScore(verdicts)} />
             <div className="w-full flex-1">
               <h2 className="text-xl font-semibold">Citation Integrity Score</h2>
               <p className="mt-1 text-sm text-stone-500">
                 {total === 0
                   ? "No citations were detected in this text."
-                  : `Based on ${verdicts.length} of ${total} citation${total === 1 ? "" : "s"} checked.`}
+                  : pending
+                    ? `Score pending: ${pending} citation${pending === 1 ? " needs" : "s need"} your decision (possible citation typo).`
+                    : `Based on ${verdicts.length} of ${total} citation${total === 1 ? "" : "s"} checked.`}
               </p>
               {onExport && (
                 <button
                   type="button"
                   onClick={onExport}
-                  disabled={exporting}
-                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#111] px-5 py-2.5 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:opacity-60"
+                  disabled={exporting || pending > 0}
+                  title={pending ? "Resolve the typo to unlock the report" : undefined}
+                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#111] px-5 py-2.5 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:opacity-60 disabled:hover:translate-y-0"
                 >
                   {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <FileDown size={16} aria-hidden />}
                   Export Verified PDF Report
                 </button>
               )}
+              {onExport && pending > 0 && (
+                <p className="mt-2 text-xs text-[#B45309]">Resolve the typo to unlock the report.</p>
+              )}
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
-                {counters.map(({ kind, n }) => (
-                  <div key={kind} className={cn("rounded-xl p-3 text-center", VERDICT_STYLE[kind].bg)}>
-                    <p className={cn("font-serif text-2xl", VERDICT_STYLE[kind].text)}>{n}</p>
-                    <p className={cn("text-[11px] font-semibold leading-tight", VERDICT_STYLE[kind].text)}>
-                      {VERDICT_META[kind].label}
-                    </p>
-                  </div>
-                ))}
+                {counters.map(({ kind, n }) => {
+                  const style = kind === "PENDING" ? VERDICT_STYLE.MISQUOTED_JUDGMENT : VERDICT_STYLE[kind];
+                  return (
+                    <div key={kind} className={cn("rounded-xl p-3 text-center", style.bg)}>
+                      <p className={cn("font-serif text-2xl", style.text)}>{n}</p>
+                      <p className={cn("text-[11px] font-semibold leading-tight", style.text)}>
+                        {kind === "PENDING" ? "Action Required" : VERDICT_META[kind].label}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -174,6 +188,7 @@ export function VerificationResults({
                 <VerdictCard
                   v={v}
                   onRecheck={(values) => onRecheck(v.id, values)}
+                  onKeepOriginal={(values) => onKeepOriginal(v.id, values)}
                   embedded={v.serial_no ? embeddedBySerial.get(v.serial_no) : undefined}
                 />
               </motion.div>
