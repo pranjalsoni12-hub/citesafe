@@ -8,7 +8,7 @@ import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
 import type { Authorities, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
 import { ScoreGauge } from "./ScoreGauge";
-import { VerdictCard } from "./VerdictCard";
+import { JUDICIAL_MENTION, VerdictCard, corroborationOf } from "./VerdictCard";
 
 const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } };
 
@@ -49,6 +49,8 @@ export function VerificationResults({
   mode?: RunMode;
 }) {
   const counts = countVerdicts(verdicts.filter((v) => v.verdict !== "EXISTENCE_CONFIRMED"));
+  const unverifiedAll = verdicts.filter((v) => v.verdict === "UNVERIFIED_REFERENCE");
+  const mentionOnly = unverifiedAll.length > 0 && unverifiedAll.every((v) => corroborationOf(v));
   const counters: { kind: VerdictKind; n: number }[] = [
     { kind: "VERIFIED_GOOD_LAW", n: counts.verified },
     ...(counts.authentic ? [{ kind: "AUTHENTIC_RECORD" as const, n: counts.authentic }] : []),
@@ -126,7 +128,7 @@ export function VerificationResults({
                   <div key={kind} className={cn("rounded-xl p-3 text-center", VERDICT_STYLE[kind].bg)}>
                     <p className={cn("font-serif text-2xl", VERDICT_STYLE[kind].text)}>{n}</p>
                     <p className={cn("text-[11px] font-semibold leading-tight", VERDICT_STYLE[kind].text)}>
-                      {VERDICT_META[kind].label}
+                      {kind === "UNVERIFIED_REFERENCE" && mentionOnly ? JUDICIAL_MENTION : VERDICT_META[kind].label}
                     </p>
                   </div>
                 ))}

@@ -304,27 +304,48 @@ def _merge_parallel(triples: List[Tuple[RawCitation, int, int]], text: str) -> L
 
 
 _PARA_NO = re.compile(r"^\s*[\(\[]?(\d{1,3})\s*[.)\]]")
+_BLANK = re.compile(r"\n[ \t]*\n+")
 
 
-def _location(text: str, spans: List[Tuple[int, int, int]], offset: int) -> Dict[str, Optional[int]]:
-    """Where in the brief a citation sits: page (None when the document is a single page), line within that page and the
-    number of the numbered paragraph it belongs to (None when the brief does not number its paragraphs)."""
+def _location(text: str, spans: List[Tuple[int, int, int]], offset: int, numbered: bool = False) -> Dict[str, Optional[int]]:
+    """Where in a document an offset sits: Page (None for a single page), Para = the nth blank-line-separated paragraph on
+    that page (None when the page is one block), Line = the line within that paragraph (within the page when it has no
+    paragraphs). `numbered=True` (court orders) prefers the paragraph number the order itself prints ('12.')."""
     page = _page_of(offset, spans)
-    start = next((s for n, s, _ in spans if n == page), 0)
-    line = text[start:offset].count("\n") + 1
-    bounds = list(re.finditer(r"\n[ \t]*\n", text[:offset]))
-    para_start = bounds[-1].end() if bounds else 0
-    m = _PARA_NO.match(text[para_start:offset + 1])
-    return {"page": page if len(spans) > 1 else None, "line": line, "para": int(m.group(1)) if m else None}
+    start = next((s_ for n, s_, _ in spans if n == page), 0)
+    end = next((e_ for n, _, e_ in spans if n == page), len(text))
+    page_text = text[start:end]
+    rel = max(0, min(offset - start, len(page_text)))
+    seps = list(_BLANK.finditer(page_text))
+    seps = [m for i, m in enumerate(seps) if page_text[(seps[i - 1].end() if i else 0):m.start()].strip()]  # ignore leading blanks
+    before = [m for m in seps if m.end() <= rel]
+    para_start = before[-1].end() if before else 0
+    para = len(before) + 1 if seps else None
+    if numbered:
+        m = _PARA_NO.match(page_text[para_start:rel + 1])
+        if m:
+            para = int(m.group(1))
+    base = para_start if seps else 0
+    line = page_text[base:rel].count("\n") + 1
+    return {"page": page if len(spans) > 1 else None, "para": para, "line": line}
 
 
 def format_location(loc: Optional[Dict[str, Optional[int]]]) -> Optional[str]:
-    """'[Brief: Page 4, Line 18]' / '[Brief: Page 2, Para 5]' (a numbered paragraph is preferred to a line count)."""
+    """'Mentioned in: Page 4, Para 2, Line 7' (parts that are unknown are left out)."""
     if not loc:
         return None
-    where = f"Para {loc['para']}" if loc.get("para") else (f"Line {loc['line']}" if loc.get("line") else "")
-    parts = ([f"Page {loc['page']}"] if loc.get("page") else []) + ([where] if where else [])
-    return f"[Brief: {', '.join(parts)}]" if parts else None
+    parts = [f"{label} {loc[key]}" for key, label in (("page", "Page"), ("para", "Para"), ("line", "Line")) if loc.get(key)]
+    return f"Mentioned in: {', '.join(parts)}" if parts else None
+
+
+def format_locations(locs: Optional[List[Dict[str, Optional[int]]]]) -> List[str]:
+    """Every distinct occurrence, in document order, as 'Mentioned in: ...' strings."""
+    out: List[str] = []
+    for loc in locs or []:
+        f = format_location(loc)
+        if f and f not in out:
+            out.append(f)
+    return out
 
 
 def _page_of(offset: int, spans: List[Tuple[int, int, int]]) -> int:
@@ -467,6 +488,7 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
     meta: Dict[str, Dict[str, Any]] = {}
     if triples:
         cites, pages, snippets, sources, locs = [], [], [], [], []
+        by_key: Dict[str, int] = {}
         for c, s_, e_ in triples:
             source = "text"
             if not c["case_name"]:
@@ -474,17 +496,30 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
                 if guess:
                     c = RawCitation(**{**c, "case_name": guess})  # type: ignore[typeddict-item]
                     source = "context"
+            loc = _location(text, spans, s_)
+            key = _alnum(c["raw_text"])
+            if key in by_key:   # the same authority cited again: one card, every place listed
+                i = by_key[key]
+                locs[i].append(loc)
+                if _page_of(s_, spans) not in pages[i]:
+                    pages[i].append(_page_of(s_, spans))
+                if not cites[i]["case_name"] and c["case_name"]:
+                    cites[i] = RawCitation(**{**cites[i], "case_name": c["case_name"]})  # type: ignore[typeddict-item]
+                if not cites[i]["claimed_holding"] and c["claimed_holding"]:
+                    cites[i] = RawCitation(**{**cites[i], "claimed_holding": c["claimed_holding"]})  # type: ignore[typeddict-item]
+                continue
+            by_key[key] = len(cites)
             cites.append(c)
             pages.append([_page_of(s_, spans)])
             snippets.append(_collapse(text[max(0, s_ - 80): e_ + 40]))
             sources.append(source)
-            locs.append(_location(text, spans, s_))
+            locs.append([loc])
     else:
         cites = gemini_extract_citations(text, client=client)  # may raise APIUnavailable, as before
         pages = [[] for _ in cites]
         snippets = [c["raw_text"] for c in cites]
         sources = ["model" for _ in cites]
-        locs = [None for _ in cites]
+        locs = [[] for _ in cites]
     primaries, authorities = [], []
     kept = [(scrub_noise(c), pg, snip, src, loc) for c, pg, snip, src, loc in zip(cites, pages, snippets, sources, locs)]
     kept = [k for k in kept if k[0] is not None]
@@ -492,7 +527,8 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
         c = RawCitation(**{**c, "serial_no": i})  # type: ignore[typeddict-item]
         primaries.append(c)
         meta[c["id"]] = {"serial": i, "raw_snippet": snip, "pages": pg, "appearance": "PRIMARY_AUTHORITY",
-                         "name_source": src, "proposition_source": "body", "location": loc}
+                         "name_source": src, "proposition_source": "body", "location": (loc or [None])[0],
+                         "locations": loc or []}
         authorities.append({
             "entry_type": "PRIMARY", "serial_no": i, "case_name": c["case_name"] or c["raw_text"],
             "citation": c["reporter"], "court_forum": c["court"], "decision_date": None, "page_found": pg,
@@ -515,16 +551,20 @@ def parse_text(text: str, client=None) -> Parsed:
 
 # ---------- compilation + accompanying brief ----------
 
-def _sentences_by_page(doc: Document) -> List[Tuple[int, str]]:
-    out: List[Tuple[int, str]] = []
+def _sentences_by_page(doc: Document) -> List[Tuple[int, str, int]]:
+    """(page number, sentence, offset in doc.text) for every sentence of the document."""
+    out: List[Tuple[int, str, int]] = []
+    pos = 0
     for page in doc.pages:
         text = page.text
         masked = _mask(text, _find_matches(text))
         bounds = [0] + [m.end() for m in _BOUNDARY.finditer(masked)] + [len(text)]
         for i in range(len(bounds) - 1):
-            sentence = _collapse(text[bounds[i]:bounds[i + 1]])
+            raw = text[bounds[i]:bounds[i + 1]]
+            sentence = _collapse(raw)
             if sentence:
-                out.append((page.number, sentence))
+                out.append((page.number, sentence, pos + bounds[i] + (len(raw) - len(raw.lstrip()))))
+        pos += len(page.text) + 2
     return out
 
 
@@ -563,17 +603,23 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
     the compilation are added as primaries."""
     from src.retriever import citation_variants
     sentences = _sentences_by_page(brief)
+    brief_text = brief.text
+    spans, pos = [], 0
+    for page in brief.pages:
+        spans.append((page.number, pos, pos + len(page.text)))
+        pos += len(page.text) + 2
     auth_by_serial = {a["serial_no"]: a for a in compilation.authorities["authorities"]}
     meta = {k: dict(v) for k, v in compilation.meta.items()}
     updated: List[RawCitation] = []
     for c in compilation.citations:
         test = _mention_test(c)
-        hits = [(pg, s) for pg, s in sentences if test(s)]
+        hits = [(pg, s, off) for pg, s, off in sentences if test(s)]
         if hits:
-            claim = " ".join(s for _, s in hits[:3])[:600]
+            claim = " ".join(s for _, s, _ in hits[:3])[:600]
             c = RawCitation(**{**c, "claimed_holding": claim})  # type: ignore[typeddict-item]
-            meta[c["id"]].update(proposition_source="brief", brief_pages=sorted({pg for pg, _ in hits}),
-                                 location={"page": hits[0][0] if len(brief.pages) > 1 else None, "line": None, "para": None})
+            locs = [_location(brief_text, spans, off) for _, _, off in hits]
+            meta[c["id"]].update(proposition_source="brief", brief_pages=sorted({pg for pg, _, _ in hits}),
+                                 location=locs[0], locations=locs)
             serial = c.get("serial_no")
             if serial in auth_by_serial:
                 auth_by_serial[serial]["claimed_proposition_summary"] = claim
@@ -582,13 +628,12 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
     tests = [_mention_test(c) for c in updated]
     next_serial = max([c.get("serial_no") or 0 for c in updated] + [0]) + 1
     added = 0
-    brief_text = brief.text
-    spans, pos = [], 0
-    for page in brief.pages:
-        spans.append((page.number, pos, pos + len(page.text)))
-        pos += len(page.text) + 2
+    added_at: Dict[str, str] = {}
     for c, s_, e_ in extract_with_offsets(brief_text):
         norm = _alnum(c["raw_text"])
+        if norm in added_at:   # cited again in the brief: same card, another place
+            meta[added_at[norm]].setdefault("locations", []).append(_location(brief_text, spans, s_))
+            continue
         if norm in known:
             continue
         if not c["case_name"]:
@@ -603,7 +648,9 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
         updated.append(c)
         meta[cid] = {"serial": next_serial, "raw_snippet": _collapse(brief_text[max(0, s_ - 80): e_ + 40]),
                      "pages": [], "brief_pages": [_page_of(s_, spans)], "appearance": "PRIMARY_AUTHORITY",
-                     "name_source": "brief", "proposition_source": "brief", "location": _location(brief_text, spans, s_)}
+                     "name_source": "brief", "proposition_source": "brief", "location": _location(brief_text, spans, s_),
+                     "locations": [_location(brief_text, spans, s_)]}
+        added_at[norm] = cid
         auth_by_serial[next_serial] = {
             "entry_type": "PRIMARY", "serial_no": next_serial, "case_name": c["case_name"] or c["raw_text"],
             "citation": c["reporter"], "court_forum": c["court"], "decision_date": None, "page_found": [],

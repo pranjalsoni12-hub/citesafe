@@ -12,7 +12,7 @@ from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import cachecheck, db, evidence, fallback, vetcache
+from src import cachecheck, db, evidence, fallback, pivot, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
@@ -138,7 +138,7 @@ def _unindexed_result(c: RawCitation, kind: str, info: dict, source: str = "LIVE
         confidence=0.9 if authentic else 0.5, canonical_title=info.get("title") or c["case_name"] or None,
         canonical_url=info.get("source_url"), retrieved_text=None, discrepancy_notes=info.get("note"),
         evidence_quote=None, actual_holding=None, source=source, court=info.get("domain"),
-        match_basis=None, citation_confirmed=None)
+        match_basis=None, citation_confirmed=None, corroboration=info.get("corroboration"))
 
 
 def _web_search(deps: Deps):
@@ -190,7 +190,31 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
         ws = _web_search(deps)
         # An injected search world is closed (nothing else to ask); otherwise the web check runs only if configured.
         web_ran = ws is not None or deps.search_fn is not None
-        if not r["found"] and c["reporter"] and ws is not None and _vendor_only(c["reporter"]):
+        mention, pair = None, None   # a court order on IndianKanoon that cites this authority (set by the pivot)
+        if not r["found"] and citation_variants(c["reporter"]):
+            # Citing-document pivot: the orders that cite this authority print its real parties; look the judgment up by them.
+            try:
+                citing = pivot.find_citing_orders(c["reporter"], deps.search_fn or _retriever.default_search,
+                                                  deps.doc_fn or fetch_doc_text)
+            except APIUnavailable:
+                citing = []
+            pair = pivot.top_pair(citing)
+            if pair and name and not (title_matches(name, pair) and title_matches(pair, name)):
+                mention = {"title": name, "source_url": citing[0]["url"], "domain": citing[0].get("docsource"),
+                           "corroboration": pivot.corroboration(citing, pair),
+                           "note": f"The orders citing {c['reporter']} show it as {pair}, not {name}. Check which case this "
+                                   "citation belongs to before you rely on it."}
+            elif pair:
+                pvt = lambda h, n=pair: (title_matches(n, h["title"]) and year_plausible(h["title"], year) and _forum_ok(h))  # noqa: E731
+                r2 = retrieve_canonical(pair, None, deps.search_fn, accept=pvt, year=year, court=c["court"],
+                                        sections=extract_sections(c["claimed_holding"]))
+                if r2["found"]:
+                    r = {**r2, "match_basis": "PARTY_YEAR_FORUM", "relaxed": True}
+            if not r["found"] and citing and mention is None:
+                cor = pivot.corroboration(citing, pair)
+                mention = {"title": name or pair or cor["order_title"], "source_url": cor["url"], "domain": cor["court"],
+                           "corroboration": cor, "note": evidence.judicial_mention_note(cor)}
+        if not r["found"] and c["reporter"] and ws is not None and _vendor_only(c["reporter"]) and (mention is None or not pair):
             # Tier 2 for a proprietary citation: ask the web which case it is, then look THAT case up on IndianKanoon
             resolved = fallback.resolve_vendor_parties(c["reporter"], ws)
             if resolved:
@@ -205,7 +229,7 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
                                         sections=extract_sections(c["claimed_holding"]))
                 if r2["found"]:
                     r = {**r2, "match_basis": "PARTY_YEAR_FORUM", "relaxed": True}
-        if not r["found"] and lead:
+        if not r["found"] and lead and (lead["kind"] == "AUTHENTIC" or not mention):
             return "verdict", _unindexed_result(c, lead["kind"], {
                 "title": lead["title"], "source_url": lead["source_url"], "domain": fallback.domain_of(lead["source_url"] or ""),
                 "note": fallback.AUTHENTIC_NOTE if lead["kind"] == "AUTHENTIC"
@@ -223,9 +247,14 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
                     kind, info = found
                     if kind == "kanoon":
                         r = _retriever._result("fallback search", True, [info], "PARTY_NAMES")
+                    elif kind == "unverified" and mention:   # a court order that cites it beats a web page that does
+                        pass
                     else:
                         _alias_put(c, kind.upper(), deps, source_url=info["source_url"], title=info["title"])
                         return "verdict", _unindexed_result(c, kind, info), True
+        if not r["found"] and mention:
+            _alias_put(c, "UNVERIFIED", deps, source_url=mention["source_url"], title=mention["title"])
+            return "verdict", _unindexed_result(c, "UNVERIFIED", mention), True
     except SearchUnavailable:  # an outage is not evidence the case doesn't exist
         return "unresolved", "lookup", False
     except Exception:

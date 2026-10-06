@@ -15,7 +15,7 @@ from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
 from src import evidence
-from src.acronyms import expand_name
+from src.acronyms import expand_name, normalise_abbreviations
 from src.retriever import title_year, split_parties
 from src.types import RawCitation, RetrievalResult, VerificationResult
 
@@ -61,7 +61,7 @@ def title_matches(case_name: str, title: str) -> bool:
     ('Gabriel India v. CIT' matches 'Gabriel India Ltd vs Commissioner Of Income Tax')."""
     if not case_name or not title:
         return False
-    cleaned = clean_title(title)
+    cleaned = normalise_abbreviations(clean_title(title))
     pool = set()
     for variant in expand_name(cleaned):
         pool.update(_tokens(variant))
@@ -70,7 +70,7 @@ def title_matches(case_name: str, title: str) -> bool:
     for party in parties:
         passed = None
         for variant in expand_name(party):
-            sig = _significant(variant)
+            sig = _significant(normalise_abbreviations(variant))
             if not sig:
                 continue
             ok = sum(1 for t in sig if _token_in(t, pool)) * 2 >= len(sig)
@@ -216,6 +216,12 @@ brief's words. Lawyers frame citations with introductory language ("was reaffirm
 observed", "governing", "the principle that"). Ignore that framing completely and extract the legal subject or
 ratio the brief attributes to the case (for example: "the scope of judicial review under Section 34").
 
+LEGAL TESTS AND PRINCIPLES: when the brief states a legal test, statutory condition or settled principle (for example "the
+twin conditions for Section 263 are that the order is erroneous AND prejudicial to the interests of the Revenue"), judge ONLY
+whether the judgment states, applies or affirms that rule. Which party won on the facts, and whether the order was set aside,
+remanded or upheld, is irrelevant unless the brief itself claims an outcome. Treat the rule as unsupported only when the
+judgment lays down a DIFFERENT rule (for example that either condition alone suffices) or is about another subject.
+
 Answer:
 - holding_supported: true when the retrieved text addresses, discusses, applies or affirms that legal subject or
   ratio. Answer false ONLY when the text contradicts the proposition, or the judgment is about a clearly different
@@ -249,6 +255,12 @@ Classify quotation_accuracy as exactly one of:
 - "distorted": the legal rule is different from what the judgment holds: reversed or negated; made broader or narrower so
   the law changes ("unfettered discretion" for a limited power); a qualifier added or dropped that changes the outcome;
   the wrong party, court level or subject; or the judgment says nothing like it.
+
+LEGAL TESTS AND PRINCIPLES: when the brief states a legal test, statutory condition or settled principle (for example "the
+twin conditions for Section 263 are that the order is erroneous AND prejudicial to the interests of the Revenue"), judge ONLY
+whether the judgment states, applies or affirms that rule. Which party won on the facts, and whether the order was set aside,
+remanded or upheld, is irrelevant unless the brief itself claims an outcome. Treat the rule as unsupported only when the
+judgment lays down a DIFFERENT rule (for example that either condition alone suffices) or is about another subject.
 
 Do NOT choose "distorted" merely because the exact wording is absent. Choose it only when the substance is wrong.
 

@@ -106,16 +106,16 @@ BRIEF_PAGES = ("WRITTEN SUBMISSIONS\n\n1. First point of law.\n\n2. Second point
                "6. Sixth point.\n\n7. Final: Shayara Bano v. Union of India, (2017) 9 SCC 1.\n")
 
 
-def test_coordinates_use_page_and_numbered_paragraph():
+def test_coordinates_use_page_blank_line_paragraph_and_line():
     parsed = parse_compilation(load_document("b.txt", BRIEF_PAGES.encode()))
     locs = [format_location(parsed.meta[c["id"]]["location"]) for c in parsed.citations]
-    assert locs == ["[Brief: Page 2, Para 4]", "[Brief: Page 3, Para 7]"]
+    assert locs == ["Mentioned in: Page 2, Para 2, Line 1", "Mentioned in: Page 3, Para 2, Line 1"]
 
 
 def test_unnumbered_single_page_text_uses_a_line_number_and_no_page():
     text = "Submissions follow.\nThe Court relied on Maneka Gandhi v. Union of India, (1978) 1 SCC 248 at length.\n"
     parsed = parse_compilation(load_document("b.txt", text.encode()))
-    assert format_location(parsed.meta[parsed.citations[0]["id"]]["location"]) == "[Brief: Line 2]"
+    assert format_location(parsed.meta[parsed.citations[0]["id"]]["location"]) == "Mentioned in: Line 2"
     assert format_location({"page": None, "line": None, "para": None}) is None
 
 
@@ -133,10 +133,10 @@ def _pdf(verdicts):
 
 
 def test_the_pdf_shows_the_coordinate_above_the_claim_and_the_reference_only_pill():
-    text = _pdf([_verdict("MISQUOTED_JUDGMENT", "distorted", "[Brief: Page 4, Line 18]"),
-                 _verdict("VERIFIED_GOOD_LAW", "reference_only", "[Brief: Page 2, Para 5]")])
-    assert text.index("[Brief: Page 4, Line 18]") < text.index("CLAIMED IN BRIEF")
-    assert "[Brief: Page 2, Para 5]" in text and "Quotation Accuracy: Reference Only" in text
+    text = _pdf([_verdict("MISQUOTED_JUDGMENT", "distorted", "Mentioned in: Page 4, Para 1, Line 18"),
+                 _verdict("VERIFIED_GOOD_LAW", "reference_only", "Mentioned in: Page 2, Para 5, Line 1")])
+    assert text.index("Mentioned in: Page 4, Para 1, Line 18") < text.index("CLAIMED IN BRIEF")
+    assert "Mentioned in: Page 2, Para 5, Line 1" in text and "[Brief" not in text and "Quotation Accuracy: Reference Only" in text
 
 
 # ---- Groq JSON failures ----

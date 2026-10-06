@@ -99,10 +99,10 @@ def decide_missing(web_ran: bool, citation_kind: str, structural: bool) -> str:
 
 def evidence_block(cls: str, *, basis: Optional[str] = None, cited_court: Optional[str] = None,
                    hit_forum: Optional[str] = None, source: Optional[str] = None, from_cache: bool = False,
-                   quotation_accuracy: Optional[str] = None) -> Dict[str, object]:
+                   quotation_accuracy: Optional[str] = None, corroboration: Optional[Dict] = None) -> Dict[str, object]:
     """Why a decision was made, for the API, the PDF and scripts/probe.py."""
     return {"class": cls, "match_basis": basis, "cited_forum": cited_court, "found_forum": hit_forum, "source": source,
-            "from_cache": from_cache, "quotation_accuracy": quotation_accuracy}
+            "from_cache": from_cache, "quotation_accuracy": quotation_accuracy, "corroboration": corroboration}
 
 
 _SEG_SPLIT = re.compile(r"\s+[-\u2013\u2014|]\s+")
@@ -141,3 +141,12 @@ def kanoon_lead_note(title: str) -> str:
     where = f"\u201c{title}\u201d" if title else "another judgment"
     return (f"This citation is referred to in {where} on IndianKanoon, which suggests it is a genuine reported decision."
             + UNVERIFIED_TAIL)
+
+
+def judicial_mention_note(cor: Dict) -> str:
+    """The note for an authority that no judgment text was found for, but which a court or tribunal order on IndianKanoon cites."""
+    where = cor.get("court") or "a court"
+    para = f", Para {cor['para']}" if cor.get("para") else ""
+    return (f"This authority is cited by {where} in \u201c{cor.get('order_title') or 'an order'}\u201d{para}, which supports that it is a "
+            "genuine reported decision. The judgment itself could not be found on IndianKanoon, so what it held was not "
+            "compared with your brief. Confirm it against the official report before you rely on it.")

@@ -25,8 +25,10 @@ export interface Verdict {
   match_note?: string | null;
   /** Where in the brief the citation sits, e.g. "[Brief: Page 4, Line 18]". */
   brief_location?: string | null;
+  /** Every place the authority is mentioned ('Mentioned in: Page 1, Para 2, Line 4'), first one first. */
+  brief_locations?: string[];
   /** Why this status was given: what kind of evidence, and which forums were compared. */
-  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "distorted" | "reference_only" | null };
+  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "distorted" | "reference_only" | null; corroboration?: Corroboration | null };
   verdict: VerdictKind;
   citation: string;
   case_name: string;
@@ -171,4 +173,14 @@ export interface Insights {
   welcome: string;
   memories: string[];
   source: "mem0" | "history" | "none";
+}
+
+/** A court or tribunal order on IndianKanoon that cites an authority whose own judgment could not be found. */
+export interface Corroboration {
+  court: string | null;
+  order_title: string;
+  url: string;
+  para: number | null;
+  line: number | null;
+  quote: string | null;
 }

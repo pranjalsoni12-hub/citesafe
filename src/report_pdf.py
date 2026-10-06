@@ -4,6 +4,7 @@ A formal index of every authority in a vetted brief: score, Table of Authorities
 verdict-by-verdict comparison blocks, and an attestation that says exactly what was and was not checked.
 """
 import io
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -30,6 +31,28 @@ VERDICT = {  # label, text colour, fill colour
 }  # three colour classes only: green, amber, red
 SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "UNVERIFIED_REFERENCE": 1, "VERIFIED_GOOD_LAW": 2,
             "AUTHENTIC_RECORD": 2, "EXISTENCE_CONFIRMED": 2}
+JUDICIAL_MENTION = "Judicial Mention / Semi-Verified Record"
+
+
+def _corroboration(v: Dict[str, Any]) -> Dict[str, Any]:
+    return ((v.get("evidence") or {}).get("corroboration") or {}) if v.get("verdict") == "UNVERIFIED_REFERENCE" else {}
+
+
+def _label(v: Dict[str, Any]) -> str:
+    return JUDICIAL_MENTION if _corroboration(v) else VERDICT[v["verdict"]][0]
+
+
+def location_text(v: Dict[str, Any]) -> str:
+    """'Mentioned in: Page 1, Para 2, Line 4 | Page 3, Para 7, Line 2' (older runs stored '[Brief: ...]' strings)."""
+    raw = v.get("brief_locations") or ([v["brief_location"]] if v.get("brief_location") else [])
+    parts: List[str] = []
+    for r in raw:
+        r = re.sub(r"^\[Brief:\s*|\]$|^Mentioned in:\s*", "", str(r)).strip()
+        if r and r not in parts:
+            parts.append(r)
+    return "Mentioned in: " + " | ".join(parts) if parts else ""
+
+
 ATTESTATION = (
     "CiteSafe checked each authority listed here against the text of the judgment retrieved from IndianKanoon "
     "(indiankanoon.org) at the time stated above. A citation found on no source (IndianKanoon, court portals or legal "
@@ -225,13 +248,14 @@ def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
              ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
              ("LINEBELOW", (0, 1), (-1, -1), 0.3, RULE)]
     for i, v in enumerate(verdicts, 1):
-        label, fg, bg = VERDICT[v["verdict"]]
+        _, fg, bg = VERDICT[v["verdict"]]
+        label = _label(v)
         serial = v.get("serial_no") if formal_order else None
         name = _t(v.get("title") or v.get("case_name") or v.get("citation"))
         court = f'<br/><font color="#5C554E" size="7">{_t(v["court"])}</font>' if v.get("court") else ""
         official = v["verdict"] == "AUTHENTIC_RECORD"
         link = (f'<link href="{escape(v["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>'
-                f'{"View official record" if official else "View source" if v["verdict"] == "UNVERIFIED_REFERENCE" else "View on IndianKanoon"}</u></link>'
+                f'{"View official record" if official else "View citing order" if _corroboration(v) else "View source" if v["verdict"] == "UNVERIFIED_REFERENCE" else "View on IndianKanoon"}</u></link>'
                 if v.get("url") else "No record found")
         rows.append([Paragraph(str(serial or i), S["cell"]), Paragraph(_t(v.get("citation")), S["cellb"]),
                      Paragraph(name + court, S["cell"]),
@@ -266,25 +290,26 @@ def _pill(text: str, fg, bg, width_mm: float = 50) -> Table:
 
 
 def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] = None) -> KeepTogether:
-    label, fg, bg = VERDICT[v["verdict"]]
+    _, fg, bg = VERDICT[v["verdict"]]
+    label = _label(v)
     accent = ACCENT.get(v["verdict"], RULE)
     num = v.get("serial_no") or i
     # header: title + citation on the left; status pill with the Quotation Accuracy pill directly under it, top right
-    pills: List[List[Any]] = [[_pill(label, fg, bg)]]
+    pills: List[List[Any]] = [[_pill(label, fg, bg, 56)]]
     accuracy = ACCURACY.get(((v.get("evidence") or {}).get("quotation_accuracy") or ""))
     if accuracy:
-        pills.append([_pill(f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2])])
-    right = Table(pills, colWidths=[50 * mm])
+        pills.append([_pill(f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2], 56)])
+    right = Table(pills, colWidths=[56 * mm])
     right.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
     head = Table([[[Paragraph(f'{num}. {_t(v.get("title") or v.get("case_name") or v.get("citation"))}', S["h3"]),
-                    Paragraph(_t(v.get("citation")), S["small"])], right]], colWidths=[124 * mm, 50 * mm])
+                    Paragraph(_t(v.get("citation")), S["small"])], right]], colWidths=[118 * mm, 56 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
                               ("LEFTPADDING", (0, 0), (0, -1), 7), ("RIGHTPADDING", (1, 0), (1, -1), 0),
                               ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
     body: List[Any] = [head, Spacer(1, 6)]
-    if v.get("brief_location") and v["verdict"] != "FABRICATED_PRECEDENT":
-        body.append(Paragraph(_t(v["brief_location"]), S["loc"]))   # where in the brief, directly above the claim
+    if location_text(v) and v["verdict"] != "FABRICATED_PRECEDENT":
+        body.append(Paragraph(_t(location_text(v)), S["loc"]))   # where in the document, directly above the claim
         body.append(Spacer(1, 4))
     if v["verdict"] == "MISQUOTED_JUDGMENT":
         t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"]), Paragraph("ACTUAL RATIO DECIDENDI", S["label"])],
@@ -311,6 +336,14 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     else:
         body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["cell"]))
         body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
+    cor = _corroboration(v)
+    if cor:
+        where = ", ".join([x for x in (cor.get("court"), f"Para {cor['para']}" if cor.get("para") else "",
+                                      f"Line {cor['line']}" if cor.get("line") else "") if x])
+        quote = f': &ldquo;{_t(cor["quote"])}&rdquo;' if cor.get("quote") else ""
+        link = (f' <link href="{escape(cor["url"], {chr(34): "&quot;"})}" color="#0F0E0D"><u>View citing order</u></link>'
+                if cor.get("url") else "")
+        body.append(Paragraph(f'<b>Corroborated in:</b> {_t(where)}{quote}{link}', S["cell"]))
     if v.get("match_note"):
         body.append(Paragraph(f'<font color="#B45309"><i>{_t(v["match_note"])}</i></font>', S["cell"]))
     if embedded:

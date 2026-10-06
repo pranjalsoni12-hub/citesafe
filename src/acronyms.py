@@ -113,3 +113,27 @@ def expand_name(name: str) -> List[str]:
             if len(variants) >= MAX_VARIANTS:
                 break
     return variants[:MAX_VARIANTS]
+
+
+# Abbreviations IndianKanoon uses in titles ("Commr.Of I.T-I.Mumbai"): spelled out on BOTH sides before names are compared.
+_ABBR_WORDS = {
+    "commr": "commissioner", "commnr": "commissioner", "comm": "commissioner", "commsr": "commissioner",
+    "pr": "principal", "dy": "deputy", "asst": "assistant", "addl": "additional", "jt": "joint",
+    "govt": "government", "dept": "department", "corpn": "corporation", "co": "company", "ltd": "limited",
+    "ind": "industries", "inds": "industries", "assn": "association", "dir": "director", "dist": "district",
+}
+
+
+def normalise_abbreviations(text: str) -> str:
+    """'Commr.Of I.T-I.Mumbai' -> 'commissioner of income tax i mumbai' (lower-case, punctuation removed)."""
+    s = (text or "").lower().replace("&", " and ")
+    s = re.sub(r"\b([a-z])\.(?=[a-z]\b)", r"\1", s)      # 'i.t' -> 'it' ('c.i.t' -> 'cit')
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    words = [_ABBR_WORDS.get(w, w) for w in s.split()]
+    out: List[str] = []
+    for i, w in enumerate(words):
+        if w == "it" and (i == 0 or words[i - 1] in ("of", "commissioner", "officer", "principal", "deputy", "assistant", "additional", "joint")):
+            out.extend(["income", "tax"])   # 'I.T.' only in the revenue-title position, never the pronoun
+        else:
+            out.append(w)
+    return " ".join(out)

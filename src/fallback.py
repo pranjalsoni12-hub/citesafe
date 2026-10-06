@@ -101,7 +101,25 @@ def _shown(case_name: str, page_title: str) -> str:
 def _citation_regex(citation: str) -> "re.Pattern[str]":
     """The citation as it may be typed on the web: any spacing, dots after abbreviations, case ('Del.' / 'Online' / 'ONLINE')."""
     tokens = re.findall(r"[A-Za-z]+|\d+", citation or "")
-    return re.compile(r"(?<![A-Za-z0-9])" + r"[\s.,]*".join(re.escape(t) for t in tokens) + r"(?![A-Za-z0-9])", re.I)
+    return re.compile(r"(?<![A-Za-z0-9])" + r"[\s.,()\[\]]*".join(re.escape(t) for t in tokens) + r"(?![A-Za-z0-9])", re.I)
+
+
+_LEAD_IN_TAIL = re.compile(r"(?:,?\s*(?:as\s+)?(?:reported\s+(?:in|at)|in)\s*)$", re.I)
+
+
+def pair_before(blob: str, pos: int) -> Optional[str]:
+    """The 'X v. Y' pair sitting IMMEDIATELY before position `pos` of `blob` (a citation starts there), as one clean case
+    name; None when the names are cut off ('...LTD.'), a sentence, or only listed further away."""
+    from src.extractor import _PAIR_RE
+    tail = blob[max(0, pos - 170): pos].rstrip(" ,;:([")
+    tail = _LEAD_IN_TAIL.sub("", tail).rstrip(" ,;:([")
+    pair = None
+    for pm in _PAIR_RE.finditer(tail):
+        pair = pm
+    if pair is None or tail[pair.end():].strip(" ,.;:)\u2019'\"") or tail.lstrip().startswith(("\u2026", "...")) and pair.start() == len(tail) - len(tail.lstrip()):
+        return None
+    name = party_pair(pair.group(0))
+    return name if name and len(name.split()) <= 14 else None
 
 
 def resolve_vendor_parties(reporter: Optional[str], web_search: Callable[[str], List[Dict]]) -> Optional[Dict]:
@@ -109,7 +127,6 @@ def resolve_vendor_parties(reporter: Optional[str], web_search: Callable[[str], 
     sits IMMEDIATELY before the citation string in a result's title or snippet counts ('X v. Y, 2019 SCC OnLine Del 7613');
     names cut off by the snippet, or listed elsewhere on the page, are ignored. The pair seen most often wins.
     Returns {'name', 'votes', 'source_url'} or None. SearchUnavailable from the search propagates."""
-    from src.extractor import _PAIR_RE
     variants = [v for v in citation_variants(reporter)]
     if not variants:
         return None
@@ -119,14 +136,8 @@ def resolve_vendor_parties(reporter: Optional[str], web_search: Callable[[str], 
             blob = re.sub(r"\s+", " ", f"{r.get('title') or ''}. {r.get('body') or r.get('snippet') or ''}")
             for v in variants:
                 for m in _citation_regex(v).finditer(blob):
-                    tail = blob[max(0, m.start() - 170): m.start()].rstrip(" ,;:([")
-                    pair = None
-                    for pm in _PAIR_RE.finditer(tail):
-                        pair = pm
-                    if pair is None or tail[pair.end():].strip(" ,.;:)\u2019'\"") or tail.lstrip().startswith(("\u2026", "...")) and pair.start() == len(tail) - len(tail.lstrip()):
-                        continue
-                    name = party_pair(pair.group(0))
-                    if not name or len(name.split()) > 14:
+                    name = pair_before(blob, m.start())
+                    if not name:
                         continue
                     key = _norm(name)
                     entry = seen.setdefault(key, {"name": name, "votes": 0, "source_url": r.get("href") or r.get("url")})
