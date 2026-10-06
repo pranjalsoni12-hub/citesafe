@@ -161,7 +161,7 @@ def test_a_resolved_citation_is_remembered_and_skips_search(tmp_path):
     again = deps(tmp_path, ik=IK(), web=Web())           # fresh search seams that would find nothing
     kind, v, _ = vet_citation(cit(), again)
     assert v["status"] == "UNVERIFIED_REFERENCE" and v["source"] == "CACHE"
-    assert not [q for q in again.web_search_fn.queries if " OR site:" in q]   # the lead saves the web fallback ...
+    assert not [q for q in again.web_search_fn.queries if "site:indiankanoon.org OR" in q]   # the lead saves the web fallback ...
     assert again.search_fn.queries                       # ... but never the IndianKanoon waterfall
 
 

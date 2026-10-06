@@ -138,7 +138,7 @@ export const SHOWCASE = [
   {
     src: "/showcase/slide-4.png",
     title: "Court-Ready “Seal of Trust” PDF",
-    text: "A formal, indexed report with source links and an honest attestation, ready to keep on file.",
+    text: "A formal, indexed report with source links and an honest verification record, ready to keep on file.",
   },
 ];
 

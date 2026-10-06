@@ -38,9 +38,9 @@ def test_semi_verified_chip_only_when_there_is_one():
     assert "Semi-Verified" not in head and "1 Verified Good Law" in head and "0 Fabricated Precedent" in head
 
 
-def test_the_legend_sits_above_the_attestation_with_both_parts():
+def test_the_legend_sits_above_the_audit_section_with_both_parts():
     text = _text([_v("VERIFIED_GOOD_LAW", 1)])
-    assert text.index("Auditing Taxonomy") < text.index("Attestation")
+    assert text.index("Auditing Taxonomy") < text.index("Automated Verification Audit")
     for needle in ("Part 1: Primary Verdicts", "Part 2: Quotation Accuracy Scale", "Fabricated Precedent No record found across court portals",
                    "Verbatim Exact word-for-word", "Reference Only Authority was cited as a general reference"):
         assert needle in text

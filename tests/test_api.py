@@ -509,7 +509,7 @@ def test_pdf_report_is_a_court_style_index(env):
     for needle in ("Citation Verification Report", "Table of Authorities", "Lalita Kumari", "Maneka Gandhi",
                    "Fabricated Precedent", "Misquoted Judgment", "Verified Good Law", "CLAIMED IN BRIEF",
                    "ACTUAL RATIO DECIDENDI", "Registration under Section 154", "CiteSafe Verification Seal",
-                   "IndianKanoon", "Attestation", "not assessed", "/100", "Total citations checked: 3 of 3"):
+                   "IndianKanoon", "Automated Verification Audit", "not assessed", "/100", "Total citations checked: 3 of 3"):
         assert needle in text, needle
     links = [a["/A"]["/URI"] for p in PdfReader(io.BytesIO(r.content)).pages for a in (p.get("/Annots") or [])
              if "/A" in a.get_object() and "/URI" in a.get_object()["/A"]]
@@ -739,7 +739,7 @@ def test_pdf_uses_the_briefs_serial_numbers_and_lists_embedded_citations(env, tm
     text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages).split())
     assert "Authorities cited within this judgment (2)" in text and "recorded, not independently verified" in text
     assert "MANU/SC/0540/2010" in text and "Cited with approval" in text and "Distinguished" in text
-    assert "12. National Highways Authority of India v. PNC-BEL (JV)" in text
+    assert "National Highways Authority of India v. PNC-BEL (JV)" in text and "Sr. No. 12" in text
 
 
 # ---------- document categories, human in the loop, existence-only ----------

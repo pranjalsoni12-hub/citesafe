@@ -242,6 +242,9 @@ export function VerdictCard({
   /** When given, flagged cards offer "check and verify again". Resolves to an error message or null. */
   onRecheck?: (values: RecheckValues) => Promise<string | null>;
 }) {
+  const caseName = v.case_name || v.title || v.citation;
+  const squash = (t: string | null | undefined) => (t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const showMatched = !!v.title && v.verdict !== "FABRICATED_PRECEDENT" && squash(v.title) !== squash(caseName);
   return (
     <article
       className={cn(
@@ -250,10 +253,13 @@ export function VerdictCard({
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-lg font-semibold leading-snug">
-          {v.serial_no ? <span className="mr-2 text-sm font-normal text-stone-500">Sr. No. {v.serial_no}</span> : null}
-          {v.citation}
-        </h3>
+        <div className="min-w-0">
+          <h3 className="text-xl font-bold leading-snug text-ink">{caseName}</h3>
+          <p className="mt-0.5 text-sm text-stone-500">
+            {v.serial_no ? `Sr. No. ${v.serial_no} \u2022 ` : ""}
+            {v.citation}
+          </p>
+        </div>
         <div className="flex flex-col items-end gap-1.5">
           <VerdictBadge verdict={v.verdict} />
           <QuotationBadge accuracy={v.evidence?.quotation_accuracy} />
@@ -264,9 +270,7 @@ export function VerdictCard({
           {v.match_note}
         </p>
       )}
-      {v.title && v.verdict !== "FABRICATED_PRECEDENT" && (
-        <p className="mt-1 text-sm text-stone-500">{v.title}</p>
-      )}
+      {showMatched && <p className="mt-1 text-xs text-stone-500">Matched: {v.title}</p>}
 
       {v.verdict === "FABRICATED_PRECEDENT" && (
         <div className="mt-3 rounded-lg bg-[#FEE2E2] p-4 text-[#B91C1C]">

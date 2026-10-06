@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - **Runs** outlive the HTTP connection: a background worker (`src/runs.py`) vets citations concurrently, persists each result, and the SSE response is only a view of it. `GET /api/history/{id}` returns the stored state (poll while `running`). Events add `run_started`, `quota_exceeded`; verdicts and unresolved events carry a stable `id`; verdicts gain `court`.
 - **Endpoints**: `POST /api/auth/google`, `GET /api/me`, `GET /api/history`, `GET /api/history/{run_id}`, `DELETE /api/history/{run_id}`, `GET /api/runs/{run_id}/pdf`, `GET /api/me/insights`, `DELETE /api/me/memory`. `POST /api/vet-citation` gains optional `run_id` + `citation_id` to update the stored run.
 - **Mem0** (hosted, `MEM0_API_KEY`, `user_id = email`): after a run, derived facts only (domain, courts, precedents checked, flagged citations), never brief text or claims; failures never affect vetting.
-- **PDF** ("Seal of Trust", reportlab): header with score/timestamp, Table of Authorities, comparison blocks, attestation footer. The attestation states what was and was not checked (AI-assisted comparison against IndianKanoon text; later judicial history not assessed).
+- **PDF** ("Seal of Trust", reportlab): header with score/timestamp, Table of Authorities, comparison blocks, audit footer. The audit note states what was and was not checked (AI-assisted comparison against IndianKanoon text; later judicial history not assessed).
 - The shared `precedent_cache` (public judgment names, titles and text, keyed by case and never by user) stays plaintext: it holds public law, not a user's brief, claims or results. Everything user-specific lives in the encrypted `runs` rows.
 
 ### Phase 15 notes: authority hierarchy (primary vs secondary), vendor citations, party-search qualifier
@@ -314,7 +314,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 ## Phase 21: Authentic Record retired
 - Four statuses. An official-portal/trusted-reporter hit, a court order that cites the authority, or a web mention all give `UNVERIFIED_REFERENCE`, displayed as "Semi-Verified Record" (`fallback.OFFICIAL_NOTE`, `evidence.judicial_mention_note`). `userdb.upgrade_legacy` rewrites old saved `AUTHENTIC_RECORD` verdicts on load.
 - Summary chips in declining safety: Verified Good Law, Semi-Verified Record (only if >= 1), Misquoted Judgment, Fabricated Precedent (always).
-- Every PDF ends with the Auditing Taxonomy & Legend (verdicts + quotation accuracy scale) above the Attestation.
+- Every PDF ends with the Auditing Taxonomy & Legend (verdicts + quotation accuracy scale) above the Automated Verification Audit.
 
 ## Phase 22: Web-named Kanoon documents
 - `fallback.resolve_kanoon_doc`: when the IK waterfall and the citing-document pivot find nothing, Serper (`site:indiankanoon.org "<distinctive name>" "<citation>"`, then `"<A>" vs "<B>"`) names up to 3 candidate documents; each is fetched directly via the IK API and accepted only if its own text shows the cited case (title names both parties, decided not after the cited year, header forum fits, header does not list the reporter with another number). Accepted -> normal proposition audit and a permanent KANOON alias (citation -> doc id, re-validated on read).
@@ -323,3 +323,7 @@ CREATE TABLE IF NOT EXISTS inquiries (
 ## Phase 23: Semi-Verified card layout
 - Card face: "Mentioned in: <citing case> (<court>, <date>)", "Location: Para N" (the order's own printed paragraph), "Context", and "Read Judgment Excerpt on IndianKanoon (Para N)". The link uses a real `#p_N` element when the document has several, else a text-fragment anchor on the citation (IK pages held in one block have only `p_1`).
 - "Also found in other legal sources (X)": publisher + linked title only (`fallback.external_sources`, recognised publishers, title must carry every distinctive party word). Advisory footer at the bottom of every Semi-Verified card and PDF entry.
+
+## Phase 24: Case name first, ranked sources, audit wording
+- Cards (web + PDF): line 1 = case name (bold), line 2 = "Sr. No. N • citation". "Attestation" is retired: the PDF section is "Automated Verification Audit" and every page footer carries the liability disclaimer (`report_pdf.DISCLAIMER`).
+- `fallback.external_sources`: four queries (open, tier-1 sites, tier-2 sites, "judgment"), accept case pages or commentary that carries the party words AND the citation (never a page titled for another case), rank Taxmann > SCC Online > LiveLaw > Bar & Bench > CaseMine > vLex > Manupatra > others, show up to 4 (one per publisher first).

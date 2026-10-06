@@ -122,5 +122,5 @@ def test_cards_follow_the_sequential_order_not_the_severity():
            "unresolved": [], "summary": {"score": 50}, "mode": "full"}
     text = " ".join("\n".join(p.extract_text() for p in PdfReader(io.BytesIO(build_pdf(run))).pages).split())
     details = text[text.index("Verification Details"):]
-    pos = [details.index(f"{i}. A{i} v. B") for i in range(1, 6)]
+    pos = [details.index(f"Sr. No. {i} ") for i in range(1, 6)]
     assert pos == sorted(pos)

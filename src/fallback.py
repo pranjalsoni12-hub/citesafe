@@ -207,7 +207,6 @@ PUBLISHERS = {   # domain -> display name: recognised legal databases and tax pu
     "barandbench.com": "Bar & Bench", "courtkutchehry.com": "CourtKutchehry", "vlex.in": "vLex", "manupatra.com": "Manupatra",
     "verdictum.in": "Verdictum", "taxtmi.com": "TaxTMI", "taxsutra.com": "Taxsutra", "taxscan.in": "Taxscan", "itatonline.org": "ITAT Online", "taxguru.in": "TaxGuru",
 }
-MAX_SOURCES = 3
 
 
 def publisher_of(url: str) -> Optional[str]:
@@ -234,19 +233,48 @@ def _distinctive(name: str) -> List[str]:
     return [w for w in re.findall(r"[a-z0-9]+", name.lower()) if len(w) > 2 and w not in {"the", "and", "ltd", "limited", "pvt", "private", "co"}]
 
 
+PUBLISHER_RANK = {   # 1: major reporters / publishers, 2: case-intelligence databases, 3: other repositories; list order = order within a tier
+    "Taxmann": (1, 0), "SCC Online": (1, 1), "LiveLaw": (1, 2), "Bar & Bench": (1, 3),
+    "CaseMine": (2, 0), "vLex": (2, 1), "Manupatra": (2, 2),
+}
+MAX_SOURCES = 4
+_TIER1_SITES = "site:taxmann.com OR site:scconline.com OR site:livelaw.in OR site:barandbench.com"
+_TIER2_SITES = "site:casemine.com OR site:vlex.in OR site:manupatra.com"
+_PARTY_TITLE = re.compile(r"\b(?:v|vs|versus)\b\.?", re.I)
+
+
+def publisher_rank(name: str) -> tuple:
+    return PUBLISHER_RANK.get(name, (3, 0))
+
+
+def _other_side_is_authority(case_name: str, private: str) -> bool:
+    from src.acronyms import expand_name
+    from src.retriever import _sides, is_authority
+    for side in _sides(case_name):
+        if side and side != private and (is_authority(side) or len(expand_name(side)) > 1):
+            return True
+    return False
+
+
 def external_sources(case_name: str, reporter: Optional[str], web_search: Callable[[str], List[Dict]]) -> List[Dict]:
-    """Up to three recognised legal databases / tax publishers that carry this case, for the 'Also found in' list. A page counts
-    only if its title or snippet names the case (both parties, or the citation string). One unrestricted web query; SearchUnavailable
-    propagates (the caller simply shows no list)."""
+    """Up to four recognised legal databases / tax publishers that carry this case, best-known first (Taxmann, SCC Online, LiveLaw,
+    Bar & Bench; then CaseMine, vLex, Manupatra; then the rest), for the 'Also found in' list. SearchUnavailable propagates (the
+    caller then shows no list).
+
+    A page counts when (A) its title names the case (both parties, with abbreviations such as CIT = Commissioner of Income Tax
+    understood; or every distinctive word of the private party when the other side is a tax authority), or (B) it is commentary / a
+    database page, whose title is NOT that of some other case, and whose title or snippet carries every distinctive word of the
+    private party and the citation itself. A page titled for a different case is always rejected."""
     from src.retriever import private_party, strip_corporate
     cite = short_citation(reporter)
     if not cite and not case_name:
         return []
     name = strip_corporate(private_party(case_name)) if case_name else ""
-    queries = [" ".join(x for x in (f'"{name}"' if name else "", f'"{cite}"' if cite else "") if x)]
-    if name and cite:
-        queries.append(f'"{name}" {cite} judgment')
-    out: List[Dict] = []
+    base = " ".join(x for x in (f'"{name}"' if name else "", f'"{cite}"' if cite else "") if x)
+    queries = [base, f"{base} ({_TIER1_SITES})", f"{base} ({_TIER2_SITES})", f"{base} judgment"]
+    words = _distinctive(name)
+    authority_side = bool(case_name) and _other_side_is_authority(case_name, private_party(case_name))
+    pool: List[Dict] = []
     seen: set = set()
     for q in queries:
         for r in web_search(q) or []:
@@ -255,16 +283,29 @@ def external_sources(case_name: str, reporter: Optional[str], web_search: Callab
             if not pub or url in seen:
                 continue
             title = clean_title(r.get("title") or "")   # no case-name fallback: a title like "Order" must not pass for the case
-            blob = f"{r.get('title') or ''} {r.get('body') or r.get('snippet') or ''}"
-            names_case = bool(case_name) and title_matches(case_name, title) and all(t in _norm_words(title) for t in _distinctive(name))
-            has_cite = bool(cite) and bool(_citation_regex(cite).search(blob))
-            if not names_case and not (has_cite and not case_name):   # a page about ANOTHER case that merely cites it is not a source for this one
+            blob_words = _norm_words(f"{r.get('title') or ''} {r.get('body') or r.get('snippet') or ''}")
+            title_words = _norm_words(title)
+            private_in_title = bool(words) and all(w in title_words for w in words)
+            case_page = bool(case_name) and private_in_title and (title_matches(case_name, title) or authority_side)
+            about_other_case = bool(_PARTY_TITLE.search(title)) and not case_page
+            has_cite = bool(cite) and bool(_citation_regex(cite).search(f"{r.get('title') or ''} {r.get('body') or r.get('snippet') or ''}"))
+            commentary = (not about_other_case and has_cite and bool(words) and all(w in blob_words for w in words)) or \
+                         (not case_name and has_cite)
+            if not (case_page or commentary):
                 continue
             seen.add(url)
-            out.append({"publisher": pub, "domain": domain_of(url), "title": title or (r.get("title") or "").strip(), "url": url})
+            pool.append({"publisher": pub, "domain": domain_of(url), "title": title or (r.get("title") or "").strip(), "url": url,
+                         "_key": (publisher_rank(pub), 0 if case_page else 1, len(pool))})
+    pool.sort(key=lambda x: x["_key"])
+    out: List[Dict] = []
+    for pass_distinct in (True, False):   # one page per publisher first; a second page of a listed publisher only fills spare slots
+        for x in pool:
             if len(out) >= MAX_SOURCES:
-                return out
-    return out
+                break
+            if x in out or (pass_distinct and any(o["publisher"] == x["publisher"] for o in out)):
+                continue
+            out.append(x)
+    return [{k: v for k, v in x.items() if k != "_key"} for x in out]
 
 
 def resolve(case_name: str, reporter: Optional[str], year: Optional[int],
