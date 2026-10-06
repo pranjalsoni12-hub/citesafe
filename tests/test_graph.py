@@ -4,6 +4,7 @@ import pytest
 
 from src import db, graph
 from src.graph import audit_brief, compute_audit_score
+from tests._fakes import accusing
 
 TEXT = ("In State of Maharashtra v. Ram Kumar, (2010) 5 SCC 100, "
         "the Supreme Court held that bail is a right.")
@@ -31,7 +32,7 @@ class Client:
 
     def generate_content(self, **kw):
         self.calls += 1
-        return type("R", (), {"text": json.dumps(self.j)})()
+        return type("R", (), {"text": json.dumps(self.j if self.j["holding_supported"] else accusing(kw["contents"], self.j))})()
 
 
 @pytest.fixture
@@ -108,13 +109,15 @@ def test_second_run_served_from_cache(dbp):
 
 
 def test_mismatch_scored_and_order_preserved(dbp):
-    text = ("Sharma Traders v. Delhi Municipality, (2001) 1 SCC 1 held X. "
-            "State of Maharashtra v. Ram Kumar, (2010) 5 SCC 100 held Y.")
+    text = ("Sharma Traders v. Delhi Municipality, (2001) 1 SCC 1 held that municipal licences are never required. "
+            "State of Maharashtra v. Ram Kumar, (2010) 5 SCC 100 held that bail is always refused.")
     sharma = {"href": "https://indiankanoon.org/doc/5/",
-              "title": "Sharma Traders vs Delhi Municipality", "body": "x"}
+              "title": "Sharma Traders vs Delhi Municipality", "body": "The court held municipal licences are required for trade."}
+
+    ram = {**GOOD, "body": "Bail is never refused as a right, held the court."}
 
     def search(q):
-        return [sharma] if "Sharma" in q else [GOOD]
+        return [sharma] if "Sharma" in q else [ram]
 
     s = run(text=text, search=search, client=Client(supported=False), dbp=dbp)
     assert [v["citation_id"] for v in s["verified"]] == ["c1", "c2"]
@@ -196,10 +199,10 @@ def test_doc_fetch_failure_with_api_configured_is_unresolved_not_a_snippet_verdi
 
 def test_retry_unresolved_resolves_only_the_failed_citations_and_keeps_order(dbp):
     from src.graph import retry_unresolved
-    text = ("Sharma Traders v. Delhi Municipality, (2001) 1 SCC 1 held X. "
-            "State of Maharashtra v. Ram Kumar, (2010) 5 SCC 100 held Y.")
+    text = ("Sharma Traders v. Delhi Municipality, (2001) 1 SCC 1 held that municipal licences are never required. "
+            "State of Maharashtra v. Ram Kumar, (2010) 5 SCC 100 held that bail is always refused.")
     sharma = {"href": "https://indiankanoon.org/doc/5/",
-              "title": "Sharma Traders vs Delhi Municipality", "body": "x"}
+              "title": "Sharma Traders vs Delhi Municipality", "body": "The court held municipal licences are required for trade."}
     outage = {"on": True}
 
     def search(q):

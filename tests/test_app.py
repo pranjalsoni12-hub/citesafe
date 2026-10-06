@@ -102,6 +102,9 @@ HIT = {"href": "https://indiankanoon.org/doc/1031794/", "title": "Maneka Gandhi 
        "body": "Personal liberty includes travel."}
 
 
+from tests._fakes import accusing  # noqa: E402
+
+
 class Client:
     supported = True
 
@@ -113,6 +116,8 @@ class Client:
             return type("R", (), {"text": "[]"})()
         j = {"holding_supported": self.supported, "confidence": 0.95, "notes": "ok",
              "supporting_quote": "", "actual_holding": "The Court held liberty includes travel abroad."}
+        if not self.supported:
+            j = accusing(kw["contents"], j)
         return type("R", (), {"text": json.dumps(j)})()
 
 

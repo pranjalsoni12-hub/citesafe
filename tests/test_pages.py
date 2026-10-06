@@ -14,6 +14,9 @@ LALITA = {"href": "https://indiankanoon.org/doc/10239019/", "title": "Lalita Kum
           "body": "Registration of FIR is mandatory."}
 
 
+from tests._fakes import accusing  # noqa: E402
+
+
 class Client:
     supported = False
 
@@ -25,6 +28,8 @@ class Client:
             return type("R", (), {"text": "[]"})()
         j = {"holding_supported": self.supported, "confidence": 0.9, "notes": "Contradicts the claim.",
              "supporting_quote": "", "actual_holding": "FIR registration is mandatory under Section 154."}
+        if not self.supported:
+            j = accusing(kw["contents"], j)
         return type("R", (), {"text": json.dumps(j)})()
 
 

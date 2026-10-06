@@ -154,6 +154,9 @@ def fake_search(q):
     return []
 
 
+from tests._fakes import accusing  # noqa: E402
+
+
 class FakeClient:
     def __init__(self):
         self.models = self
@@ -165,6 +168,8 @@ class FakeClient:
         j = {"holding_supported": "FALSEHOLD" not in p,
              "confidence": 0.95, "notes": "n", "supporting_quote": "Bail is a right."
              if "Ram Kumar" in p else ""}
+        if "FALSEHOLD" in p:
+            j = accusing(p, j)
         return type("R", (), {"text": json.dumps(j)})()
 
 
@@ -180,7 +185,7 @@ MINI = [
     gold_rec(2, "Zorba Traders v. State of Assam", "(2019) 87 SCC 4501", "duty is refundable", F),
     gold_rec(3, "Old Mills Ltd. v. Union of India", "AIR 1967 SC 1643", "old rule", V,
              "https://indiankanoon.org/doc/222/"),
-    gold_rec(4, "Ram Kumar v. State of Bihar", "(2010) 5 SCC 100", "FALSEHOLD applies", M,
+    gold_rec(4, "Ram Kumar v. State of Bihar", "(2010) 5 SCC 100", "FALSEHOLD applies to bail as a right", M,
              "https://indiankanoon.org/doc/111/"),
 ]
 

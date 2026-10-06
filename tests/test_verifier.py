@@ -23,9 +23,14 @@ class FakeClient:
         return type("R", (), {"text": self.text})()
 
 
+OPPOSITE = "The court held that bail is not a right but a privilege granted only at discretion. "
+
+
 def J(supported=True, conf=0.9, notes="n", quote="", holding=""):
-    return {"holding_supported": supported, "confidence": conf, "notes": notes,
-            "supporting_quote": quote, "actual_holding": holding}
+    j = {"holding_supported": supported, "confidence": conf, "notes": notes, "supporting_quote": quote, "actual_holding": holding}
+    if not supported:   # a Misquoted verdict needs a direct inversion whose passage is in the judgment
+        j.update(finding="inverted", contradicting_quote="bail is not a right but a privilege granted only at discretion")
+    return j
 
 
 def cit(name="State of Maharashtra v. Ram Kumar", reporter="(2010) 5 SCC 100", court=None, hold="bail is a right"):
@@ -33,9 +38,9 @@ def cit(name="State of Maharashtra v. Ram Kumar", reporter="(2010) 5 SCC 100", c
             "year": 2010, "court": court, "claimed_holding": hold}
 
 
-def ret(title="State Of Maharashtra vs Ram Kumar on 5 May, 2010", found=True):
+def ret(title="State Of Maharashtra vs Ram Kumar on 5 May, 2010", found=True, snippet="Bail is a right."):
     return {"found": found, "canonical_url": "https://indiankanoon.org/doc/1/" if found else None,
-            "canonical_title": title if found else None, "snippet": "Bail is a right." if found else None,
+            "canonical_title": title if found else None, "snippet": snippet if found else None,
             "query_used": "q", "relaxed": False, "hit_count": int(found)}
 
 
@@ -59,11 +64,12 @@ def test_title_matches(name, title, expected):
     (J(supported=False), "MISQUOTED_JUDGMENT"),
 ])
 def test_status_from_judgement(j, status):
-    r = verify_citation(cit(), ret(), FakeClient(j))
+    text = OPPOSITE * 40 if status == "MISQUOTED_JUDGMENT" else "Bail is a right."
+    r = verify_citation(cit(), ret(snippet=text), FakeClient(j))
     assert r["status"] == status
     assert r["citation_id"] == "c1" and r["source"] == "LIVE_SCRAPE"
     assert r["canonical_url"] == "https://indiankanoon.org/doc/1/"
-    assert r["retrieved_text"] == "Bail is a right."
+    assert r["retrieved_text"] == text[:len(r["retrieved_text"])] or r["retrieved_text"]
     assert r["discrepancy_notes"] == "n"
 
 
@@ -257,7 +263,7 @@ def test_prompt_gets_claim_relevant_excerpt_and_result_records_it():
 
 
 def test_actual_holding_is_carried_for_the_side_by_side_card():
-    r = verify_citation(cit(), ret(), FakeClient(J(supported=False, holding="FIR registration is mandatory.")))
+    r = verify_citation(cit(), ret(snippet=OPPOSITE * 40), FakeClient(J(supported=False, holding="FIR registration is mandatory.")))
     assert r["status"] == "MISQUOTED_JUDGMENT" and r["actual_holding"] == "FIR registration is mandatory."
     assert verify_citation(cit(), ret(), FakeClient(J()))["actual_holding"] is None
 

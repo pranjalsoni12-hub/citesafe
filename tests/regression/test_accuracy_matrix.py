@@ -16,6 +16,8 @@ NARRATIVE = "The Court held that patent illegality is unavailable for internatio
 @pytest.mark.parametrize("claim,supported", list(itertools.product((QUOTED, NARRATIVE), (True, False))))
 def test_status_and_accuracy_always_agree(claim, supported):
     reply = {"holding_supported": supported, "actual_holding": "The judgment holds x."}
+    if not supported:   # Misquoted needs a direct inversion whose passage is in the judgment
+        reply.update(finding="inverted", contradicting_quote="the ground of patent illegality is not available for setting aside an award")
     if claim == QUOTED:
         reply["quotation_accuracy"] = "paraphrased" if supported else "distorted"
     v = verify_citation(ssangyong(claim), retrieved(), Model(**reply))

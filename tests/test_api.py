@@ -19,6 +19,7 @@ MANEKA = {"href": "https://indiankanoon.org/doc/1031794/", "title": "Maneka Gand
 BRIEF = ("The police may refuse to register an FIR. Lalita Kumari v. Govt. of U.P., (2014) 2 SCC 1. "
          "Liberty includes travel abroad. Maneka Gandhi v. Union of India, (1978) 1 SCC 248. "
          "Delay is condonable up to 180 days. Dhanraj Bearings Ltd. v. Mohan Lal Kapoor, 2022:DHC:91234.")
+from tests._fakes import accusing  # noqa: E402
 ADMIN = "pranjalsoni12@gmail.com"
 ALICE, BOB = "alice@example.test", "bob@example.test"
 
@@ -33,6 +34,8 @@ class Client:
         lalita = "Lalita" in kw["contents"]
         j = {"holding_supported": not lalita, "confidence": 0.9, "notes": "Contradicts the claim.",
              "supporting_quote": "", "actual_holding": "Registration under Section 154 is mandatory."}
+        if lalita:
+            j = accusing(kw["contents"], j)
         return type("R", (), {"text": json.dumps(j)})()
 
 
@@ -487,8 +490,8 @@ def test_same_draft_twice_gives_identical_results(env, monkeypatch):
         flip["n"] += 1
         resp = real(**kw)
         if "Maneka" in kw["contents"] and flip["n"] > 2:
-            resp = type("R", (), {"text": json.dumps({"holding_supported": False, "confidence": 0.5, "notes": "flipped",
-                                                      "supporting_quote": "", "actual_holding": ""})})()
+            resp = type("R", (), {"text": json.dumps(accusing(kw["contents"], {"holding_supported": False, "confidence": 0.5, "notes": "flipped",
+                                                                               "supporting_quote": "", "actual_holding": ""}))})()
         return resp
     state["client"].generate_content = unstable
     first = c.post("/api/vet", json={"text": BRIEF}, headers=h).json()

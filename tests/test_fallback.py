@@ -22,6 +22,9 @@ def cit(name="K.S. Puttaswamy v. Union of India", reporter=OPEN_CITE, claim="The
                        year=2017, court=None, claimed_holding=claim, serial_no=1, **kw)
 
 
+from tests._fakes import accusing  # noqa: E402
+
+
 class IK:
     """IndianKanoon stand-in: empty unless the query is a title: re-query it knows."""
     def __init__(self, titles=None):
@@ -50,7 +53,7 @@ class LLM:
 
     def generate_content(self, **kw):
         self.calls += 1
-        return type("R", (), {"text": json.dumps(self.j)})()
+        return type("R", (), {"text": json.dumps(self.j if self.j["holding_supported"] else accusing(kw["contents"], self.j))})()
 
 
 def deps(tmp_path, ik=None, web=None, llm=None, doc="The Court held privacy is a fundamental right. " * 60):
@@ -204,7 +207,7 @@ def test_a_bare_citation_is_verified_without_the_model_and_never_misquoted(tmp_p
 def test_a_human_recheck_always_tests_the_proposition(tmp_path):
     web = Web(web_hit("https://indiankanoon.org/doc/91938676/", "Justice K.S. Puttaswamy vs Union Of India on 24 August, 2017", "(2017) 10 SCC 1"))
     llm = LLM(supported=False)
-    kind, v, _ = vet_citation(cit(claim="See Puttaswamy."), deps(tmp_path, web=web, llm=llm), fresh=True)
+    kind, v, _ = vet_citation(cit(claim="See Puttaswamy: privacy is never a fundamental right."), deps(tmp_path, web=web, llm=llm), fresh=True)
     assert v["status"] == "MISQUOTED_JUDGMENT" and llm.calls == 1
 
 
@@ -312,7 +315,8 @@ class Prompts:
 
     def generate_content(self, **kw):
         self.prompts.append(kw["contents"])
-        return type("R", (), {"text": json.dumps({"holding_supported": self.supported, "confidence": 0.9, "notes": "n", "actual_holding": "The judgment holds x."})})()
+        reply = {"holding_supported": self.supported, "confidence": 0.9, "notes": "n", "actual_holding": "The judgment holds x."}
+        return type("R", (), {"text": json.dumps(reply if self.supported else accusing(kw["contents"], reply))})()
 
 
 JUDGMENT = ("The jurisdiction of the court under Section 34 is limited. The court must act fairly and reasonably "

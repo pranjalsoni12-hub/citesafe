@@ -150,4 +150,5 @@ def test_the_legal_test_calibration_is_in_both_prompts():
     from src import verifier
     for prompt in (verifier._PROMPT, verifier._PROMPT_QUOTE):
         flat = " ".join(prompt.lower().split())
-        assert "which party won on the facts" in flat and "different rule" in flat
+        assert "which party won on the facts" in flat
+    assert "expressly rejects" in " ".join(verifier._PROMPT.lower().split())

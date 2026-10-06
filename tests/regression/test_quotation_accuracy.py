@@ -35,6 +35,7 @@ def ssangyong(claim):
                        reporter="(2019) 15 SCC 131", year=2019, court="Supreme Court of India", claimed_holding=claim, serial_no=1)
 
 
+INVERTED = {"finding": "inverted", "contradicting_quote": "the ground of patent illegality is not available for setting aside an award"}
 REAL_CLAIM = ('In Ssangyong, the Hon\'ble Supreme Court authoritatively held that: "the ground of patent illegality is available '
               'only for domestic arbitrations, and not for international commercial arbitrations."')
 
@@ -49,8 +50,15 @@ def test_the_reported_failure_a_condensed_quote_the_model_found_substantively_ri
 
 def test_a_distorted_quote_is_misquoted():
     claim = 'The Court held that "patent illegality is a ground available in every international commercial arbitration without limit".'
-    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False, quotation_accuracy="distorted"))
+    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False, quotation_accuracy="distorted", **INVERTED))
     assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] == "distorted"
+
+
+def test_a_distorted_verdict_the_pipeline_cannot_back_with_evidence_is_not_misquoted():
+    claim = 'The Court held "patent illegality is a ground available in every international commercial arbitration without limit".'
+    no_such_passage = {"finding": "inverted", "contradicting_quote": "the court expressly forbade every ground of review whatsoever"}
+    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False, quotation_accuracy="distorted", **no_such_passage))
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
 
 
 def test_words_found_in_the_judgment_are_verbatim_and_need_no_model():
@@ -66,15 +74,16 @@ def test_an_unquoted_proposition_supported_by_the_judgment_is_paraphrased():
     assert v["quotation_accuracy"] == "paraphrased" and v["status"] == "VERIFIED_GOOD_LAW"
 
 
-def test_a_proposition_that_contradicts_the_ratio_is_still_misquoted_saw_pipes_style():
+def test_a_proposition_about_something_alien_to_the_case_is_misquoted():
     claim = "The Supreme Court held that tribunals possess unfettered discretionary power to rewrite contract terms."
-    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False))
+    v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False, finding="alien_subject"))
     assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] == "distorted"
 
 
 @pytest.mark.parametrize("reply,expected", [
     ({"holding_supported": True}, ("VERIFIED_GOOD_LAW", "paraphrased")),     # an older reply with no accuracy field
-    ({"holding_supported": False}, ("MISQUOTED_JUDGMENT", "distorted")),
+    ({"holding_supported": False}, ("VERIFIED_GOOD_LAW", "paraphrased")),           # no finding, no evidence: never an accusation
+    ({"holding_supported": False, **INVERTED}, ("MISQUOTED_JUDGMENT", "distorted")),
     ({"holding_supported": True, "quotation_accuracy": "nonsense"}, ("VERIFIED_GOOD_LAW", "paraphrased")),
     ({"holding_supported": False, "quotation_accuracy": "Paraphrased "}, ("VERIFIED_GOOD_LAW", "paraphrased")),
 ])
@@ -85,8 +94,8 @@ def test_odd_model_replies_degrade_safely(reply, expected):
 
 
 def test_the_prompt_says_condensing_is_not_misquoting_and_defines_all_three_values():
-    for needle in ('"verbatim"', '"paraphrased"', '"distorted"', "is NOT a misquotation", "LEGAL SUBSTANCE",
-                   "Do NOT choose \"distorted\" merely because the exact wording is absent"):
+    for needle in ('"verbatim"', '"paraphrased"', '"distorted"', "is NOT a misquotation", "LEGAL SUBSTANCE", "impartial judicial auditor",
+                   "DIRECT INVERSION", "FALSE ATTRIBUTION", "NEVER"):
         assert needle in _PROMPT_QUOTE, needle
 
 

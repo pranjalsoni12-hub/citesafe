@@ -23,7 +23,8 @@ class Llm:
 
     def generate_content(self, **kw):
         self.calls += 1
-        return type("R", (), {"text": json.dumps({"holding_supported": False, "confidence": 0.9, "notes": "would say Misquoted", "actual_holding": "The Court held an inadequate enquiry is no ground."})})()
+        return type("R", (), {"text": json.dumps({"holding_supported": False, "confidence": 0.9, "notes": "would say Misquoted", "actual_holding": "The Court held an inadequate enquiry is no ground.",
+                                                  "finding": "inverted", "contradicting_quote": "The Court held an inadequate enquiry is no ground"})})()
 
 
 def sunbeam(claim=CLAIM, year=2011):

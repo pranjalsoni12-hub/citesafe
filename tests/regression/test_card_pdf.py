@@ -20,12 +20,13 @@ class Model:
         if '{"ratio"' in kw["contents"]:
             return type("R", (), {"text": json.dumps({"ratio": self.ratio})})()
         return type("R", (), {"text": json.dumps({"holding_supported": False, "confidence": 0.9, "notes": "Contradicts the claim.",
-                                                  "actual_holding": ""})})()
+                                                  "actual_holding": "", "finding": "inverted",
+                                                  "contradicting_quote": "tribunals possess only limited power and may never rewrite the agreed contract terms"})})()
 
 
 def retrieved():
     return {"found": True, "canonical_url": "https://indiankanoon.org/doc/1/", "canonical_title": "ONGC Ltd vs Saw Pipes Ltd on 17 April, 2003",
-            "snippet": "The Court examined the arbitral tribunal's power to interpret and apply the contract. " * 60, "query_used": "q",
+            "snippet": "The Court held that tribunals possess only limited power and may never rewrite the agreed contract terms. " * 40, "query_used": "q",
             "relaxed": False, "hit_count": 1, "docsource": "Supreme Court of India", "match_basis": "CITATION", "citation_confirmed": True}
 
 
@@ -49,7 +50,7 @@ def test_if_the_follow_up_fails_the_card_falls_back_to_the_models_finding_not_a_
 
 def test_prompts_demand_a_ratio_even_when_the_point_is_not_addressed():
     for prompt in (_PROMPT, _PROMPT_QUOTE):
-        assert "nearest related point" in prompt and "Never leave this empty" in prompt
+        assert "Never leave this empty" in prompt and "actual_holding" in prompt
 
 
 def _run(verdicts):

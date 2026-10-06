@@ -73,3 +73,11 @@ def no_real_backoff_sleeps(monkeypatch):
     slept = []
     monkeypatch.setattr(resilience, "_sleep", slept.append)
     return slept
+
+
+@pytest.fixture(autouse=True)
+def _second_reviewer_agrees(monkeypatch):
+    """Offline fakes answer every prompt with one canned JSON, so the second-reviewer call (verifier.confirm_inversion) is stubbed to
+    agree; tests of the real function call verifier._confirm_inversion_impl with their own client."""
+    from src import verifier
+    monkeypatch.setattr(verifier, "confirm_inversion", lambda claim, passage, client=None: True)
