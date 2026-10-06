@@ -101,8 +101,11 @@ def wait_for(c, headers, run_id, status="completed", timeout=10):
 
 # ---------- authentication ----------
 
-def test_health_is_public(env):
-    assert env[0].get("/api/health").json() == {"status": "ok", "version": api.VERSION}
+def test_health_is_public_and_names_its_build(env, monkeypatch):
+    monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA", raising=False)
+    assert env[0].get("/api/health").json() == {"status": "ok", "version": api.VERSION, "commit": None}
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "6a428601234567")
+    assert env[0].get("/api/health").json()["commit"] == "6a42860"   # the footer compares this with the web build
 
 
 @pytest.mark.parametrize("method,path", [

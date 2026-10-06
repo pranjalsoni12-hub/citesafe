@@ -177,3 +177,32 @@ def test_an_outage_is_never_a_fabrication(tmp_path):
     def down(q):
         raise SearchUnavailable("down")
     assert verify_original(_cit(), _deps(tmp_path, down))[:2] == ("unresolved", "lookup")
+
+
+# ---------- legacy runs: stored by backends before the `action` flag existed ----------
+
+def _legacy_pending():
+    v = _pending()
+    del v["discrepancy"]["action"]
+    return v
+
+
+def test_a_legacy_typo_card_without_the_action_flag_is_still_pending():
+    s = runs.summarize([_legacy_pending(), _good()])
+    assert s["score"] is None and s["pending"] == 1 and s["unverified"] == 0
+
+
+def test_a_legacy_run_locks_the_pdf_and_both_actions_resolve_it(env):
+    c, state = env
+    h = login(c, ALICE)
+    verdicts = [_legacy_pending(), _good()]
+    summary = runs.summarize(verdicts)
+    rid = userdb.create_run(ALICE, "brief", "t", 2, 1, "general", state["db_path"], {"authorities": {"authorities": []}, "hierarchy": "flat", "notes": [], "analysis": None, "mode": "full"})
+    userdb.save_state(rid, ALICE, {"verdicts": verdicts, "unresolved": [], "summary": summary, "authorities": {"authorities": []},
+                                   "hierarchy": "flat", "notes": [], "analysis": None, "mode": "full"},
+                      status="completed", score=summary["score"], counts=summary, db_path=state["db_path"])
+    assert c.get(f"/api/runs/{rid}/pdf", headers=h).status_code == 409
+    ok = c.post("/api/vet-citation", headers=h, json={"case_name": "Maneka Gandhi v. Union of India", "reporter": "(1978) 1 SCC 248",
+                                                      "claim": "Liberty includes travel.", "run_id": rid, "citation_id": "c1"}).json()
+    assert ok["status"] == "resolved" and ok["summary"]["pending"] == 0 and ok["summary"]["score"] is not None
+    assert c.get(f"/api/runs/{rid}/pdf", headers=h).status_code == 200

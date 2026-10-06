@@ -19,7 +19,7 @@ export const SEVERITY: Record<VerdictKind, number> = {
 
 /** A card waiting for counsel: the brief's citation looks like a typo of a court record. */
 export function isPending(v: { verdict: VerdictKind; discrepancy?: Discrepancy | null }): boolean {
-  return v.verdict === "UNVERIFIED_REFERENCE" && v.discrepancy?.kind === "external" && v.discrepancy.action === "required";
+  return v.verdict === "UNVERIFIED_REFERENCE" && v.discrepancy?.kind === "external";
 }
 
 /** Integrity score over the citations that have a verdict (100 when there are none). */

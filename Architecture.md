@@ -352,3 +352,8 @@ CREATE TABLE IF NOT EXISTS inquiries (
 - `POST /api/vet-citation`: resolving a pending card never uses the recheck allowance. Accept = normal recheck of the registry citation. `strict_original` = `graph.verify_original` (IndianKanoon exact-citation query whose hit must carry the string in its own header, then the web check by the citation string; nothing -> Fabricated with the diagnostic, kind `declined`), 1 draft unit reserved first (402 quota payload, admin free, refund on an unresolved lookup), added to the run's `units_charged`; the response carries `units_left`.
 - Web: badge "Typo Detected - Action Required", chip "Action Required", `ScoreGauge` "Score Pending", disabled export with the hint; `VerdictCard` buttons Accept Suggestion & Verify / Keep Original Citation.
 - Tests: `tests/test_typo_gate.py`, warm-cache cases in `tests/regression/test_entities.py`.
+
+## Phase 29: Pending without a flag, build stamp
+- `is_pending` (server `vetstream`, web `lib/score.ts`): `UNVERIFIED_REFERENCE` + `discrepancy.kind == "external"`. Resolving a card replaces its verdict, so older saved runs (no `action`) are covered too.
+- `/api/health` returns `commit` (`RAILWAY_GIT_COMMIT_SHA`, 7 chars); the web footer (`BuildStamp`) shows "web <VERCEL_GIT_COMMIT_SHA> · api <commit>" and turns amber when they differ (a frontend and API deployed from different commits: the old frontend scores a typo card at half weight and offers an export the new API refuses with 409).
+- Export button: disabled, greyed, tooltip "Resolve pending citation typos to unlock export"; Keep Original surfaces every failure on the card.

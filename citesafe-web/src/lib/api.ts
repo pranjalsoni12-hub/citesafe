@@ -42,6 +42,17 @@ function unreachable(): ApiError {
   );
 }
 
+/** The API's build, for the footer stamp. null when it cannot be reached. */
+export async function getHealth(): Promise<{ version: string; commit: string | null } | null> {
+  if (!API_URL) return null;
+  try {
+    const res = await fetch(`${API_URL}/api/health`);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** null when the API answers; otherwise a message saying why not. Used to warn before the user runs anything. */
 export async function checkApi(): Promise<string | null> {
   if (!API_URL) return NOT_CONFIGURED;

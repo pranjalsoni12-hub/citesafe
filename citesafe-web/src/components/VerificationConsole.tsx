@@ -463,7 +463,9 @@ export function VerificationConsole() {
       const res = await verifyCitation(tok, values, runId ? { runId, citationId } : undefined, strictOriginal);
       if (strictOriginal) void refreshUser();   // Keep Original uses a draft unit
       if (res.status === "unresolved") {
-        return "Still could not be checked. Look for a typo in the name or citation and try again.";
+        return strictOriginal
+          ? "The original citation could not be confirmed right now (the court-records lookup failed), so nothing was decided and no unit was used. Try again in a moment."
+          : "Still could not be checked. Look for a typo in the name or citation and try again.";
       }
       const before = verdicts.find((v) => v.id === citationId)?.verdict;
       setVerdicts((list) => upsert(list, res.data));

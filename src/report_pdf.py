@@ -421,17 +421,10 @@ def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
         out.append(Paragraph(f"&bull; Also cited as {_t(v['citation'])}{_t(_at(v.get('locations') or []))}.", S["cell"]))
         out.append(Paragraph(f"CiteSafe verified the authority using the authentic record ({_t(v['citation'])}). "
                              "Please correct the typo in your brief before filing.", S["narr"]))
-    elif d.get("kind") == "declined":
+    elif d.get("kind") == "declined":   # a pending external typo never reaches a report (build_pdf refuses it)
         court = f" ({_t(d['court'])})" if d.get("court") else ""
         out.append(Paragraph(f"<b>Counsel kept the original citation</b> ({_t(d['cited'])}). Court records locate this case as "
                              f"{_t(d.get('court_records') or 'another citation')}{court}.", S["cell"]))
-    else:
-        court = f" ({_t(d['court'])})" if d.get("court") else ""
-        out.append(Paragraph("<b>Potential Citation Typo Detected:</b>", S["cell"]))
-        out.append(Paragraph(f"&bull; Brief cites: {_t(d['cited'])}{_t(_at(d.get('locations') or []))}.", S["cell"]))
-        out.append(Paragraph(f"&bull; Court records locate: {_t(d['court_records'])}{court}.", S["cell"]))
-        out.append(Paragraph("The proposition was not audited against an unconfirmed citation. Correct the citation in the brief and re-verify.",
-                             S["narr"]))
     return out
 
 

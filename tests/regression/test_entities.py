@@ -244,16 +244,21 @@ def test_the_pdf_prints_the_internal_discrepancy_notice_once_per_entity():
     assert text.count("Boghara Polyfab") >= 1 and "Mentioned in brief: Para 8, Line 11" in text
 
 
-def test_the_pdf_prints_the_potential_typo_and_a_diagnostic_card_for_an_unchecked_entity():
+def test_the_pdf_refuses_a_pending_typo_and_prints_the_declined_note_and_a_diagnostic_card():
     d = {"kind": "external", "cited": "65 (1999) DLT 166", "brief_cites": ["65 (1999) DLT 166"], "court_records": "65 (1997) DLT 166",
          "court": "Delhi High Court", "locations": ["Para 2, Line 4"]}
     semi = _card(verdict="UNVERIFIED_REFERENCE", citation="65 (1999) DLT 166", case_name="Classic Motors Ltd. v. Maruti Udyog Ltd.",
                  reporter="65 (1999) DLT 166", discrepancy=d, evidence={})
+    with pytest.raises(ValueError):
+        build_pdf(_run([semi]))
+    declined = _card(verdict="FABRICATED_PRECEDENT", citation="65 (1999) DLT 166", case_name="Classic Motors Ltd. v. Maruti Udyog Ltd.", evidence={},
+                     reason="Counsel chose to verify original citation 65 (1999) DLT 166; no official reported decision found.",
+                     discrepancy={"kind": "declined", "cited": "65 (1999) DLT 166", "court_records": "65 (1997) DLT 166", "court": "Delhi High Court", "locations": []})
     gone = {"id": "c2", "serial_no": 2, "name": "Larsen & Toubro Ltd. v. Puri Construction (P) Ltd.", "citation": "2025 INSC 523", "claim": "x",
             "reason": "IndianKanoon lookup failed", "citations_tried": ["2025 INSC 523", "2025 INSC 529"],
             "brief_locations": ["Mentioned in brief: Para 8, Line 10"]}
-    text = " ".join(_text(_run([semi], [gone])).split())
-    assert "Potential Citation Typo Detected" in text and "Court records locate: 65 (1997) DLT 166 (Delhi High Court)" in text
+    text = " ".join(_text(_run([declined], [gone])).split())
+    assert "Counsel kept the original citation (65 (1999) DLT 166)" in text and "Court records locate this case as 65 (1997) DLT 166 (Delhi High Court)" in text
     assert "Citations tried: 2025 INSC 523 ; 2025 INSC 529" in text and "Reason: IndianKanoon lookup failed" in text
     assert "Mentioned in brief: Para 8, Line 10" in text
 

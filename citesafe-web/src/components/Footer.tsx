@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BuildStamp } from "./BuildStamp";
 
 export function Footer() {
   return (
@@ -17,6 +18,7 @@ export function Footer() {
         <p className="mt-4 text-xs text-stone-400">
           Ground truth cross-referenced with public judicial records via IndianKanoon. CiteSafe operates independently.
         </p>
+        <BuildStamp />
       </div>
     </footer>
   );

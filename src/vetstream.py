@@ -28,9 +28,10 @@ Emit = Callable[[Dict], Awaitable[None]]
 
 
 def is_pending(v: Dict[str, Any]) -> bool:
-    """A card waiting for counsel: the brief's citation looks like a typo of a court record and nobody has decided yet."""
+    """A card waiting for counsel: the brief's citation looks like a typo of a court record and nobody has decided yet.
+    Resolving it replaces the verdict, so no flag is needed (older saved runs have none)."""
     d = v.get("discrepancy") or {}
-    return v.get("verdict") == "UNVERIFIED_REFERENCE" and d.get("kind") == "external" and d.get("action") == "required"
+    return v.get("verdict") == "UNVERIFIED_REFERENCE" and d.get("kind") == "external"
 
 
 def clean_claim(claim: str, case_name: str) -> str:

@@ -123,7 +123,7 @@ export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKin
   if (pending) {
     return (
       <span className="badge-amber inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-semibold">
-        <TriangleAlert size={13} strokeWidth={3} aria-hidden /> Typo Detected — Action Required
+        <span aria-hidden>⚠️</span> Typo Detected — Action Required
       </span>
     );
   }

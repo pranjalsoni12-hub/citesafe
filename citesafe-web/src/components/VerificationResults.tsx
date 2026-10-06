@@ -12,6 +12,8 @@ import { VerdictCard } from "./VerdictCard";
 
 const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { duration: 0.3 } } };
 
+const LOCKED = "Resolve pending citation typos to unlock export";
+
 const REASON_HELP: Record<string, string> = {
   "IndianKanoon lookup failed": "The court-records lookup failed",
   "AI verification failed": "The AI check failed",
@@ -118,19 +120,24 @@ export function VerificationResults({
                     : `Based on ${verdicts.length} of ${total} citation${total === 1 ? "" : "s"} checked.`}
               </p>
               {onExport && (
-                <button
-                  type="button"
-                  onClick={onExport}
-                  disabled={exporting || pending > 0}
-                  title={pending ? "Resolve the typo to unlock the report" : undefined}
-                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#111] px-5 py-2.5 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:opacity-60 disabled:hover:translate-y-0"
-                >
-                  {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <FileDown size={16} aria-hidden />}
-                  Export Verified PDF Report
-                </button>
+                // the wrapper carries the tooltip: browsers do not always show a title on a disabled button
+                <span className="mt-4 inline-block" title={pending ? LOCKED : undefined}>
+                  <button
+                    type="button"
+                    onClick={onExport}
+                    disabled={exporting || pending > 0}
+                    aria-describedby={pending ? "export-locked" : undefined}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#111] px-5 py-2.5 text-sm font-medium text-white transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-500 disabled:hover:translate-y-0"
+                  >
+                    {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <FileDown size={16} aria-hidden />}
+                    Export Verified PDF Report
+                  </button>
+                </span>
               )}
               {onExport && pending > 0 && (
-                <p className="mt-2 text-xs text-[#B45309]">Resolve the typo to unlock the report.</p>
+                <p id="export-locked" className="mt-2 text-xs text-[#B45309]">
+                  {LOCKED}.
+                </p>
               )}
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
                 {counters.map(({ kind, n }) => {

@@ -115,7 +115,7 @@ async def me(user: User = Depends(current_user)) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "version": VERSION}
+    return {"status": "ok", "version": VERSION, "commit": (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7] or None}
 
 
 # ---------- models ----------
