@@ -19,6 +19,8 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, HRFlowable, Image, KeepTogether, PageTemplate, Paragraph,
                                 Spacer, Table, TableStyle)
 
+from src.diff_engine import anchor_label
+
 LOGO = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
 INK, MUTED, RULE = colors.HexColor("#0F0E0D"), colors.HexColor("#5C554E"), colors.HexColor("#D6D3D1")
 VERDICT = {  # label, text colour, fill colour
@@ -301,6 +303,7 @@ ACCENT = {  # thin left rule per status: emerald verified, amber misquoted / unv
 ACCURACY = {  # label, text, fill (paraphrased is a neutral slate: a secondary badge, not a status colour)
     "verbatim": ("Verbatim", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
     "paraphrased": ("Paraphrased", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
+    "altered": ("Altered", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "distorted": ("Distorted", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "reference_only": ("Reference Only", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
 }
@@ -366,6 +369,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         held = ("Note:" if (v.get("evidence") or {}).get("quotation_accuracy") == "reference_only" else "Court Held:") \
             if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
+    body += _quote_grounding(v)
     cor = _corroboration(v)
     if cor:
         meta = ", ".join(x for x in (cor.get("court"), cor.get("decision_date")) if x)
@@ -404,6 +408,53 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     body.append(Spacer(1, 12))
     body.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceAfter=16))   # 28pt between consecutive cards
     return KeepTogether(body)
+
+
+DEL_MARK = ('<font backColor="#fee2e2" color="#b91c1c"><strike>', "</strike></font>")        # same colours as .diff-del on the web
+INS_MARK = ('<font backColor="#d1fae5" color="#047857"><u><b>', "</b></u></font>")          # and .diff-ins
+
+
+def _anchor_text(a: Optional[Dict[str, Any]]) -> str:
+    return anchor_label(a)   # 'Para 3, Line 1' | 'Heading: [ORDER], Line 4' | 'Unnumbered (Near Conclusion), Line 212'
+
+
+def _redline_markup(ops: List[Dict[str, str]]) -> str:
+    out = []
+    for o in ops:
+        text = _t(o["text"])
+        if o["op"] == "del":
+            out.append(f"{DEL_MARK[0]}{text}{DEL_MARK[1]}")
+        elif o["op"] == "ins":
+            out.append(f"{INS_MARK[0]}{text}{INS_MARK[1]}")
+        else:
+            out.append(text)
+    return " ".join(out)
+
+
+def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
+    """Where the quoted or summarised words sit in the judgment: a redline for an altered quote, a side-by-side for a paraphrase, a
+    one-line confirmation for a verbatim match. Never a redline for a summary."""
+    if v.get("verdict") not in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+        return []
+    where = _anchor_text(v.get("source_anchor"))
+    accuracy = (v.get("evidence") or {}).get("quotation_accuracy")
+    ops = v.get("diff_ops") or []
+    if ops:
+        legend = (f'{DEL_MARK[0]}Red strikethrough{DEL_MARK[1]} = omitted from the judgment &nbsp;|&nbsp; '
+                  f'{INS_MARK[0]}Green underline{INS_MARK[1]} = added by counsel')
+        return [Spacer(1, 4), Paragraph(f"<b>{'Closest passage in the judgment' if (v.get('quote_ratio') is not None and v['quote_ratio'] < 0.40) else 'Quote compared with the judgment'}</b>{(' | ' + _t(where)) if where else ''}", S["cell"]),
+                Paragraph(_redline_markup(ops), S["narr"]), Paragraph(legend, S["small"])]
+    if accuracy == "paraphrased" and v.get("judgment_holding_snippet"):
+        t = Table([[Paragraph("COUNSEL'S SUMMARY", S["label"]), Paragraph(f"COURT HOLDING{(' AT ' + _t(where).upper()) if where else ''}", S["label"])],
+                   [Paragraph(_t(v.get("claim")), S["cell"]), Paragraph(_t(v["judgment_holding_snippet"]), S["cell"])]],
+                  colWidths=[87 * mm, 87 * mm])
+        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, RULE), ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")), ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+        return [Spacer(1, 4), t]
+    if accuracy == "verbatim" and where:
+        return [Spacer(1, 3), Paragraph(f'<font color="#065F46"><b>Verified Verbatim Match ({_t(where)})</b></font>', S["cell"])]
+    return []
 
 
 def _at(locs: List[str]) -> str:
@@ -448,8 +499,9 @@ LEGEND_VERDICTS = [
                              "citation hallucination."),
 ]
 LEGEND_ACCURACY = [
-    ("Verbatim", "Exact word-for-word string match (>90% overlap) against the official reported judgment text."),
+    ("Verbatim", "Quoted words match the official reported judgment text (word-level similarity of 95% or more)."),
     ("Paraphrased", "Legal proposition and ratio decidendi are substantively sound, phrased in counsel's own words or condensed."),
+    ("Altered", "Quoted words differ from the judgment (similarity under 95%); the redline shows what was omitted or added. The verdict rests on the substance."),
     ("Distorted", "Asserted holding or quote misstates or reverses the actual legal rule laid down by the court."),
     ("Reference Only", "Authority was cited as a general reference without quoting an explicit proposition or excerpt."),
 ]
@@ -462,6 +514,7 @@ LEGEND_PILLS = {  # border, fill, text
     "Fabricated Precedent": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
     "Verbatim": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
     "Paraphrased": (_H("#64748b"), _H("#f1f5f9"), _H("#334155")),
+    "Altered": (_H("#f59e0b"), _H("#fffbeb"), _H("#92400e")),
     "Distorted": (_H("#f59e0b"), _H("#fffbeb"), _H("#92400e")),
     "Reference Only": (_H("#9ca3af"), _H("#f3f4f6"), _H("#4b5563")),
 }

@@ -4,7 +4,7 @@ import json
 import pytest
 
 from src.types import RawCitation
-from src.verifier import PARAPHRASE_NOTE, _PROMPT_QUOTE, quote_in_text, verify_citation
+from src.verifier import PARAPHRASE_NOTE, QUOTE_DIFFERS_NOTE, _PROMPT_QUOTE, quote_in_text, verify_citation
 from src.vetstream import verdict_dict
 
 JUDGMENT = ("In the case of international commercial arbitrations the ground of patent illegality is not available for "
@@ -44,8 +44,8 @@ def test_the_reported_failure_a_condensed_quote_the_model_found_substantively_ri
     # exactly what the live model did: it found the principle but said the wording was absent (holding_supported False)
     m = Model(holding_supported=False, quotation_accuracy="paraphrased")
     v = verify_citation(ssangyong(REAL_CLAIM), retrieved(), m)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
-    assert v["discrepancy_notes"].startswith(PARAPHRASE_NOTE) and m.calls == 1
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "altered"          # the words differ: a redline, not a verdict
+    assert v["diff_html"] and v["discrepancy_notes"].startswith(QUOTE_DIFFERS_NOTE) and m.calls == 1
 
 
 def test_a_distorted_quote_is_misquoted():
@@ -58,7 +58,7 @@ def test_a_distorted_verdict_the_pipeline_cannot_back_with_evidence_is_not_misqu
     claim = 'The Court held "patent illegality is a ground available in every international commercial arbitration without limit".'
     no_such_passage = {"finding": "inverted", "contradicting_quote": "the court expressly forbade every ground of review whatsoever"}
     v = verify_citation(ssangyong(claim), retrieved(), Model(holding_supported=False, quotation_accuracy="distorted", **no_such_passage))
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "altered"
 
 
 def test_words_found_in_the_judgment_are_verbatim_and_need_no_model():
@@ -81,11 +81,11 @@ def test_a_proposition_about_something_alien_to_the_case_is_misquoted():
 
 
 @pytest.mark.parametrize("reply,expected", [
-    ({"holding_supported": True}, ("VERIFIED_GOOD_LAW", "paraphrased")),     # an older reply with no accuracy field
-    ({"holding_supported": False}, ("VERIFIED_GOOD_LAW", "paraphrased")),           # no finding, no evidence: never an accusation
+    ({"holding_supported": True}, ("VERIFIED_GOOD_LAW", "altered")),     # an older reply with no accuracy field
+    ({"holding_supported": False}, ("VERIFIED_GOOD_LAW", "altered")),           # no finding, no evidence: never an accusation
     ({"holding_supported": False, **INVERTED}, ("MISQUOTED_JUDGMENT", "distorted")),
-    ({"holding_supported": True, "quotation_accuracy": "nonsense"}, ("VERIFIED_GOOD_LAW", "paraphrased")),
-    ({"holding_supported": False, "quotation_accuracy": "Paraphrased "}, ("VERIFIED_GOOD_LAW", "paraphrased")),
+    ({"holding_supported": True, "quotation_accuracy": "nonsense"}, ("VERIFIED_GOOD_LAW", "altered")),
+    ({"holding_supported": False, "quotation_accuracy": "Paraphrased "}, ("VERIFIED_GOOD_LAW", "altered")),
 ])
 def test_odd_model_replies_degrade_safely(reply, expected):
     claim = 'The Court held "patent illegality may be raised against awards in other proceedings entirely" in this matter.'
@@ -102,7 +102,7 @@ def test_the_prompt_says_condensing_is_not_misquoting_and_defines_all_three_valu
 def test_accuracy_appears_in_the_evidence_block_for_quoted_and_narrative_claims():
     claim = ssangyong(REAL_CLAIM)
     quoted = verdict_dict(claim, verify_citation(claim, retrieved(), Model(quotation_accuracy="paraphrased")))
-    assert quoted["evidence"]["quotation_accuracy"] == "paraphrased" and quoted["verdict"] == "VERIFIED_GOOD_LAW"
+    assert quoted["evidence"]["quotation_accuracy"] == "altered" and quoted["verdict"] == "VERIFIED_GOOD_LAW" and quoted["diff_html"]
     plain = ssangyong("The Court held that patent illegality is unavailable for international commercial arbitrations.")
     assert verdict_dict(plain, verify_citation(plain, retrieved(), Model()))["evidence"]["quotation_accuracy"] == "paraphrased"
 

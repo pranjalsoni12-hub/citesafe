@@ -7,7 +7,7 @@ import json
 import os
 import re
 from contextlib import asynccontextmanager
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -143,6 +143,54 @@ class Verdict(BaseModel):
     reason: str
     url: Optional[str]
     court: Optional[str] = None
+    is_direct_quote: bool = False
+    source_anchor: Optional[Dict[str, Any]] = None
+    diff_html: Optional[str] = None
+    diff_ops: Optional[List[Dict[str, str]]] = None
+    judgment_holding_snippet: Optional[str] = None
+
+
+class SourceAnchor(BaseModel):
+    """Where in the judgment the quoted words (or the supporting passage) sit."""
+    para: Optional[int] = None
+    line: Optional[int] = None
+    court: Optional[str] = None
+    heading: Optional[str] = None     # an unnumbered judgment: the structural heading above the passage (ORDER, JUDGMENT, ...)
+    relative: Optional[str] = None    # ... or, with no heading either, where in the document (Near Beginning ... Near Conclusion)
+
+
+PRIMARY_VERDICTS = {"VERIFIED_GOOD_LAW": "Verified Good Law", "EXISTENCE_CONFIRMED": "Verified Good Law",
+                    "UNVERIFIED_REFERENCE": "Semi-Verified Record", "MISQUOTED_JUDGMENT": "Misquoted Judgment",
+                    "FABRICATED_PRECEDENT": "Fabricated Precedent"}
+QUOTE_STATUSES = {"verbatim": "Verbatim", "paraphrased": "Paraphrased", "altered": "Altered", "distorted": "Distorted",
+                  "fabricated": "Fabricated Quote", "reference_only": "Reference Only"}
+
+
+class CitationVerificationItem(BaseModel):
+    """One citation, quote-grounded. `primary_verdict` uses CiteSafe's four statuses (the 'Distorted' verdict of other schemes is Misquoted
+    Judgment here); `diff_html` is escaped and only present for Altered / Distorted quotes, never for Verbatim, Paraphrased or Fabricated."""
+    citation_no: int
+    raw_citation: str
+    case_name: str
+    primary_verdict: Literal["Verified Good Law", "Semi-Verified Record", "Misquoted Judgment", "Fabricated Precedent"]
+    quotation_accuracy: Literal["Verbatim", "Paraphrased", "Altered", "Distorted", "Fabricated Quote", "Reference Only"]
+    is_direct_quote: bool
+    source_anchor: Optional[SourceAnchor] = None
+    diff_html: Optional[str] = None
+    judgment_holding_snippet: Optional[str] = None
+    finding_summary: str
+
+
+def to_item(v: Dict[str, Any], position: int) -> CitationVerificationItem:
+    """The grounded view of a stored verdict dict."""
+    accuracy = QUOTE_STATUSES.get((v.get("evidence") or {}).get("quotation_accuracy") or "", "Reference Only")
+    if v["verdict"] == "FABRICATED_PRECEDENT":
+        accuracy = "Fabricated Quote"
+    return CitationVerificationItem(
+        citation_no=v.get("serial_no") or position, raw_citation=v.get("citation") or "", case_name=v.get("case_name") or "",
+        primary_verdict=PRIMARY_VERDICTS[v["verdict"]], quotation_accuracy=accuracy, is_direct_quote=bool(v.get("is_direct_quote")),
+        source_anchor=SourceAnchor(**v["source_anchor"]) if v.get("source_anchor") else None,
+        diff_html=v.get("diff_html"), judgment_holding_snippet=v.get("judgment_holding_snippet"), finding_summary=v.get("reason") or "")
 
 
 class VetResponse(BaseModel):
@@ -150,6 +198,7 @@ class VetResponse(BaseModel):
     score: Optional[int] = None   # None while a typo card awaits counsel
     counts: Counts
     verdicts: List[Verdict]
+    items: List[CitationVerificationItem] = []
     unresolved: List[str]
 
 
@@ -262,7 +311,8 @@ async def vet(request: Request, user: User = Depends(current_user), deps: dict =
     return VetResponse(run_id=run["run_id"], score=run["summary"]["score"],
                        counts=Counts(verified=run["summary"]["good"], misquoted=run["summary"]["misquoted"],
                                      fabricated=run["summary"]["fabricated"]),
-                       verdicts=[Verdict(**v) for v in verdicts], unresolved=[u["name"] for u in run["unresolved"]])
+                       verdicts=[Verdict(**v) for v in verdicts], items=[to_item(v, i) for i, v in enumerate(verdicts, 1)],
+                       unresolved=[u["name"] for u in run["unresolved"]])
 
 
 @app.post("/api/vet-citation")

@@ -131,7 +131,9 @@ def test_prompt_uses_only_retrieved_text_and_claim():
 def test_zero_hit_result_shape():
     r = zero_hit_result(cit(), "note")
     assert set(r) == {"citation_id", "status", "confidence", "canonical_title", "canonical_url",
-                      "retrieved_text", "discrepancy_notes", "evidence_quote", "actual_holding", "source", "court", "match_basis", "citation_confirmed"}
+                      "retrieved_text", "discrepancy_notes", "evidence_quote", "actual_holding", "source", "court", "match_basis", "citation_confirmed",
+                      "quotation_accuracy", "source_anchor", "diff_html", "diff_ops", "judgment_holding_snippet", "is_direct_quote", "quote_ratio", "quote_checks"}
+    assert r["quotation_accuracy"] == "fabricated" and r["source_anchor"] is None and r["diff_html"] is None and r["judgment_holding_snippet"] is None
 
 
 def test_evidence_quote_passed_through():

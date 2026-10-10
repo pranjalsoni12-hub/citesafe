@@ -910,3 +910,18 @@ def test_typo_twins_of_one_authority_are_one_entity_and_one_credit(env):
     assert done["type"] == "completed" and done["total"] == 8
     resolved = [e for e in ev if e["type"] == "citation_resolved"]
     assert len(resolved) + len([e for e in ev if e["type"] == "citation_unresolved"]) == 8   # one card per entity, never a failed twin
+
+
+def test_vet_returns_grounded_items_alongside_the_verdicts(env, monkeypatch):
+    monkeypatch.setenv("CITESAFE_TRIAL_UNITS", "3")
+    c, _ = env
+    h = login(c, ALICE)
+    body = c.post("/api/vet", json={"text": BRIEF}, headers=h).json()
+    assert len(body["items"]) == len(body["verdicts"]) and body["items"]
+    for item in body["items"]:
+        assert item["primary_verdict"] in ("Verified Good Law", "Semi-Verified Record", "Misquoted Judgment", "Fabricated Precedent")
+        assert item["quotation_accuracy"] in ("Verbatim", "Paraphrased", "Altered", "Distorted", "Fabricated Quote", "Reference Only")
+        assert set(item) >= {"citation_no", "raw_citation", "case_name", "is_direct_quote", "source_anchor", "diff_html",
+                             "judgment_holding_snippet", "finding_summary"}
+        if item["primary_verdict"] == "Fabricated Precedent":
+            assert item["diff_html"] is None and item["source_anchor"] is None and item["quotation_accuracy"] == "Fabricated Quote"

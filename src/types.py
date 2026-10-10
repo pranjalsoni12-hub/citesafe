@@ -35,6 +35,13 @@ class VerificationResult(TypedDict):
     citation_confirmed: Optional[bool]  # the cited string appears in the judgment's text (None = not checked)
     sources: Optional[list]  # recognised legal databases / tax publishers that also carry the case (Semi-Verified only)
     corroboration: Optional[dict]  # a court/tribunal order that cites the authority when the judgment itself was not found
+    source_anchor: Optional[dict]  # {"para", "line", "court"}: where in the judgment the quoted words / the supporting passage sit
+    diff_html: Optional[str]  # escaped word-level redline (altered / distorted quotes only; never for verbatim, paraphrase or fabricated)
+    diff_ops: Optional[list]  # the same redline as [{"op": equal|del|ins, "text"}] for UIs that render elements, not HTML
+    judgment_holding_snippet: Optional[str]  # the judgment's own passage beside a paraphrase
+    is_direct_quote: Optional[bool]  # the brief put the words in quotation marks
+    quote_ratio: Optional[float]  # similarity of the worst-matching quoted span (below 0.40 the anchor is only the closest passage)
+    quote_checks: Optional[list]  # per quoted span: quote, ratio, status, anchor, redline
     discrepancy: Optional[dict]  # entity reconciliation: {"kind": "internal"|"external", ...}, see graph.vet_entity
     resolved_citation: Optional[str]  # the citation variant that resolved (an entity may be cited several ways in the brief)
     quotation_accuracy: Optional[str]  # "verbatim" | "paraphrased" | "distorted" for quoted text; None when nothing was quoted

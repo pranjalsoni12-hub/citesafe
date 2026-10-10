@@ -14,6 +14,21 @@ export interface DocumentAnalysis {
   total_authorities_detected: number;
 }
 
+export interface SourceAnchor {
+  para?: number | null;
+  line?: number | null;
+  court?: string | null;
+  /** Unnumbered judgment: the structural heading above the passage (ORDER, JUDGMENT ...). */
+  heading?: string | null;
+  /** ... or, with no heading either, the passage's place in the document (Near Beginning ... Near Conclusion). */
+  relative?: string | null;
+}
+
+export interface DiffOp {
+  op: "equal" | "del" | "ins";
+  text: string;
+}
+
 /** An authority the brief cites under more than one citation string (see src/graph.py vet_entity). */
 export type Discrepancy =
   | {
@@ -48,6 +63,17 @@ export type Discrepancy =
 
 export interface Verdict {
   id: string;
+  /** The brief put the words in quotation marks. */
+  is_direct_quote?: boolean;
+  /** Paragraph and line of the judgment where the quoted words / the supporting passage sit. */
+  source_anchor?: SourceAnchor | null;
+  /** Word-level redline of an Altered / Distorted quote (React renders these ops as text; diff_html is the escaped HTML twin). */
+  diff_ops?: DiffOp[] | null;
+  diff_html?: string | null;
+  /** Similarity of the worst-matching quoted span; under 0.4 the anchor is only the closest passage. */
+  quote_ratio?: number | null;
+  /** The judgment's own passage, shown beside a paraphrase. */
+  judgment_holding_snippet?: string | null;
   /** The citation as typed in the brief, when counsel accepted the court record's version. */
   original_citation?: string | null;
   /** Internal Discrepancy (a typo elsewhere in the brief) or a Potential Citation Typo awaiting the advocate. */

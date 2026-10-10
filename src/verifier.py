@@ -10,6 +10,7 @@ from typing import List, Optional, Tuple
 
 from pydantic import BaseModel
 
+from src.diff_engine import anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
 from src.excerpts import focused_excerpt, select_excerpt
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
@@ -185,6 +186,32 @@ def proposition_target(citation: RawCitation) -> str:
     return " ".join(parts[-1].split()).strip(" ,;:.")
 
 
+def quote_checks(spans: List[str], full: str, court: Optional[str] = None) -> List[dict]:
+    """Ground every quoted span in the judgment (src/diff_engine.py: no model): similarity, status, anchor and, when the words differ, the redline."""
+    out: List[dict] = []
+    for sp in spans:
+        m = best_match(sp, full)
+        if m is None:
+            out.append({"quote": sp, "ratio": 0.0, "status": "distorted", "anchor": None, "passage": None, "diff_html": None, "diff_ops": None})
+            continue
+        status = classify_quote(m.ratio)
+        entry = {"quote": sp, "ratio": m.ratio, "status": status, "anchor": anchor_of(full, m.start, court), "passage": m.passage,
+                 "diff_html": None, "diff_ops": None}
+        if status != "verbatim":
+            entry["diff_ops"], entry["diff_html"] = word_diff(sp, m.passage)
+        out.append(entry)
+    return out
+
+
+def _grounding(checks: List[dict]) -> dict:
+    """The card-level fields: the worst-matching quoted span leads."""
+    if not checks:
+        return {}
+    worst = min(checks, key=lambda c: c["ratio"])
+    return {"is_direct_quote": True, "source_anchor": worst["anchor"], "diff_html": worst["diff_html"], "diff_ops": worst["diff_ops"],
+            "judgment_holding_snippet": None, "quote_ratio": worst["ratio"], "quote_checks": checks}
+
+
 def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
     return VerificationResult(
         citation_id=citation["id"],
@@ -200,6 +227,14 @@ def zero_hit_result(citation: RawCitation, note: str) -> VerificationResult:
         court=None,
         match_basis=None,
         citation_confirmed=None,
+        quotation_accuracy="fabricated",
+        source_anchor=None,
+        diff_html=None,
+        diff_ops=None,
+        judgment_holding_snippet=None,
+        is_direct_quote=False,
+        quote_ratio=None,
+        quote_checks=None,
     )
 
 
@@ -215,6 +250,7 @@ class _Judgement(BaseModel):
 
 
 PARAPHRASE_NOTE = "Substantively accurate; minor variations from reported text."
+QUOTE_DIFFERS_NOTE = "The quoted words differ from the judgment's wording (redline below); the card rests on the substance."
 NOT_LOCATED_NOTE = "The judgment discusses this area, but the exact point was not located: confirm the pinpoint paragraph."
 
 _AUDITOR = """You are an impartial judicial auditor verifying whether a legal citation is tenable in law, NOT an adversarial opposing counsel trying to disqualify an argument. Legal advocates routinely synthesize case law and apply judicial maxims to their facts.
@@ -525,7 +561,8 @@ def verify_citation(
 
     excerpt = select_excerpt(retrieval["snippet"] or "", citation["claimed_holding"])
 
-    def result(status, confidence, notes, quote=None, holding=None, accuracy=None) -> VerificationResult:
+    def result(status, confidence, notes, quote=None, holding=None, accuracy=None, ground=None) -> VerificationResult:
+        ground = ground or {}
         if status == "MISQUOTED_JUDGMENT" and not (holding or "").strip():   # the card must show what the court held
             holding = ratio_of(citation, retrieval, client, excerpt)
         if not named:
@@ -545,19 +582,29 @@ def verify_citation(
             match_basis=retrieval.get("match_basis"),
             citation_confirmed=retrieval.get("citation_confirmed"),
             quotation_accuracy=accuracy,
+            source_anchor=ground.get("source_anchor"),
+            diff_html=ground.get("diff_html"),
+            diff_ops=ground.get("diff_ops"),
+            judgment_holding_snippet=ground.get("judgment_holding_snippet"),
+            is_direct_quote=ground.get("is_direct_quote", False),
+            quote_ratio=ground.get("quote_ratio"),
+            quote_checks=ground.get("quote_checks"),
         )
 
+    court = retrieval.get("docsource")
     if not test_proposition:  # a bare reference: nothing was claimed about the holding, so nothing can be misquoted
         return result("VERIFIED_GOOD_LAW", 0.9, BARE_NOTE, accuracy="reference_only")
     spans = quoted_spans(citation["claimed_holding"])
     missing: List[str] = []
-    if spans:  # QUOTED: the words themselves can be checked against the judgment, no model needed when they are there
+    checks: List[dict] = []
+    if spans:  # QUOTED: the words themselves are compared with the judgment (word-level similarity), no model needed when they match
         full = retrieval["snippet"] or ""
         if len(full) >= MIN_FULL_TEXT:
-            missing = [sp for sp in spans if not quote_in_text(sp, full)]
+            checks = quote_checks(spans, full, court)
+            missing = [c["quote"] for c in checks if c["status"] != "verbatim"]
             if not missing:
                 return result("VERIFIED_GOOD_LAW", 0.95, "The quoted words appear in the judgment.", spans[0], None,
-                              accuracy="verbatim")
+                              accuracy="verbatim", ground=_grounding(checks))
         else:  # only a search snippet: absence proves nothing, ask the model about all of the quoted words
             missing = spans
         excerpt = (focused_excerpt(retrieval["snippet"] or "", " ".join(missing))
@@ -566,17 +613,41 @@ def verify_citation(
         target = proposition_target(citation)
         full = retrieval["snippet"] or ""
         if len(target.split()) >= MIN_VERBATIM_WORDS and len(full) >= MIN_FULL_TEXT and quote_in_text(target, full):
-            return result("VERIFIED_GOOD_LAW", 0.95, "The asserted text appears in the judgment.", target, None, "verbatim")
+            m = best_match(target, full)
+            anchor = {"source_anchor": anchor_of(full, m.start, court)} if m else {}
+            return result("VERIFIED_GOOD_LAW", 0.95, "The asserted text appears in the judgment.", target, None, "verbatim", ground=anchor)
     j = judge(citation, retrieval, client, excerpt, missing_quotes=missing or None)  # may raise APIUnavailable: no verdict, retry later
     full_text = retrieval["snippet"] or ""
     misquoted, finding = rubric_verdict(j, citation["claimed_holding"], full_text)
     if misquoted and finding == "inverted" and not confirm_inversion(citation["claimed_holding"], j.contradicting_quote, client):
         misquoted, finding = False, "not_addressed"   # the second reviewer reads the passage as consistent with the claim
     caution = NOT_LOCATED_NOTE if finding == "not_addressed" else ""
+    full_ok = len(full_text) >= MIN_FULL_TEXT
     if misquoted:   # a direct inversion or a false attribution, with evidence the pipeline checked itself
-        return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.contradicting_quote or j.supporting_quote, j.actual_holding, "distorted")
+        ground = _grounding(checks) if checks else (_passage_ground(j.contradicting_quote or j.supporting_quote, full_text, court) if full_ok else {})
+        return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.contradicting_quote or j.supporting_quote, j.actual_holding, "distorted", ground=ground)
     if not missing:   # a proposition: in the advocate's own words, rooted in the judgment
-        return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, "paraphrased")
-    accuracy = "verbatim" if (j.quotation_accuracy or "").strip().lower() == "verbatim" else "paraphrased"   # a quotation that is not Misquoted
+        ground = {}
+        if full_ok:   # the judgment's own passage, shown beside the summary; never a redline
+            terms = _stems(" ".join(distinctive_terms(citation["claimed_holding"])))
+            hint = j.supporting_quote if j.supporting_quote and quote_in_text(j.supporting_quote, full_text) else None
+            found = holding_snippet(full_text, terms, hint)
+            if found:
+                ground = {"source_anchor": anchor_of(full_text, found["start"], court), "judgment_holding_snippet": found["snippet"]}
+        return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, "paraphrased", ground=ground)
+    if checks:   # a quotation that is not Misquoted: its status is the measured similarity, shown as a redline
+        worst = min(checks, key=lambda c: c["ratio"])["status"]
+        worst = "altered" if worst == "distorted" else worst   # 'distorted' is reserved for a card the rubric proved Misquoted: a green card never says it
+        notes = QUOTE_DIFFERS_NOTE
+        return result("VERIFIED_GOOD_LAW", j.confidence, f"{notes} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, worst, ground=_grounding(checks))
+    accuracy = "verbatim" if (j.quotation_accuracy or "").strip().lower() == "verbatim" else "paraphrased"   # only a snippet was available
     notes = PARAPHRASE_NOTE if accuracy == "paraphrased" else "The quoted words appear in the judgment."
     return result("VERIFIED_GOOD_LAW", j.confidence, f"{notes} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, accuracy)
+
+
+def _passage_ground(quote: str, full: str, court: Optional[str]) -> dict:
+    """Anchor and passage for a Misquoted card whose evidence is a quotation from the judgment (an inversion)."""
+    m = best_match(quote, full) if quote else None
+    if not m or m.ratio < 0.9:
+        return {}
+    return {"source_anchor": anchor_of(full, m.start, court), "judgment_holding_snippet": extract_passage(full, m.start, m.end)}

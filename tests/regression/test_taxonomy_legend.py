@@ -42,7 +42,7 @@ def test_the_legend_sits_above_the_audit_section_with_both_parts():
     text = _text([_v("VERIFIED_GOOD_LAW", 1)])
     assert text.index("Auditing Taxonomy") < text.index("Automated Verification Audit")
     for needle in ("Part 1: Primary Verdicts", "Part 2: Quotation Accuracy Scale", "Fabricated Precedent No record found across court portals",
-                   "Verbatim Exact word-for-word", "Reference Only Authority was cited as a general reference"):
+                   "Verbatim Quoted words match the official reported judgment text", "Altered Quoted words differ from the judgment", "Reference Only Authority was cited as a general reference"):
         assert needle in text
 
 

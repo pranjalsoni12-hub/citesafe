@@ -59,3 +59,16 @@ h3,
 .badge-amber { background: #fef3c7; color: #b45309; border-color: #fcd34d; }
 .badge-sky { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
 .badge-red { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+
+/* Quote redline (also used when a card is printed from the browser or exported): words only in the judgment are struck, words only in the brief are added. */
+.diff-del {
+  background-color: #fee2e2 !important;
+  color: #b91c1c !important;
+  text-decoration: line-through !important;
+}
+.diff-ins {
+  background-color: #d1fae5 !important;
+  color: #047857 !important;
+  text-decoration: underline !important;
+  font-weight: 600 !important;
+}

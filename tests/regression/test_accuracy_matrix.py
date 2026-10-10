@@ -22,7 +22,7 @@ def test_status_and_accuracy_always_agree(claim, supported):
         reply["quotation_accuracy"] = "paraphrased" if supported else "distorted"
     v = verify_citation(ssangyong(claim), retrieved(), Model(**reply))
     if supported:
-        assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] in ("verbatim", "paraphrased")
+        assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] in ("verbatim", "paraphrased", "altered")
     else:
         assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] == "distorted"
 
@@ -46,12 +46,12 @@ def test_a_bare_reference_is_badged_reference_only():
     assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "reference_only"
 
 
-def test_fabricated_unverified_and_gate_blocked_results_carry_no_accuracy(tmp_path):
+def test_fabricated_unverified_and_gate_blocked_results_carry_no_quote_accuracy(tmp_path):
     from src import db
     db.init_db(tmp_path / "m.db")
     c = ssangyong(NARRATIVE)
     fab = vet_citation(c, Deps(search_fn=lambda q: [], client=Model(), db_path=tmp_path / "m.db", web_search_fn=lambda q: []))[1]
-    assert fab["status"] == "FABRICATED_PRECEDENT" and verdict_dict(c, fab)["evidence"]["quotation_accuracy"] is None
+    assert fab["status"] == "FABRICATED_PRECEDENT" and verdict_dict(c, fab)["evidence"]["quotation_accuracy"] == "fabricated"
     m = Model()
     tribunal = {**retrieved(), "docsource": "Income Tax Appellate Tribunal - Delhi"}
     gated = verify_citation(c, tribunal, m)

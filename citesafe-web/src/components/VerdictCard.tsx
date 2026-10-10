@@ -5,7 +5,8 @@ import { Check, ChevronDown, ExternalLink, OctagonAlert, TriangleAlert } from "l
 import { cn } from "@/lib/cn";
 import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
 import { isPending } from "@/lib/score";
-import type { Corroboration, Discrepancy, ExternalSource, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
 
 const ICON = {
@@ -142,6 +143,7 @@ export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKin
 const ACCURACY = {
   verbatim: { label: "Verbatim", cls: "badge-green" },
   paraphrased: { label: "Paraphrased", cls: "border-slate-300 bg-slate-100 text-slate-700" },
+  altered: { label: "Altered", cls: "badge-amber" },
   distorted: { label: "Distorted", cls: "badge-amber" },
   reference_only: { label: "Reference Only", cls: "border-slate-300 bg-slate-100 text-slate-700" },
 } as const;
@@ -158,6 +160,10 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 }
 
 export interface CardData {
+  source_anchor?: SourceAnchor | null;
+  diff_ops?: DiffOp[] | null;
+  quote_ratio?: number | null;
+  judgment_holding_snippet?: string | null;
   discrepancy?: Discrepancy | null;
   brief_location?: string | null;
   brief_locations?: string[];
@@ -465,6 +471,18 @@ export function VerdictCard({
                 : "Court Held:"
               : undefined
           }
+        />
+      )}
+      {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "MISQUOTED_JUDGMENT") && !pending && (
+        <QuoteDiffCard
+          v={{
+            claim: v.claim,
+            quotation_accuracy: v.evidence?.quotation_accuracy,
+            source_anchor: v.source_anchor,
+            diff_ops: v.diff_ops,
+            quote_ratio: v.quote_ratio,
+            judgment_holding_snippet: v.judgment_holding_snippet,
+          }}
         />
       )}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
