@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import { cn } from "@/lib/cn";
 import type { DiffOp, SourceAnchor } from "@/lib/types";
 
@@ -18,6 +21,73 @@ export function anchorText(a?: SourceAnchor | null): string {
   return [head, line].filter(Boolean).join(", ");
 }
 
+const join = (ops: DiffOp[], drop: DiffOp["op"]) =>
+  ops
+    .filter((o) => o.op !== drop)
+    .map((o) => o.text)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * Altered / Distorted quote, progressively disclosed: a plain side-by-side reading first (what counsel quoted, what the court held, why
+ * they differ), and the word-by-word redline only on request. The redline is rendered from structured ops as React text, never as HTML.
+ */
+function RedlineDisclosure({ v, ops, where }: { v: QuoteGrounding; ops: DiffOp[]; where: string }) {
+  const [open, setOpen] = useState(false);
+  const closest = v.quote_ratio != null && v.quote_ratio < 0.4;
+  const quoted = join(ops, "del"); // words as counsel wrote them: shared + added
+  const held = v.judgment_holding_snippet || join(ops, "ins"); // the court's words: shared + omitted
+  return (
+    <div className="mt-3 rounded-lg border border-stone-200 bg-white p-3 text-sm" data-testid="quote-compare">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+        {closest ? "Closest passage in the judgment" : "Quote compared with the judgment"}
+      </p>
+      <p className="mt-2 leading-relaxed">
+        <span className="font-semibold">Counsel Quoted:</span> &ldquo;{quoted}&rdquo;
+      </p>
+      <p className="mt-2 leading-relaxed">
+        <span className="font-semibold">Court Actually Held{where ? ` (${where})` : ""}:</span> &ldquo;{held}&rdquo;
+      </p>
+      <p className="mt-2 text-xs text-stone-600">
+        {closest
+          ? "No passage in the judgment closely matches these words; this is the nearest one. Check the quotation before relying on it."
+          : "Some words in the quotation differ from the judgment. The sense may be the same, but a quotation must be verbatim."}
+      </p>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        data-testid="redline-toggle"
+        className="mt-2 text-xs font-semibold text-stone-700 underline-offset-2 hover:underline"
+      >
+        {open ? "▴ Hide Word-by-Word Redline" : "▾ Show Word-by-Word Redline"}
+      </button>
+      {open && (
+        <div className="mt-2 rounded-md border border-stone-200 bg-stone-50 p-3" data-testid="quote-redline">
+          <p className="leading-relaxed">
+            {ops.map((o, i) => (
+              <span
+                key={i}
+                className={cn(
+                  o.op === "del" && "diff-del rounded bg-red-100 px-1 text-red-700 line-through",
+                  o.op === "ins" && "diff-ins rounded bg-emerald-100 px-1 font-medium text-emerald-800 underline",
+                )}
+              >
+                {o.text}{" "}
+              </span>
+            ))}
+          </p>
+          <p className="mt-2 text-[11px] text-stone-500">
+            <span className="diff-del rounded bg-red-100 px-1 text-red-700 line-through">Red strikethrough</span> = omitted from the judgment ·{" "}
+            <span className="diff-ins rounded bg-emerald-100 px-1 font-medium text-emerald-800 underline">Green underline</span> = added by counsel
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * How a quote or summary is grounded in the judgment. Three shapes, never mixed:
  *  - a redline (words that differ) for Altered / Distorted quotes, rendered from structured ops as React text, never as HTML;
@@ -27,33 +97,7 @@ export function anchorText(a?: SourceAnchor | null): string {
  */
 export function QuoteDiffCard({ v }: { v: QuoteGrounding }) {
   const where = anchorText(v.source_anchor);
-  if (v.diff_ops && v.diff_ops.length > 0) {
-    return (
-      <div className="mt-3 rounded-lg border border-stone-200 bg-white p-3 text-sm" data-testid="quote-redline">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-          {v.quote_ratio != null && v.quote_ratio < 0.4 ? "Closest passage in the judgment" : "Quote compared with the judgment"}
-          {where ? ` · ${where}` : ""}
-        </p>
-        <p className="mt-2 leading-relaxed">
-          {v.diff_ops.map((o, i) => (
-            <span
-              key={i}
-              className={cn(
-                o.op === "del" && "diff-del rounded bg-red-100 px-1 text-red-700 line-through",
-                o.op === "ins" && "diff-ins rounded bg-emerald-100 px-1 font-medium text-emerald-800 underline",
-              )}
-            >
-              {o.text}{" "}
-            </span>
-          ))}
-        </p>
-        <p className="mt-2 text-[11px] text-stone-500">
-          <span className="diff-del rounded bg-red-100 px-1 text-red-700 line-through">Red strikethrough</span> = omitted from the judgment ·{" "}
-          <span className="diff-ins rounded bg-emerald-100 px-1 font-medium text-emerald-800 underline">Green underline</span> = added by counsel
-        </p>
-      </div>
-    );
-  }
+  if (v.diff_ops && v.diff_ops.length > 0) return <RedlineDisclosure v={v} ops={v.diff_ops} where={where} />;
   if (v.quotation_accuracy === "paraphrased" && v.judgment_holding_snippet) {
     return (
       <div className="mt-3 grid overflow-hidden rounded-lg border border-stone-200 text-sm sm:grid-cols-2" data-testid="quote-sidebyside">

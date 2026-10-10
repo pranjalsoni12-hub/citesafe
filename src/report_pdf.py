@@ -343,16 +343,17 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(Paragraph(_t(location_text(v)), S["loc"]))   # where in the document, directly above the claim
         body.append(Spacer(1, 12))
     if v["verdict"] == "MISQUOTED_JUDGMENT":
-        t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"]), Paragraph("ACTUAL RATIO DECIDENDI", S["label"])],
-                   [Paragraph(f'&ldquo;{_t(v.get("claim"))}&rdquo;', S["airy"]),
-                    Paragraph(_t(v.get("actual_holding") or v.get("reason")), S["airy"])]],
-                  colWidths=[87 * mm, 87 * mm])
-        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, -1), bg), ("BOX", (0, 0), (-1, -1), 0.5, RULE),
-                               ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
-                               ("LINEBELOW", (0, 0), (-1, 0), 0.3, RULE),
+        where = _anchor_text(v.get("source_anchor"))   # linear blocks (claim, then ratio), never two cramped columns
+        t = Table([[Paragraph("CLAIMED IN BRIEF", S["label"])],
+                   [Paragraph(f'&ldquo;{_t(v.get("claim"))}&rdquo;', S["airy"])],
+                   [Paragraph("COURT RATIO / HOLDING" + (f" ({_t(where).upper()})" if where else ""), S["label"])],
+                   [Paragraph(_t(v.get("actual_holding") or v.get("reason")), S["airy"])]],
+                  colWidths=[174 * mm])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 1), bg), ("BOX", (0, 0), (-1, -1), 0.5, RULE),
+                               ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent), ("LINEBELOW", (0, 1), (-1, 1), 0.3, RULE),
                                ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 16),
                                ("RIGHTPADDING", (0, 0), (-1, -1), 16),
-                               ("TOPPADDING", (0, 0), (-1, -1), 14), ("BOTTOMPADDING", (0, 0), (-1, -1), 14)]))
+                               ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
         body.append(t)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
@@ -442,8 +443,15 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
     if ops:
         legend = (f'{DEL_MARK[0]}Red strikethrough{DEL_MARK[1]} = omitted from the judgment &nbsp;|&nbsp; '
                   f'{INS_MARK[0]}Green underline{INS_MARK[1]} = added by counsel')
-        return [Spacer(1, 4), Paragraph(f"<b>{'Closest passage in the judgment' if (v.get('quote_ratio') is not None and v['quote_ratio'] < 0.40) else 'Quote compared with the judgment'}</b>{(' | ' + _t(where)) if where else ''}", S["cell"]),
-                Paragraph(_redline_markup(ops), S["narr"]), Paragraph(legend, S["small"])]
+        title = "Closest passage in the judgment" if (v.get("quote_ratio") is not None and v["quote_ratio"] < 0.40) else "Quote compared with the judgment"
+        callout = Table([[Paragraph(f"<b>{title}</b>{(' | ' + _t(where)) if where else ''}", S["cell"])],
+                         [Paragraph(_redline_markup(ops), S["airy"])],
+                         [Paragraph(legend, S["small"])]], colWidths=[174 * mm])
+        callout.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")), ("BOX", (0, 0), (-1, -1), 0.6, RULE),
+                                     ("LINEBELOW", (0, 1), (-1, 1), 0.3, RULE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                     ("LEFTPADDING", (0, 0), (-1, -1), 12), ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+                                     ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        return [Spacer(1, 10), KeepTogether([callout]), Spacer(1, 6)]
     if accuracy == "paraphrased" and v.get("judgment_holding_snippet"):
         t = Table([[Paragraph("COUNSEL'S SUMMARY", S["label"]), Paragraph(f"COURT HOLDING{(' AT ' + _t(where).upper()) if where else ''}", S["label"])],
                    [Paragraph(_t(v.get("claim")), S["cell"]), Paragraph(_t(v["judgment_holding_snippet"]), S["cell"])]],
@@ -481,6 +489,10 @@ def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
         out.append(Paragraph(f"&bull; Originally cited in brief as: {_t(d['original_citation'])}{where}.", S["cell"]))
         out.append(Paragraph(f"&bull; Verified against authentic court record: {_t(d['verified_citation'])}{court}.", S["cell"]))
         out.append(Paragraph("Please update this citation in your brief prior to court filing.", S["narr"]))
+    elif d.get("kind") == "name":
+        out.append(Paragraph(f"<b>Did you mean:</b> {_t(d['suggested_citation'])}?", S["cell"]))
+        out.append(Paragraph(f"The brief names this case &ldquo;{_t(d['cited_name'])}&rdquo;; the citation is right and the authority was audited "
+                             "under the court's spelling. Please correct the party names in your brief.", S["narr"]))
     elif d.get("kind") == "declined":   # a pending external typo never reaches a report (build_pdf refuses it)
         court = f" ({_t(d['court'])})" if d.get("court") else ""
         out.append(Paragraph(f"<b>Counsel kept the original citation</b> ({_t(d['cited'])}). Court records locate this case as "

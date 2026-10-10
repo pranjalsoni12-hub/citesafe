@@ -19,6 +19,7 @@ from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
 from src.extractor import extract_sections, sanitize_case_name, structural_problem
 from src.extractor import citation_year_value
+from src.fuzzy import has_name_typo
 from src.retriever import SearchUnavailable, build_citation_query, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
 from src.verifier import citation_year, tests_proposition, unvouched_result, title_matches, verify_citation, year_plausible, zero_hit_result
@@ -403,6 +404,57 @@ def registry_citation(brief_cites: List[str], text: Optional[str], head_chars: i
     return found if len(own) > 1 else None
 
 
+def fuzzy_suggestion(c: RawCitation, deps: Deps) -> Optional[dict]:
+    """A typo payload ({registry, known, name_only, retrieval, suggested_name}) when a judgment has fuzzily the same parties (Levenshtein-style
+    ratio >= 0.80 on every distinctive word of BOTH sides) AND its own header prints the cited citation (a misspelt name: `name_only`) or a
+    near-miss of it (one number off). Candidates come from the exact citation string, from each party name searched on its own in a window of
+    years (a misspelt side cannot spoil the other one) and from reporter + page + year. Anything weaker is None: the card stays Fabricated,
+    never a guess. Reads no cache. Never raises."""
+    from src.entities import near_citations
+    from src.fuzzy import clean_hit_title, parties_match
+    from src.retriever import split_parties, strip_corporate
+    try:
+        c = _clean(c)
+        cite = (citation_variants(c["reporter"]) or [None])[0]
+        year = citation_year(c)
+        if not cite or not c["case_name"] or not year:
+            return None
+        series = " ".join(w.upper() for w in re.findall(r"[A-Za-z]{2,}", re.sub(r"\([A-Za-z]{2,6}\)\s*$", "", cite)))
+        numbers = [n for n in re.findall(r"\d+", cite) if int(n) != year]
+        if not series or not numbers:
+            return None
+        search = deps.search_fn or _retriever.default_search
+        fetch = deps.doc_fn or fetch_doc_text
+        queries = [build_citation_query(cite)]
+        queries += [f"{strip_corporate(side)} fromdate:1-1-{year - 3} todate:31-12-{year}" for side in split_parties(c["case_name"])]
+        queries.append(f"{series} {numbers[-1]} {year}")
+        pool: List[dict] = []
+        for q in queries:
+            try:
+                pool += [h for h in _retriever.parse_results(search(q)) if h["url"] not in {x["url"] for x in pool}]
+            except SearchUnavailable:
+                continue
+        for hit in [h for h in pool if parties_match(c["case_name"], h["title"]) and year_plausible(h["title"], year)][:3]:
+            try:
+                text = fetch(hit["url"])
+            except Exception:
+                continue
+            if not text:
+                continue
+            reg = registry_citation([cite], text)
+            if reg is None and citation_in_text(c["reporter"], text) is True:
+                reg = (cite, True)
+            if reg is None or not (reg[0] == cite or near_citations(reg[0], cite)):
+                continue
+            name_only = re.sub(r"\W", "", reg[0].lower()) == re.sub(r"\W", "", cite.lower())
+            r = {**_retriever._result(queries[0], True, [hit], "PARTY_YEAR_FORUM"), "snippet": text, "citation_confirmed": name_only}
+            return {"registry": reg[0], "known": False, "name_only": name_only, "retrieval": r,
+                    "suggested_name": clean_hit_title(fallback.clean_title(hit["title"], c["case_name"]))}
+    except Exception:
+        return None
+    return None
+
+
 def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
                   brief_cites: Optional[List[str]] = None) -> Tuple[str, object, Optional[dict]]:
     """Whole pipeline for ONE citation: ('verdict', VerificationResult, retrieval) or
@@ -416,6 +468,10 @@ def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
         retrieval = _cached_retrieval(c, deps)
         if retrieval is None:
             kind, payload, _ = _retrieve_one(c, deps)
+            if kind == "verdict" and payload["status"] == "FABRICATED_PRECEDENT" and brief_cites is not None:
+                suggestion = fuzzy_suggestion(c, deps)   # nothing found as written: maybe a misspelt name and a wrong volume
+                if suggestion:
+                    return "typo", suggestion, suggestion["retrieval"]
             if kind != "retrieval":
                 return kind, payload, None
             retrieval = payload
@@ -522,6 +578,12 @@ def _rank(kind: str, payload: object) -> int:
     return 0 if (payload.get("match_basis") == "CITATION" or payload.get("citation_confirmed") is True) else 1
 
 
+def _name_notice(cited_name: str, suggested: str, cite: str) -> dict:
+    """A misspelt party name with a correct citation: the card keeps its real verdict (audited under the court's spelling); counsel is told."""
+    return {"kind": "name", "cited": cite, "cited_name": cited_name, "suggested_case_name": suggested,
+            "suggested_citation": f"{suggested}, {cite}"}
+
+
 def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
                fresh: bool = False) -> Tuple[str, object, Optional[dict]]:
     """Vet ONE entity cited under one or more citation strings (a typo in one place of the brief, the right string in
@@ -537,6 +599,12 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
     for cite in cites:
         cc = RawCitation(**{**c, "raw_text": cite, "reporter": cite, "year": citation_year_value(cite) or c["year"]})  # type: ignore[typeddict-item]
         kind, payload, retrieval = vet_citation(cc, deps, fresh=fresh, brief_cites=cites)
+        if kind == "typo" and payload.get("name_only"):
+            # the citation is right, the party names are misspelt: audit under the court's spelling, keep a non-gating notice
+            fixed = RawCitation(**{**cc, "case_name": payload["suggested_name"]})  # type: ignore[typeddict-item]
+            kind, payload, retrieval = vet_citation(fixed, deps, fresh=fresh)
+            if kind == "verdict" and payload["status"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+                payload = {**payload, "discrepancy": _name_notice(c["case_name"], fixed["case_name"], cite)}
         if kind == "typo":
             if external is None and not payload.get("known"):
                 external = (cite, payload)
@@ -554,6 +622,9 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
         others = [x for x in cites if x != cite]
         if others:
             payload = {**payload, "discrepancy": {"kind": "internal", "valid": cite, "typos": others}}
+        elif not payload.get("discrepancy") and payload.get("citation_confirmed") and has_name_typo(c["case_name"], payload.get("canonical_title")):
+            from src.fuzzy import clean_hit_title
+            payload = {**payload, "discrepancy": _name_notice(c["case_name"], clean_hit_title(fallback.clean_title(payload["canonical_title"], c["case_name"])), cite)}
         return kind, {**payload, "resolved_citation": cite}, retrieval
     if external is not None:
         cite, info = external
@@ -564,7 +635,9 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
         v = _unindexed_result(c, "UNVERIFIED", {"title": r.get("canonical_title"), "source_url": r.get("canonical_url"),
                                                 "domain": court, "note": note})
         return "verdict", {**v, "discrepancy": {"kind": "external", "brief_cites": cites, "court_records": info["registry"],
-                                                "court": court, "cited": cite},
+                                                "court": court, "cited": cite,
+                                                "suggested_case_name": info.get("suggested_name") or c["case_name"],
+                                                "suggested_citation": f'{info.get("suggested_name") or c["case_name"]}, {info["registry"]}'},
                            "resolved_citation": cite}, r
     if best is None:
         return vet_citation(c, deps, fresh=fresh)

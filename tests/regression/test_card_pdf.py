@@ -72,7 +72,7 @@ def pdf_text(run):
 def test_pdf_shows_the_ratio_label_and_the_quotation_accuracy_pill_only_when_there_is_one():
     text = pdf_text(_run([verdict(1, "VERIFIED_GOOD_LAW", "paraphrased"), verdict(2, "MISQUOTED_JUDGMENT", "distorted"),
                           verdict(3, "VERIFIED_GOOD_LAW", "verbatim"), verdict(4, "VERIFIED_GOOD_LAW", None)]))
-    assert "ACTUAL RATIO DECIDENDI" in text and "CLAIMED IN BRIEF" in text and "ACTUAL JUDICIAL HOLDING" not in text
+    assert "COURT RATIO / HOLDING" in text and "CLAIMED IN BRIEF" in text and "ACTUAL JUDICIAL HOLDING" not in text
     assert "Quotation Accuracy: Paraphrased" in text and "Quotation Accuracy: Distorted" in text and "Quotation Accuracy: Verbatim" in text
     assert text.count("Quotation Accuracy:") == 3                     # the null one renders nothing
 
@@ -87,5 +87,14 @@ def test_a_misquoted_block_is_never_split_across_pages():
     verdicts = [verdict(i, "MISQUOTED_JUDGMENT" if i % 2 else "VERIFIED_GOOD_LAW", "distorted" if i % 2 else "paraphrased") for i in range(1, 41)]
     pages = [p.extract_text() for p in PdfReader(io.BytesIO(build_pdf(_run(verdicts)))).pages]
     for p in pages:   # a comparison table's two labels always sit on the same page as its content
-        assert p.count("CLAIMED IN BRIEF") == p.count("ACTUAL RATIO DECIDENDI")
-        assert p.count("ACTUAL RATIO DECIDENDI") == p.count("The Court actually held the opposite rule on this point.")
+        assert p.count("CLAIMED IN BRIEF") == p.count("COURT RATIO / HOLDING")
+        assert p.count("COURT RATIO / HOLDING") == p.count("The Court actually held the opposite rule on this point.")
+
+
+def test_misquoted_card_is_linear_claim_then_ratio_then_redline_callout_with_legend():
+    ops = [{"op": "equal", "text": "tribunals possess"}, {"op": "del", "text": "limited"}, {"op": "ins", "text": "unfettered"}, {"op": "equal", "text": "power"}]
+    v = {**verdict(1, "MISQUOTED_JUDGMENT", "distorted"), "diff_ops": ops, "quote_ratio": 0.6, "source_anchor": {"para": 12, "line": 3}}
+    text = pdf_text(_run([v]))
+    claim, ratio, callout, legend = (text.index(x) for x in ("CLAIMED IN BRIEF", "COURT RATIO / HOLDING", "Quote compared with the judgment", "= omitted from the judgment"))
+    assert claim < ratio < callout < legend
+    assert "COURT RATIO / HOLDING (PARA 12, LINE 3)" in text

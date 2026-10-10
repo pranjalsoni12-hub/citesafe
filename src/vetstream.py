@@ -79,13 +79,17 @@ def discrepancy_block(result: VerificationResult, variants: Optional[List[Dict]]
         valid, typos = d["valid"], d["typos"]
         return {"kind": "internal", "valid": {"citation": valid, "locations": where(valid)},
                 "typos": [{"citation": t, "locations": where(t)} for t in typos]}
+    if d["kind"] == "name":   # a misspelt party name, citation right: informational, never gates anything
+        return {"kind": "name", "cited": d["cited"], "cited_name": d["cited_name"], "suggested_case_name": d["suggested_case_name"],
+                "suggested_citation": d["suggested_citation"], "locations": where(d["cited"])}
     if d["kind"] == "corrected":   # already in its final shape (built by the API from the stored card)
         return d
     if d["kind"] == "declined":   # counsel kept the original citation; the registry match stays on record as context
         return {"kind": "declined", "cited": d["cited"], "court_records": d.get("court_records"), "court": d.get("court"),
                 "locations": where(d["cited"])}
     return {"kind": "external", "action": "required", "cited": d["cited"], "brief_cites": d["brief_cites"], "court_records": d["court_records"],
-            "court": d.get("court"), "locations": where(d["cited"])}
+            "court": d.get("court"), "locations": where(d["cited"]),
+            "suggested_citation": d.get("suggested_citation"), "suggested_case_name": d.get("suggested_case_name")}
 
 
 def verdict_dict(citation: RawCitation, result: VerificationResult, location=None, variants=None) -> Dict:
@@ -98,6 +102,7 @@ def verdict_dict(citation: RawCitation, result: VerificationResult, location=Non
         "case_name": citation["case_name"],
         "reporter": cited if result.get("resolved_citation") else citation["reporter"],
         "discrepancy": discrepancy_block(result, variants),
+        "suggested_citation": (result.get("discrepancy") or {}).get("suggested_citation") if (result.get("discrepancy") or {}).get("kind") in ("external", "name") else None,
         "title": result.get("canonical_title") or citation["case_name"],
         "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
         "actual_holding": result.get("actual_holding"),

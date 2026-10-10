@@ -182,7 +182,8 @@ def test_scenario_b_a_near_miss_citation_is_suggested_and_not_audited(monkeypatc
     assert "has not been audited" in v["discrepancy_notes"]
     block = discrepancy_block(v, [{"citation": "65 (1999) DLT 166", "locations": [{"page": None, "para": 2, "line": 4}]}])
     assert block == {"kind": "external", "action": "required", "cited": "65 (1999) DLT 166", "brief_cites": ["65 (1999) DLT 166"],
-                     "court_records": "65 (1997) DLT 166", "court": "Delhi High Court", "locations": ["Para 2, Line 4"]}
+                     "court_records": "65 (1997) DLT 166", "court": "Delhi High Court", "locations": ["Para 2, Line 4"],
+                     "suggested_citation": f'{_c()["case_name"]}, 65 (1997) DLT 166', "suggested_case_name": _c()["case_name"]}
 
 
 def test_scenario_c_a_clean_entity_has_no_discrepancy(monkeypatch):

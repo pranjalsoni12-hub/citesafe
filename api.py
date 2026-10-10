@@ -148,6 +148,7 @@ class Verdict(BaseModel):
     diff_html: Optional[str] = None
     diff_ops: Optional[List[Dict[str, str]]] = None
     judgment_holding_snippet: Optional[str] = None
+    suggested_citation: Optional[str] = None   # a Potential Citation Typo: "Did you mean ...?"
 
 
 class SourceAnchor(BaseModel):
@@ -331,7 +332,7 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
             raise HTTPException(404, "Run not found.")
         old = next((x for x in (run.get("verdicts") or []) + (run.get("unresolved") or []) if x.get("id") == (body.citation_id or "c1")), None)
         # Resolving a typo card is the advocate's decision, not a free-form recheck: it never uses up the recheck allowance
-        resolving = bool(old and runs.is_pending(old)) or body.strict_original
+        resolving = bool(old and (runs.is_pending(old) or (old.get("discrepancy") or {}).get("kind") == "name")) or body.strict_original
         if not resolving and not await run_in_threadpool(userdb.bump_rechecks, body.run_id, user.email, db_path):
             raise HTTPException(429, f"At most {userdb.MAX_RECHECKS} rechecks per brief.")
     if body.strict_original and not (run and old and runs.is_pending(old)):
@@ -378,6 +379,11 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
             verdict["original_citation"] = od.get("cited")
             verdict["discrepancy"] = {"kind": "corrected", "original_citation": od.get("cited"), "locations": od.get("locations") or [],
                                       "verified_citation": verdict["citation"], "court": od.get("court")}
+        elif od.get("kind") == "name" and not body.strict_original and verdict["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+            # accepted the court's spelling of the parties (a corrected name is an audit trail too, built from the stored card)
+            verdict["original_citation"] = f'{od.get("cited_name")}, {od.get("cited")}'
+            verdict["discrepancy"] = {"kind": "corrected", "original_citation": verdict["original_citation"], "locations": od.get("locations") or [],
+                                      "verified_citation": verdict["citation"], "court": verdict.get("court")}
         elif od.get("kind") == "corrected" and not verdict.get("discrepancy") and flat(verdict["citation"]) == flat(od.get("verified_citation")):
             verdict["original_citation"], verdict["discrepancy"] = old.get("original_citation"), od   # an ordinary recheck keeps it
     if run is not None:

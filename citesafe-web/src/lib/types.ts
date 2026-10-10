@@ -51,12 +51,23 @@ export type Discrepancy =
       locations: string[];
     }
   | {
+      kind: "name"; // a misspelt party name, citation right: informational, nothing is held back
+      cited: string;
+      cited_name: string;
+      suggested_case_name: string;
+      suggested_citation: string;
+      locations: string[];
+    }
+  | {
       kind: "external";
       /** "required" while counsel has not yet accepted or kept the citation. */
       action?: "required";
       cited: string;
       brief_cites: string[];
       court_records: string;
+      /** "Classic Motors Ltd. v. Maruti Udyog Ltd., 65 (1997) DLT 166": the full citation the court record supports. */
+      suggested_citation?: string | null;
+      suggested_case_name?: string | null;
       court: string | null;
       locations: string[];
     };
@@ -78,6 +89,8 @@ export interface Verdict {
   original_citation?: string | null;
   /** Internal Discrepancy (a typo elsewhere in the brief) or a Potential Citation Typo awaiting the advocate. */
   discrepancy?: Discrepancy | null;
+  /** A Potential Citation Typo: the full citation to offer as "Did you mean ...?". */
+  suggested_citation?: string | null;
   serial_no?: number | null;
   match_basis?: "CITATION" | "PARTY_NAMES" | "PARTY_YEAR_FORUM" | null;
   citation_confirmed?: boolean | null;

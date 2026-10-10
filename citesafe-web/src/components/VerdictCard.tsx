@@ -256,6 +256,38 @@ function DiscrepancyNotice({
       </div>
     );
   }
+  if (d.kind === "name") {
+    return (
+      <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
+        <p className="font-semibold" data-testid="did-you-mean">
+          Did you mean: {d.suggested_citation}?
+        </p>
+        <p className="mt-1">
+          The brief names the case &ldquo;{d.cited_name}&rdquo;{at(d.locations)}. The citation is right and the authority was audited
+          under the court&apos;s spelling. Please correct the party names in your brief.
+        </p>
+        {onRecheck && (
+          <button
+            type="button"
+            disabled={state !== "idle"}
+            onClick={async () => {
+              setState("accepting");
+              setError(null);
+              const err = await onRecheck({ case_name: d.suggested_case_name, reporter: d.cited, claim });
+              if (err) {
+                setError(err);
+                setState("idle");
+              }
+            }}
+            className="mt-2 rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+          >
+            {state === "accepting" ? "Verifying…" : "Accept Suggestion"}
+          </button>
+        )}
+        {error && <p className="mt-2 text-xs text-[#B91C1C]">{error}</p>}
+      </div>
+    );
+  }
   if (d.kind === "corrected") {
     return (
       <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
@@ -288,7 +320,10 @@ function DiscrepancyNotice({
   }
   return (
     <div className="mt-3 rounded-lg border border-amber-200 bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]">
-      <p className="font-semibold">Potential Citation Typo Detected:</p>
+      <p className="font-semibold" data-testid="did-you-mean">
+        Did you mean: {d.suggested_citation ?? `${caseName}, ${d.court_records}`}?
+      </p>
+      <p className="mt-1.5 font-semibold">Potential Citation Typo Detected:</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5">
         <li>
           Brief cites: {caseName}, {d.cited}
@@ -308,7 +343,7 @@ function DiscrepancyNotice({
               onClick={async () => {
                 setState("accepting");
                 setError(null);
-                const err = await onRecheck({ case_name: caseName, reporter: d.court_records, claim });
+                const err = await onRecheck({ case_name: d.suggested_case_name ?? caseName, reporter: d.court_records, claim });
                 if (err) {
                   setError(err);
                   setState("idle");
@@ -316,7 +351,7 @@ function DiscrepancyNotice({
               }}
               className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
             >
-              {state === "accepting" ? "Verifying…" : "Accept Suggestion & Verify"}
+              {state === "accepting" ? "Verifying…" : "Accept Suggestion"}
             </button>
             <button
               type="button"
