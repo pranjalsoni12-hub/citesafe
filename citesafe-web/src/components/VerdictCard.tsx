@@ -389,7 +389,7 @@ function DiscrepancyNotice({
             </button>
           </div>
           <p className="mt-1.5 text-[11px] text-[#92400E]/80">
-            Accept is free. Keeping the original looks up {d.cited} exactly as written and uses 1 draft unit. The score and the PDF
+            Accept is free. Keeping the original looks up {d.cited} exactly as written and uses 1 draft. The score and the PDF
             report stay locked until you choose.
           </p>
         </>
@@ -439,7 +439,7 @@ export function VerdictCard({
   onKeepOriginal,
   embedded,
 }: {
-  /** Keep Original Citation on a typo card: verbatim lookup of the string as written (costs 1 draft unit). */
+  /** Keep Original Citation on a typo card: verbatim lookup of the string as written (costs 1 draft). */
   onKeepOriginal?: (values: RecheckValues) => Promise<string | null>;
   v: CardData;
   /** Citations found inside this judgment (secondary): shown, never verified. */

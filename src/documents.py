@@ -6,11 +6,23 @@ from typing import List
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_CHARS = 300_000
+MAX_PAGES = 50           # hard limit: a longer brief is rejected, never silently cut
+CHARS_PER_PAGE = 3_000   # Word and text files carry no page count: they are measured at this rate
 SUPPORTED = (".pdf", ".docx", ".txt")
 
 
 class DocumentError(Exception):
     """User-facing extraction failure."""
+
+
+def _too_long(pages: int) -> DocumentError:
+    return DocumentError(f"This brief is {pages} pages; the limit is {MAX_PAGES} pages. Split it and verify the parts separately.")
+
+
+def _check_estimated_pages(text: str) -> None:
+    pages = -(-len(text) // CHARS_PER_PAGE)
+    if pages > MAX_PAGES:
+        raise _too_long(pages)
 
 
 def _txt(data: bytes) -> str:
@@ -28,6 +40,8 @@ def _pdf(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise DocumentError("This PDF is password-protected. Remove the password and re-upload.")
+        if len(reader.pages) > MAX_PAGES:
+            raise _too_long(len(reader.pages))
         return "\n\n".join((page.extract_text() or "") for page in reader.pages)
     except DocumentError:
         raise
@@ -59,6 +73,8 @@ def extract_text(filename: str, data: bytes) -> str:
     if len(data) > MAX_BYTES:
         raise DocumentError(f"File is larger than {MAX_BYTES // (1024 * 1024)} MB.")
     text = {".txt": _txt, ".pdf": _pdf, ".docx": _docx}[ext](data).replace("\x00", "").strip()
+    if ext != ".pdf":
+        _check_estimated_pages(text)
     if not text:
         hint = " It may be a scanned image; OCR is not supported - paste the text instead." if ext == ".pdf" else ""
         raise DocumentError(f"No text could be extracted from this file.{hint}")
@@ -89,6 +105,8 @@ def _pdf_pages(data: bytes) -> List[Page]:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):
             raise DocumentError("This PDF is password-protected. Remove the password and re-upload.")
+        if len(reader.pages) > MAX_PAGES:
+            raise _too_long(len(reader.pages))
         pages = []
         for i, page in enumerate(reader.pages, 1):
             plain = (page.extract_text() or "").replace("\x00", "")
@@ -120,7 +138,9 @@ def load_document(filename: str, data: bytes) -> Document:
     if ext == ".pdf":
         doc = Document(_pdf_pages(data))
     else:
-        doc = pages_from_text({".txt": _txt, ".docx": _docx}[ext](data))
+        raw = {".txt": _txt, ".docx": _docx}[ext](data)
+        _check_estimated_pages(raw.replace("\x00", "").strip())
+        doc = pages_from_text(raw)
     doc.pages = [p for p in doc.pages if p.text.strip() or p.layout.strip()] or doc.pages
     if not doc.text.strip():
         hint = " It may be a scanned image; OCR is not supported - paste the text instead." if ext == ".pdf" else ""

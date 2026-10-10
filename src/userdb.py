@@ -8,13 +8,13 @@ from typing import Any, Dict, List, Optional
 
 from src import crypto, db
 
-UNIT_CITATIONS = 8  # one draft unit covers up to 8 citations
+UNIT_CITATIONS = 10  # one draft covers up to 10 UNIQUE citations (a case cited many times in a brief is one citation)
 MAX_CITATIONS = 300  # abuse guard per run for ordinary accounts (not a quota); admins have no cap
 MAX_RECHECKS = 10  # human re-verifications per run
 
 
 def units_for(citation_count: int) -> int:
-    """Draft units a brief costs: ceil(citations / 8). No citations, no charge."""
+    """Drafts a brief costs: ceil(unique citations / 10). No citations, no charge."""
     return math.ceil(max(0, citation_count) / UNIT_CITATIONS)
 
 

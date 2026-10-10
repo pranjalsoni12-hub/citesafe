@@ -153,8 +153,8 @@ def test_login_is_rate_limited(env):
 
 # ---------- quota ----------
 
-@pytest.mark.parametrize("n,units", [(0, 0), (1, 1), (8, 1), (9, 2), (16, 2), (17, 3), (20, 3)])
-def test_draft_units_are_ceil_of_citations_over_eight(n, units):
+@pytest.mark.parametrize("n,units", [(0, 0), (1, 1), (10, 1), (11, 2), (20, 2), (21, 3), (30, 3)])
+def test_draft_units_are_ceil_of_citations_over_ten(n, units):
     assert userdb.units_for(n) == units
 
 
@@ -174,18 +174,18 @@ def test_too_few_units_spends_nothing_and_starts_no_work(env):
     calls = []
     state["search_fn"] = lambda q: calls.append(q) or []
     ev, _ = stream(c, h, brief_of(20))
-    assert ev == [{"type": "quota_exceeded", "needed": 3, "available": 1, "citations": 20}]
+    assert ev == [{"type": "quota_exceeded", "needed": 2, "available": 1, "citations": 20}]
     assert calls == [] and c.get("/api/me", headers=h).json()["units_left"] == 1
     assert c.get("/api/history", headers=h).json()["runs"] == []
     r = c.post("/api/vet", json={"text": brief_of(20)}, headers=h)
-    assert r.status_code == 402 and r.json()["detail"]["needed"] == 3
+    assert r.status_code == 402 and r.json()["detail"]["needed"] == 2
 
 
-def test_nine_citations_cost_two_units(env, monkeypatch):
+def test_eleven_citations_cost_two_units(env, monkeypatch):
     monkeypatch.setenv("CITESAFE_TRIAL_UNITS", "5")
     c, _ = env
     h = login(c, ALICE)
-    ev, _ = stream(c, h, brief_of(9))
+    ev, _ = stream(c, h, brief_of(11))
     assert ev[0]["units_charged"] == 2 and ev[0]["units_left"] == 3
 
 
@@ -205,9 +205,9 @@ def test_safety_cap_guards_ordinary_accounts_but_admin_has_none(env, monkeypatch
     assert ev[-1]["type"] == "error" and ev[-1]["status"] == 413           # ordinary account: abuse guard
 
 
-def test_nine_citations_cost_a_paid_user_two_briefs():
+def test_eleven_unique_citations_cost_a_paid_user_two_briefs():
     from src.userdb import units_for
-    assert units_for(8) == 1 and units_for(9) == 2 and units_for(16) == 2 and units_for(17) == 3
+    assert units_for(10) == 1 and units_for(11) == 2 and units_for(20) == 2 and units_for(21) == 3
 
 
 def test_concurrent_reservations_never_overdraw(tmp_path):

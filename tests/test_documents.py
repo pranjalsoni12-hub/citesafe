@@ -99,3 +99,41 @@ def test_long_text_is_truncated_visibly(monkeypatch):
     monkeypatch.setattr(documents, "MAX_CHARS", 50)
     out = extract_text("a.txt", b"a" * 200)
     assert out.startswith("a" * 50) and "Truncated" in out and len(out) < 200
+
+
+# ---------- hard limits: 10 MB and 50 pages ----------
+
+def _pdf_of(pages: int) -> bytes:
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter()
+    one = PdfReader(io.BytesIO(make_pdf(CITE)))
+    for _ in range(pages):
+        w.add_page(one.pages[0])
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+def test_the_limits_are_ten_megabytes_and_fifty_pages():
+    assert documents.MAX_BYTES == 10 * 1024 * 1024 and documents.MAX_PAGES == 50
+
+
+def test_a_pdf_of_fifty_pages_is_accepted_and_fifty_one_is_rejected_before_any_text_is_read():
+    assert documents.load_document("b.pdf", _pdf_of(50)).pages
+    for loader in (documents.extract_text, documents.load_document):
+        with pytest.raises(DocumentError, match=r"51 pages; the limit is 50 pages"):
+            loader("b.pdf", _pdf_of(51))
+
+
+def test_text_and_word_files_are_measured_at_3000_characters_a_page():
+    ok = ("A" * 99 + " ") * 1500            # 150,000 characters = exactly 50 pages
+    assert documents.extract_text("b.txt", ok.encode()).startswith("AAAA")
+    too_long = ok + "B" * 10
+    for loader in (documents.extract_text, documents.load_document):
+        with pytest.raises(DocumentError, match=r"limit is 50 pages"):
+            loader("b.txt", too_long.encode())
+
+
+def test_more_than_ten_megabytes_is_still_rejected():
+    with pytest.raises(DocumentError, match="10 MB"):
+        extract_text("b.txt", b"x" * (10 * 1024 * 1024 + 1))

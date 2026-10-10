@@ -44,47 +44,115 @@ export const FAILURES = [
   },
 ];
 
+/** Single source of truth for prices, limits and contact details: the Pricing grid, Terms, Refund, Contact and the upload box all read this. */
+export const UPLOAD_LIMITS = { mb: 10, pages: 50, charsPerPage: 3000 } as const;
+
+export const ENTITY = {
+  name: "CiteSafe",
+  location: "Jhansi, Uttar Pradesh - 284003, India",
+  support: "support@citesafe.in",
+  grievance: "grievance@citesafe.in",
+  grievanceOfficer: "Pranjal Soni",
+} as const;
+
+/** Pre-fills the user's own mail client: recipient, subject and a template to complete. */
+export const REPORT_ERROR_MAILTO =
+  "mailto:support@citesafe.in?subject=CiteSafe%20Brief%20Processing%20Error&body=Hi%20CiteSafe%20Team,%0A%0AI%20am%20facing%20an%20error%20while%20processing%20my%20brief.%0A%0A-%20File%20Size/Pages:%20%0A-%20Brief%20Reference%20(if%20any):%20%0A%0A[Please%20attach%20your%20error%20screenshot%20here]";
+
+/** One draft = up to 10 unique citations; a case cited many times in a draft counts once. */
+export const DRAFT_UNIT = { uniqueCitations: 10 } as const;
+export const draftsFor = (citations: number) => Math.ceil(Math.max(0, citations) / DRAFT_UNIT.uniqueCitations);
+
 export const TIERS = [
   {
-    name: "Single Draft",
-    price: "Pay-as-you-go",
-    period: "1 brief (maximum 8 citations per brief)",
+    name: "Trial",
+    price: "Free",
+    period: "First 2 unique citations",
     features: [
       "Official court record matching",
-      "Proprietary reporter resolution (ITR, SCC, MANU)",
-      "Downloadable Citation Verification Report",
-      "Instant turnaround",
+      "Proposition check on the citations covered",
+      "On-screen verdicts with source links",
+      "No card required",
     ],
-    cta: "Verify Single Draft",
+    cta: "Try a free scan",
     featured: false,
   },
   {
-    name: "15 Drafts",
-    price: "₹599",
-    period: "15 briefs (maximum 8 citations per brief)",
+    name: "1 Draft Pass",
+    price: "₹99",
+    period: "1 draft: up to 10 unique citations",
     features: [
       "Full proposition check & existence audits",
-      "Multi-draft tracking",
-      "Downloadable PDF audit reports",
-      "Priority verification queue",
+      "Proprietary reporter resolution (ITR, SCC, MANU)",
+      "Downloadable Citation Verification Report",
+      "One-time charge, no auto-renewal",
     ],
-    cta: "Get 15 Drafts Pack",
+    cta: "Get 1 Draft Pass",
     featured: true,
   },
   {
-    name: "Chamber Pack",
-    price: "₹999",
-    period: "Up to 30 briefs (maximum 8 citations per brief)",
+    name: "5 Drafts Bundle",
+    price: "₹399",
+    period: "Up to 5 drafts: up to 50 unique citations",
+    features: [
+      "Everything in a Draft Pass",
+      "Multi-draft tracking and report history",
+      "Citations pooled across the 5 drafts",
+      "One-time charge, no auto-renewal",
+    ],
+    cta: "Get 5 Drafts Bundle",
+    featured: false,
+  },
+  {
+    name: "11 Drafts Pro Bundle",
+    price: "₹799",
+    period: "Up to 11 drafts: up to 110 unique citations",
     features: [
       "Full chamber capacity",
       "Complete proposition & misquotation checking",
-      "Comprehensive report history",
-      "Priority queue processing",
+      "Citations pooled across the 11 drafts",
+      "One-time charge, no auto-renewal",
     ],
-    cta: "Get 30 Briefs Pack",
+    cta: "Get 11 Drafts Pro Bundle",
     featured: false,
   },
 ];
+
+/** What a draft with more citations consumes (rendered from the rule itself, so the copy cannot drift from the engine). */
+export const DRAFT_COUNT_ROWS = [10, 20, 30].map((upTo) => ({
+  range: upTo === 10 ? "1 to 10 unique citations" : `${upTo - 9} to ${upTo} unique citations`,
+  drafts: draftsFor(upTo),
+}));
+
+/** Over 10 unique citations processing pauses after the 10th; the rest unlock in blocks of 5 with one of these (or by using more drafts). */
+export const ADDONS = [
+  { range: "1 to 5 extra citations", price: "₹49" },
+  { range: "6 to 10 extra citations", price: "₹99" },
+  { range: "11 to 15 extra citations", price: "₹149" },
+  { range: "16 to 20 extra citations", price: "₹199" },
+];
+
+export const PRICING_RULES = [
+  "1 draft is strictly defined as up to 10 unique citations.",
+  "Citing the same case multiple times in one draft, on any page or paragraph, counts as ONE unique citation.",
+  "A draft with 11 to 20 citations consumes 2 drafts; 21 to 30 citations consume 3 drafts.",
+  "If a draft has more than 10 citations, processing pauses after the 10th citation. You can unlock the rest in blocks of 5, as priced above, or use more drafts.",
+  `Each draft is limited to ${UPLOAD_LIMITS.mb} MB and ${UPLOAD_LIMITS.pages} pages.`,
+  "Every purchase is a single charge. Nothing renews or auto-debits.",
+];
+
+/** The technical-failure refund rules quoted by the Refund page and the Terms. */
+export const REFUND = {
+  claimWindowHours: 72,
+  settlement: "5 to 7 business days",
+  claimEmail: ENTITY.support,
+  claimItems: [
+    "Transaction ID / Order Reference",
+    "A clear, full screenshot showing the system error message or failure screen",
+    "A brief description of what happened",
+  ],
+  destinations: "UPI, NetBanking or Card",
+} as const;
 
 export const METRICS = [
   { value: "100%", label: "Judicial Source Verification" },

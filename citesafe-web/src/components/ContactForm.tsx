@@ -48,7 +48,7 @@ export function ContactForm() {
         <input id="c-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} className={FIELD} />
       </div>
       <div>
-        <label htmlFor="c-msg" className="mb-1 block text-sm font-medium">Message</label>
+        <label htmlFor="c-msg" className="mb-1 block text-sm font-medium">Query / Brief Reference</label>
         <textarea id="c-msg" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={5000} rows={6} className={FIELD} />
       </div>
       <button

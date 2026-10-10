@@ -31,7 +31,7 @@ function UserMenu() {
   }, []);
 
   if (!user) return null;
-  const units = user.is_admin ? "Admin · unlimited" : `${user.units_left ?? 0} draft unit${user.units_left === 1 ? "" : "s"} left`;
+  const units = user.is_admin ? "Admin · unlimited" : `${user.units_left ?? 0} draft${user.units_left === 1 ? "" : "s"} left`;
 
   function openHistory() {
     setOpen(false);

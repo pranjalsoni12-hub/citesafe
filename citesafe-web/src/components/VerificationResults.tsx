@@ -44,7 +44,7 @@ export function VerificationResults({
   finished: boolean;
   onRecheck: (id: string, values: RecheckValues) => Promise<string | null>;
   onRecheckUnresolved: (id: string, values: RecheckValues) => Promise<string | null>;
-  /** Keep Original Citation on a typo card (verbatim lookup, 1 draft unit). */
+  /** Keep Original Citation on a typo card (verbatim lookup, 1 draft). */
   onKeepOriginal: (id: string, values: RecheckValues) => Promise<string | null>;
   /** When given (a finished, saved run), shows the "Export Verified PDF Report" button. */
   onExport?: () => void;

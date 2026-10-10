@@ -10,7 +10,7 @@ export interface QuotaInfo {
   citations: number;
 }
 
-/** Shown when a brief needs more draft units than the user has. Nothing was spent and no work was started. */
+/** Shown when a brief needs more drafts than the user has. Nothing was spent and no work was started. */
 export function QuotaModal({ info, onClose }: { info: QuotaInfo; onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -31,11 +31,11 @@ export function QuotaModal({ info, onClose }: { info: QuotaInfo; onClose: () => 
           <X size={18} />
         </button>
         <h2 id="quota-title" className="text-2xl text-ink">
-          You need more draft units
+          You need more drafts
         </h2>
         <p className="mt-3 text-stone-700">
-          This brief has <b>{info.citations}</b> citation{info.citations === 1 ? "" : "s"}. One draft unit covers up to
-          8 citations, so it needs <b>{info.needed}</b> unit{info.needed === 1 ? "" : "s"}. You have{" "}
+          This brief has <b>{info.citations}</b> unique citation{info.citations === 1 ? "" : "s"}. One draft covers up to
+          10 unique citations, so it needs <b>{info.needed}</b> draft{info.needed === 1 ? "" : "s"}. You have{" "}
           <b>{info.available}</b>.
         </p>
         <p className="mt-2 text-sm text-stone-500">

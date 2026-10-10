@@ -12,6 +12,7 @@ import {
   checkApi,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { UPLOAD_LIMITS } from "@/lib/content";
 import { cn } from "@/lib/cn";
 import type {
   Authorities,
@@ -233,7 +234,7 @@ export function VerificationConsole() {
     const done = (run.verdicts?.length ?? 0) + (run.unresolved?.length ?? 0);
     setProgress(run.status === "running" ? { current: Math.min(done + 1, run.citations_total), total: run.citations_total, name: "" } : null);
     if (run.status === "interrupted" || run.status === "failed") {
-      setNotice("This brief was interrupted before it finished. Your draft units were returned: verify it again.");
+      setNotice("This brief was interrupted before it finished. Your draft was returned: verify it again.");
     }
   }, []);
 
@@ -461,7 +462,7 @@ export function VerificationConsole() {
   async function recheck(citationId: string, values: RecheckValues, wasUnresolved: boolean, strictOriginal = false): Promise<string | null> {
     try {
       const res = await verifyCitation(tok, values, runId ? { runId, citationId } : undefined, strictOriginal);
-      if (strictOriginal) void refreshUser();   // Keep Original uses a draft unit
+      if (strictOriginal) void refreshUser();   // Keep Original uses a draft
       if (res.status === "unresolved") {
         return strictOriginal
           ? "The original citation could not be confirmed right now (the court-records lookup failed), so nothing was decided and no unit was used. Try again in a moment."
@@ -520,7 +521,7 @@ export function VerificationConsole() {
   const unitsText = user?.is_admin
     ? "Admin · unlimited"
     : user?.units_left != null
-      ? `${user.units_left} draft unit${user.units_left === 1 ? "" : "s"} left`
+      ? `${user.units_left} draft${user.units_left === 1 ? "" : "s"} left`
       : "";
   const hasResults = verdicts.length > 0 || unresolved.length > 0;
 
@@ -604,7 +605,7 @@ export function VerificationConsole() {
                   Choose file
                 </button>
               </p>
-              <p className="mt-1 text-xs text-stone-500">(PDF, DOCX up to 10 MB)</p>
+              <p className="mt-1 text-xs text-stone-500">(PDF, DOCX up to {UPLOAD_LIMITS.mb} MB and {UPLOAD_LIMITS.pages} pages)</p>
             </>
           )}
           <input

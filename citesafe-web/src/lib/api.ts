@@ -84,7 +84,7 @@ async function errorFrom(res: Response): Promise<ApiError> {
   if (res.status === 402 && quota) {
     const d = detail as { needed: number; available: number };
     return new ApiError(
-      `This needs ${d.needed} draft unit and you have ${d.available}. Accept the suggestion instead (it is free), or add units.`,
+      `This needs ${d.needed} draft and you have ${d.available}. Accept the suggestion instead (it is free), or add a draft.`,
       402,
       detail,
     );
