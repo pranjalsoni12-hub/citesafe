@@ -118,6 +118,15 @@ export const VERDICT_STYLE = {
   FABRICATED_PRECEDENT: TONE.red,
 } as const;
 
+/** Style / label for a verdict string that may be missing or unknown (an older saved run, a half-hydrated card): never undefined. */
+export function verdictStyle(verdict?: string | null) {
+  return VERDICT_STYLE[(verdict ?? "") as keyof typeof VERDICT_STYLE] ?? TONE.sky;
+}
+
+export function verdictMeta(verdict?: string | null): { label: string; cls: string } {
+  return VERDICT_META[(verdict ?? "") as keyof typeof VERDICT_META] ?? { label: "Semi-Verified Record", cls: "semi" };
+}
+
 /** Product tour shown to guests: real screenshots of the real app on a real verified sample brief. */
 export const SHOWCASE = [
   {

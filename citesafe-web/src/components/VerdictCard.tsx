@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Check, ChevronDown, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
+import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
 import type { Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { QuoteDiffCard } from "./QuoteDiffCard";
@@ -132,10 +132,10 @@ export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKin
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-semibold",
-        VERDICT_STYLE[verdict].badge,
+        verdictStyle(verdict).badge,
       )}
     >
-      <Icon size={13} strokeWidth={3} aria-hidden /> {VERDICT_META[verdict].label}
+      <Icon size={13} strokeWidth={3} aria-hidden /> {verdictMeta(verdict).label}
     </span>
   );
 }
@@ -437,7 +437,7 @@ export function VerdictCard({
     <article
       className={cn(
         "rounded-xl border border-stone-200 border-l-4 bg-white p-5 shadow-sm transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-md",
-        pending ? "border-l-amber-500" : VERDICT_STYLE[v.verdict].bar,
+        pending ? "border-l-amber-500" : verdictStyle(v.verdict).bar,
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">

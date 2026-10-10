@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { FileDown, LoaderCircle, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { VERDICT_META, VERDICT_STYLE } from "@/lib/content";
+import { VERDICT_STYLE, verdictMeta, verdictStyle } from "@/lib/content";
 import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
 import type { Authorities, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
 import { RecheckPanel } from "./RecheckPanel";
@@ -141,12 +141,12 @@ export function VerificationResults({
               )}
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
                 {counters.map(({ kind, n }) => {
-                  const style = kind === "PENDING" ? VERDICT_STYLE.MISQUOTED_JUDGMENT : VERDICT_STYLE[kind];
+                  const style = kind === "PENDING" ? VERDICT_STYLE.MISQUOTED_JUDGMENT : verdictStyle(kind);
                   return (
                     <div key={kind} className={cn("rounded-xl p-3 text-center", style.bg)}>
                       <p className={cn("font-serif text-2xl", style.text)}>{n}</p>
                       <p className={cn("text-[11px] font-semibold leading-tight", style.text)}>
-                        {kind === "PENDING" ? "Action Required" : VERDICT_META[kind].label}
+                        {kind === "PENDING" ? "Action Required" : verdictMeta(kind).label}
                       </p>
                     </div>
                   );
