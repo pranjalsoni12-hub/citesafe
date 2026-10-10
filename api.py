@@ -163,9 +163,11 @@ class SourceAnchor(BaseModel):
 
 PRIMARY_VERDICTS = {"VERIFIED_GOOD_LAW": "Verified Good Law", "EXISTENCE_CONFIRMED": "Verified Good Law",
                     "UNVERIFIED_REFERENCE": "Semi-Verified Record", "MISQUOTED_JUDGMENT": "Misquoted Judgment",
+                    "RATIO_UNCONFIRMED": "Ratio Unconfirmed",
                     "FABRICATED_PRECEDENT": "Fabricated Precedent"}
 QUOTE_STATUSES = {"verbatim": "Verbatim", "paraphrased": "Paraphrased", "altered": "Altered", "distorted": "Distorted",
-                  "fabricated": "Fabricated Quote", "reference_only": "Reference Only"}
+                  "fabricated": "Fabricated Quote", "reference_only": "Reference Only",
+                  "unconfirmed": "Citation Exists · Holding Unverified"}
 
 
 class CitationVerificationItem(BaseModel):
@@ -174,8 +176,9 @@ class CitationVerificationItem(BaseModel):
     citation_no: int
     raw_citation: str
     case_name: str
-    primary_verdict: Literal["Verified Good Law", "Semi-Verified Record", "Misquoted Judgment", "Fabricated Precedent"]
-    quotation_accuracy: Literal["Verbatim", "Paraphrased", "Altered", "Distorted", "Fabricated Quote", "Reference Only"]
+    primary_verdict: Literal["Verified Good Law", "Semi-Verified Record", "Ratio Unconfirmed", "Misquoted Judgment", "Fabricated Precedent"]
+    quotation_accuracy: Literal["Verbatim", "Paraphrased", "Altered", "Distorted", "Fabricated Quote", "Reference Only",
+                                "Citation Exists · Holding Unverified"]
     is_direct_quote: bool
     source_anchor: Optional[SourceAnchor] = None
     diff_html: Optional[str] = None
@@ -309,7 +312,7 @@ async def vet(request: Request, user: User = Depends(current_user), deps: dict =
     if not last.get("run_id"):
         return VetResponse(score=100, counts=Counts(verified=0, misquoted=0, fabricated=0), verdicts=[], unresolved=[])
     run = await run_in_threadpool(userdb.get_run, last["run_id"], user.email, deps.get("db_path"))
-    verdicts = sorted(run["verdicts"], key=lambda v: ("FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "VERIFIED_GOOD_LAW").index(v["verdict"]))
+    verdicts = sorted(run["verdicts"], key=lambda v: ("FABRICATED_PRECEDENT", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED", "UNVERIFIED_REFERENCE", "VERIFIED_GOOD_LAW", "EXISTENCE_CONFIRMED").index(v["verdict"]))
     return VetResponse(run_id=run["run_id"], score=run["summary"]["score"],
                        counts=Counts(verified=run["summary"]["good"], misquoted=run["summary"]["misquoted"],
                                      fabricated=run["summary"]["fabricated"]),
@@ -382,13 +385,13 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
     if run is not None and old:
         flat = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower())  # noqa: E731
         od = old.get("discrepancy") or {}
-        if runs.is_pending(old) and not body.strict_original and verdict["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+        if runs.is_pending(old) and not body.strict_original and verdict["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED"):
             # the advocate accepted the court record's citation: keep a trace so the brief gets corrected before filing
             # (built from the STORED card, never from the request)
             verdict["original_citation"] = od.get("cited")
             verdict["discrepancy"] = {"kind": "corrected", "original_citation": od.get("cited"), "locations": od.get("locations") or [],
                                       "verified_citation": verdict["citation"], "court": od.get("court")}
-        elif od.get("kind") == "name" and not body.strict_original and verdict["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+        elif od.get("kind") == "name" and not body.strict_original and verdict["verdict"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED"):
             # accepted the court's spelling of the parties (a corrected name is an audit trail too, built from the stored card)
             verdict["original_citation"] = f'{od.get("cited_name")}, {od.get("cited")}'
             verdict["discrepancy"] = {"kind": "corrected", "original_citation": verdict["original_citation"], "locations": od.get("locations") or [],

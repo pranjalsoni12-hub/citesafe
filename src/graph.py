@@ -27,10 +27,11 @@ from src.verifier import citation_year, tests_proposition, unvouched_result, tit
 SCORE_WEIGHTS = {
     "VERIFIED_GOOD_LAW": 1.0,
     "UNVERIFIED_REFERENCE": 0.5,
+    "RATIO_UNCONFIRMED": 0.5,   # a genuine citation whose asserted proposition was not located: half credit
     "MISQUOTED_JUDGMENT": 0.25,
     "FABRICATED_PRECEDENT": 0.0,
 }
-_CACHEABLE = {"VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"}  # the case exists; fabricated is never cached
+_CACHEABLE = {"VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED"}  # the case exists; fabricated is never cached
 MIN_CACHED_TEXT = 2_000     # a cached text shorter than this is a search snippet, not a judgment
 MAX_CACHED_TEXT = 500_000   # longer judgments are not cached whole (they are refetched per claim)
 
@@ -603,7 +604,7 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
             # the citation is right, the party names are misspelt: audit under the court's spelling, keep a non-gating notice
             fixed = RawCitation(**{**cc, "case_name": payload["suggested_name"]})  # type: ignore[typeddict-item]
             kind, payload, retrieval = vet_citation(fixed, deps, fresh=fresh)
-            if kind == "verdict" and payload["status"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"):
+            if kind == "verdict" and payload["status"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED"):
                 payload = {**payload, "discrepancy": _name_notice(c["case_name"], fixed["case_name"], cite)}
         if kind == "typo":
             if external is None and not payload.get("known"):
@@ -614,7 +615,7 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
             best = (rank, kind, payload, retrieval, cite)
         if rank == 0:
             break
-    if best is not None and best[0] <= 1 and best[2].get("status") in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT") \
+    if best is not None and best[0] <= 1 and best[2].get("status") in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED") \
             and best[2].get("citation_confirmed") is not False:
         # A judgment was read. However it was found (live, alias or the precedent cache, which carries no match basis),
         # every OTHER citation string the brief uses for this entity is reported as a discrepancy.

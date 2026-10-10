@@ -59,6 +59,7 @@ PEDANTIC = [
 @pytest.mark.parametrize("case", [NTPC, REKHI], ids=["NTPC-2004-2-SCC-663", "Rekhi-1988-2-SCC-338"])
 def test_the_two_reported_citations_are_verified_paraphrased_whatever_the_model_is_pedantic_about(case, reply):
     v = verify_citation(case[0], case[1], Model(**reply))
+    # the judgment itself carries the claim's terms together, so even the model's own 'not addressed' cannot demote it (src/retrieval.corroborated)
     assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
 
 
@@ -67,9 +68,28 @@ def test_the_brief_scores_100_when_all_six_authorities_are_verified():
     assert summarize(verdicts)["score"] == 100
 
 
-def test_not_addressed_is_green_with_an_honest_note_not_red():
-    v = verify_citation(*NTPC, Model(finding="not_addressed"))
-    assert v["status"] == "VERIFIED_GOOD_LAW" and "confirm the pinpoint paragraph" in v["discrepancy_notes"]
+def test_not_addressed_is_ratio_unconfirmed_amber_with_the_required_notice_not_green_and_not_red():
+    elsewhere = ret(NTPC[1]["canonical_title"], "The court examined the limitation period for the suit and the maintainability of the writ only. " * 40)
+    v = verify_citation(NTPC[0], elsewhere, Model(finding="not_addressed"))
+    assert v["status"] == "RATIO_UNCONFIRMED" and v["quotation_accuracy"] == "unconfirmed"
+    assert v["discrepancy_notes"] == ("Citation confirmed in official records, but the asserted legal proposition could not be verified in the "
+                                      "court's holding. Pinpoint verification required.")
+    assert v["source_anchor"] is None and v["judgment_holding_snippet"] is None       # nothing was located, so nothing is shown as located
+
+
+def test_a_snippet_only_read_that_says_not_addressed_is_also_ratio_unconfirmed():
+    v = verify_citation(NTPC[0], ret("Chairman & M.D., N.T.P.C. Ltd vs M/S. Reshmi Constructions, Builders & ... on 5 January, 2004", "Short snippet about limitation only."),
+                        Model(finding="not_addressed"))
+    assert v["status"] == "RATIO_UNCONFIRMED"
+
+
+def test_ratio_unconfirmed_earns_half_credit_everywhere():
+    from src.graph import SCORE_WEIGHTS, compute_audit_score
+    assert SCORE_WEIGHTS["RATIO_UNCONFIRMED"] == 0.5 and SCORE_WEIGHTS["UNVERIFIED_REFERENCE"] == 0.5
+    two = [{"verdict": "VERIFIED_GOOD_LAW"}, {"verdict": "RATIO_UNCONFIRMED"}]
+    s = summarize(two)
+    assert s["score"] == 75 and s["ratio_unconfirmed"] == 1 and s["good"] == 1
+    assert compute_audit_score([{"status": "RATIO_UNCONFIRMED"}]) == 50.0
 
 
 # ---- the evidence gates ----

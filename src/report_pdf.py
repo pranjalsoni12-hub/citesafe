@@ -20,6 +20,7 @@ from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, HRFlowable, Im
                                 Spacer, Table, TableStyle)
 
 from src.diff_engine import anchor_label
+from src.verifier import RATIO_UNCONFIRMED_NOTE
 
 LOGO = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
 INK, MUTED, RULE = colors.HexColor("#0F0E0D"), colors.HexColor("#5C554E"), colors.HexColor("#D6D3D1")
@@ -29,8 +30,9 @@ VERDICT = {  # label, text colour, fill colour
     "FABRICATED_PRECEDENT": ("Fabricated Precedent", colors.HexColor("#B91C1C"), colors.HexColor("#FEE2E2")),
     "EXISTENCE_CONFIRMED": ("Exists on IndianKanoon", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
     "UNVERIFIED_REFERENCE": ("Semi-Verified Record", colors.HexColor("#075985"), colors.HexColor("#E0F2FE")),
+    "RATIO_UNCONFIRMED": ("Ratio Unconfirmed", colors.HexColor("#D97706"), colors.HexColor("#FFFBEB")),
 }  # green, slate/sky (semi-verified), amber, red
-SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "UNVERIFIED_REFERENCE": 1, "VERIFIED_GOOD_LAW": 2,
+SEVERITY = {"FABRICATED_PRECEDENT": 0, "MISQUOTED_JUDGMENT": 1, "RATIO_UNCONFIRMED": 1, "UNVERIFIED_REFERENCE": 1, "VERIFIED_GOOD_LAW": 2,
             "EXISTENCE_CONFIRMED": 2}
 def _corroboration(v: Dict[str, Any]) -> Dict[str, Any]:
     return ((v.get("evidence") or {}).get("corroboration") or {}) if v.get("verdict") == "UNVERIFIED_REFERENCE" else {}
@@ -38,6 +40,11 @@ def _corroboration(v: Dict[str, Any]) -> Dict[str, Any]:
 
 def _label(v: Dict[str, Any]) -> str:
     return VERDICT[v["verdict"]][0]
+
+
+def _typo_corrected(v: Dict[str, Any]) -> bool:
+    """Counsel accepted a court-record correction of this authority's citation or party names (the stored correction audit)."""
+    return (v.get("discrepancy") or {}).get("kind") == "corrected" or bool(v.get("original_citation"))
 
 
 def location_text(v: Dict[str, Any]) -> str:
@@ -213,7 +220,8 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     ist = when.astimezone(timezone(timedelta(hours=5, minutes=30)))
     vs = [v["verdict"] for v in run.get("verdicts", [])]   # counted from the verdicts themselves: always consistent with the cards
     n = vs.count
-    counts = {"good": n("VERIFIED_GOOD_LAW"), "unverified": n("UNVERIFIED_REFERENCE"), "misquoted": n("MISQUOTED_JUDGMENT"), "fabricated": n("FABRICATED_PRECEDENT")}
+    counts = {"good": n("VERIFIED_GOOD_LAW"), "unverified": n("UNVERIFIED_REFERENCE"), "misquoted": n("MISQUOTED_JUDGMENT"), "fabricated": n("FABRICATED_PRECEDENT"),
+              "ratio": n("RATIO_UNCONFIRMED")}
     total = len(run.get("verdicts", [])) + len(run.get("unresolved", []))
 
     left: List[Any] = []
@@ -256,6 +264,8 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
     cells = [("VERIFIED_GOOD_LAW", "Verified Good Law", counts["good"])]
     if counts["unverified"] >= 1:
         cells.append(("UNVERIFIED_REFERENCE", "Semi-Verified Record", counts["unverified"]))
+    if counts["ratio"] >= 1:
+        cells.append(("RATIO_UNCONFIRMED", "Ratio Unconfirmed", counts["ratio"]))
     cells += [("MISQUOTED_JUDGMENT", "Misquoted Judgment", counts["misquoted"]),
               ("FABRICATED_PRECEDENT", "Fabricated Precedent", counts["fabricated"])]
     chips = Table([[chip(k, label, n) for k, label, n in cells]], colWidths=[174 * mm / len(cells)] * len(cells))
@@ -287,7 +297,8 @@ def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
                 if v.get("url") else "No record found")
         rows.append([Paragraph(str(serial or i), S["toa"]), Paragraph(_t(v.get("citation")), S["toab"]),
                      Paragraph(name + court, S["toa"]),
-                     Paragraph(f'<font color="{fg.hexval()}"><b>{label}</b></font>', S["toa"]),
+                     Paragraph(f'<font color="{fg.hexval()}"><b>{label}</b></font>'
+                               + ('<br/><font color="#D97706" size="7"><b>[Typo Corrected]</b></font>' if _typo_corrected(v) else ""), S["toa"]),
                      Paragraph(link, S["toa"])])
         style.append(("BACKGROUND", (3, i), (3, i), bg))
     t = Table(rows, colWidths=[16 * mm, 31 * mm, 55 * mm, 34 * mm, 38 * mm], repeatRows=1)
@@ -299,12 +310,14 @@ ACCENT = {  # thin left rule per status: emerald verified, amber misquoted / unv
     "VERIFIED_GOOD_LAW": colors.HexColor("#10B981"),
     "EXISTENCE_CONFIRMED": colors.HexColor("#10B981"), "MISQUOTED_JUDGMENT": colors.HexColor("#F59E0B"),
     "UNVERIFIED_REFERENCE": colors.HexColor("#0EA5E9"), "FABRICATED_PRECEDENT": colors.HexColor("#E11D48"),
+    "RATIO_UNCONFIRMED": colors.HexColor("#D97706"),
 }
 ACCURACY = {  # label, text, fill (paraphrased is a neutral slate: a secondary badge, not a status colour)
     "verbatim": ("Verbatim", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
     "paraphrased": ("Paraphrased", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
     "altered": ("Altered", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "distorted": ("Distorted", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
+    "unconfirmed": ("Citation Exists \u00b7 Holding Unverified", colors.HexColor("#D97706"), colors.HexColor("#FFFBEB")),
     "reference_only": ("Reference Only", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
 }
 
@@ -324,10 +337,10 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     accent = ACCENT.get(v["verdict"], RULE)
     num = v.get("serial_no") or i
     # header: title + citation on the left; status pill with the Quotation Accuracy pill directly under it, top right
-    pills: List[List[Any]] = [[_pill(label, fg, bg, 56)]]
+    pills: List[List[Any]] = [[_pill(label + (" [Typo Corrected]" if _typo_corrected(v) else ""), fg, bg, 56)]]
     accuracy = ACCURACY.get(((v.get("evidence") or {}).get("quotation_accuracy") or ""))
     if accuracy:
-        pills.append([_pill(f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2], 56)])
+        pills.append([_pill(accuracy[0] if v["verdict"] == "RATIO_UNCONFIRMED" else f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2], 56)])
     right = Table(pills, colWidths=[56 * mm])
     right.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
@@ -355,6 +368,16 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("RIGHTPADDING", (0, 0), (-1, -1), 16),
                                ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
         body.append(t)
+    elif v["verdict"] == "RATIO_UNCONFIRMED":
+        body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["narr"]))
+        body.append(Spacer(1, 4))
+        t = Table([[Paragraph('<font color="#D97706">Ratio Unconfirmed</font>', S["cellb"])], [Paragraph(_t(RATIO_UNCONFIRMED_NOTE), S["cell"])]], colWidths=[174 * mm])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFBEB")), ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#D97706")),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                               ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        body.append(t)
+        if v.get("actual_holding"):
+            body += [Spacer(1, 4), Paragraph(f'<b>Actual Ratio Decidendi:</b> {_t(v["actual_holding"])}', S["narr"])]
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
                               "Do not cite it until you have the judgment in hand." + (f"<br/><b>Why:</b> {_t(v.get('reason'))}" if v.get("reason") else ""), S["cell"])]],
@@ -469,6 +492,15 @@ def _at(locs: List[str]) -> str:
     return " in the brief at " + " | ".join(locs) if locs else " in the brief"
 
 
+def _amber_callout(paras: List[Any]) -> Table:
+    """Amber callout: #FFFBEB fill, #D97706 border and left rule."""
+    t = Table([[paras]], colWidths=[174 * mm])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFBEB")), ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#D97706")),
+                           ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#D97706")), ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    return t
+
+
 def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
     """The reconciliation notice of an authority the brief cites under more than one citation string."""
     if not d:
@@ -485,14 +517,14 @@ def _discrepancy(d: Optional[Dict[str, Any]]) -> List[Any]:
     elif d.get("kind") == "corrected":
         court = f" ({_t(d['court'])})" if d.get("court") else ""
         where = f" at {_t(' | '.join(d['locations']))}" if d.get("locations") else ""
-        out.append(Paragraph("<b>Citation Corrected During Audit:</b>", S["cell"]))
-        out.append(Paragraph(f"&bull; Originally cited in brief as: {_t(d['original_citation'])}{where}.", S["cell"]))
-        out.append(Paragraph(f"&bull; Verified against authentic court record: {_t(d['verified_citation'])}{court}.", S["cell"]))
-        out.append(Paragraph("Please update this citation in your brief prior to court filing.", S["narr"]))
+        out += [_amber_callout([Paragraph('<font color="#D97706">Citation Corrected During Audit:</font>', S["cellb"]),
+                                Paragraph(f"&bull; Originally cited in brief as: {_t(d['original_citation'])}{where}.", S["cell"]),
+                                Paragraph(f"&bull; Verified against authentic court record: {_t(d['verified_citation'])}{court}.", S["cell"]),
+                                Paragraph("Please update this citation in your brief prior to court filing.", S["narr"])])]
     elif d.get("kind") == "name":
-        out.append(Paragraph(f"<b>Did you mean:</b> {_t(d['suggested_citation'])}?", S["cell"]))
-        out.append(Paragraph(f"The brief names this case &ldquo;{_t(d['cited_name'])}&rdquo;; the citation is right and the authority was audited "
-                             "under the court's spelling. Please correct the party names in your brief.", S["narr"]))
+        out += [_amber_callout([Paragraph(f'<font color="#D97706">Did you mean:</font> {_t(d["suggested_citation"])}?', S["cellb"]),
+                                Paragraph(f"The brief names this case &ldquo;{_t(d['cited_name'])}&rdquo;; the citation is right and the authority was audited "
+                                          "under the court's spelling. Please correct the party names in your brief.", S["narr"])])]
     elif d.get("kind") == "declined":   # a pending external typo never reaches a report (build_pdf refuses it)
         court = f" ({_t(d['court'])})" if d.get("court") else ""
         out.append(Paragraph(f"<b>Counsel kept the original citation</b> ({_t(d['cited'])}). Court records locate this case as "
@@ -505,6 +537,8 @@ LEGEND_VERDICTS = [
                           "reflects the court's holding."),
     ("Semi-Verified Record", "Standalone judgment unindexed, but the authority is cited within reported "
                              "High Court / Supreme Court decisions."),
+    ("Ratio Unconfirmed", "The citation exists in official records, but the asserted legal proposition could not be located in the "
+                          "court's holding. Pinpoint verification required (half credit)."),
     ("Misquoted Judgment", "Precedent exists, but the asserted proposition or holding directly contradicts, reverses, or "
                            "misrepresents the court's ratio."),
     ("Fabricated Precedent", "No record found across court portals, law reports, or digital registries. Indicative of LLM "
@@ -515,6 +549,7 @@ LEGEND_ACCURACY = [
     ("Paraphrased", "Legal proposition and ratio decidendi are substantively sound, phrased in counsel's own words or condensed."),
     ("Altered", "Quoted words differ from the judgment (similarity under 95%); the redline shows what was omitted or added. The verdict rests on the substance."),
     ("Distorted", "Asserted holding or quote misstates or reverses the actual legal rule laid down by the court."),
+    ("Citation Exists \u00b7 Holding Unverified", "Shown with Ratio Unconfirmed: the authority is genuine, but the asserted rule was not located in its holding."),
     ("Reference Only", "Authority was cited as a general reference without quoting an explicit proposition or excerpt."),
 ]
 _LEGEND_BORDER = colors.HexColor("#E2E8F0")
@@ -523,6 +558,8 @@ LEGEND_PILLS = {  # border, fill, text
     "Verified Good Law": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
     "Semi-Verified Record": (_H("#0284c7"), _H("#f0f9ff"), _H("#0369a1")),
     "Misquoted Judgment": (_H("#f59e0b"), _H("#fffbeb"), _H("#92400e")),
+    "Ratio Unconfirmed": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
+    "Citation Exists \u00b7 Holding Unverified": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
     "Fabricated Precedent": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
     "Verbatim": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
     "Paraphrased": (_H("#64748b"), _H("#f1f5f9"), _H("#334155")),

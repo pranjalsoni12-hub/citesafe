@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { VERDICT_STYLE, verdictMeta, verdictStyle } from "@/lib/content";
 import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
 import type { Authorities, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
+import { InfoTip } from "./InfoTip";
 import { RecheckPanel } from "./RecheckPanel";
 import { ScoreGauge } from "./ScoreGauge";
 import { VerdictCard } from "./VerdictCard";
@@ -60,6 +61,7 @@ export function VerificationResults({
     { kind: "VERIFIED_GOOD_LAW", n: counts.verified },
     ...(pending ? [{ kind: "PENDING" as const, n: pending }] : []),
     ...(counts.unverified ? [{ kind: "UNVERIFIED_REFERENCE" as const, n: counts.unverified }] : []),
+    ...(counts.ratioUnconfirmed ? [{ kind: "RATIO_UNCONFIRMED" as const, n: counts.ratioUnconfirmed }] : []),
     { kind: "MISQUOTED_JUDGMENT", n: counts.misquoted },
     { kind: "FABRICATED_PRECEDENT", n: counts.fabricated },
   ];
@@ -147,6 +149,7 @@ export function VerificationResults({
                       <p className={cn("font-serif text-2xl", style.text)}>{n}</p>
                       <p className={cn("text-[11px] font-semibold leading-tight", style.text)}>
                         {kind === "PENDING" ? "Action Required" : verdictMeta(kind).label}
+                        {kind !== "PENDING" && <InfoTip term={verdictMeta(kind).label} />}
                       </p>
                     </div>
                   );

@@ -97,6 +97,7 @@ export const METRICS = [
 export const VERDICT_META = {
   VERIFIED_GOOD_LAW: { label: "Verified Good Law", cls: "verified" },
   MISQUOTED_JUDGMENT: { label: "Misquoted Judgment", cls: "misquoted" },
+  RATIO_UNCONFIRMED: { label: "Ratio Unconfirmed", cls: "ratio" },
   UNVERIFIED_REFERENCE: { label: "Semi-Verified Record", cls: "semi" },
   FABRICATED_PRECEDENT: { label: "Fabricated Precedent", cls: "fabricated" },
   EXISTENCE_CONFIRMED: { label: "Exists on IndianKanoon", cls: "verified" },
@@ -107,6 +108,7 @@ const TONE = {
   green: { bar: "border-l-emerald-600", badge: "badge-green", text: "text-[#15803D]", bg: "bg-[#DCFCE7]" },
   amber: { bar: "border-l-amber-500", badge: "badge-amber", text: "text-[#B45309]", bg: "bg-[#FEF3C7]" },
   sky: { bar: "border-l-sky-500", badge: "badge-sky", text: "text-[#075985]", bg: "bg-[#E0F2FE]" },
+  ratio: { bar: "border-l-amber-300", badge: "badge-ratio", text: "text-[#D97706]", bg: "bg-[#FFFBEB]" },
   red: { bar: "border-l-red-600", badge: "badge-red", text: "text-[#B91C1C]", bg: "bg-[#FEE2E2]" },
 } as const;
 
@@ -114,9 +116,25 @@ export const VERDICT_STYLE = {
   VERIFIED_GOOD_LAW: TONE.green,
   EXISTENCE_CONFIRMED: TONE.green,
   MISQUOTED_JUDGMENT: TONE.amber,
+  RATIO_UNCONFIRMED: TONE.ratio,
   UNVERIFIED_REFERENCE: TONE.sky,
   FABRICATED_PRECEDENT: TONE.red,
 } as const;
+
+/** Plain-language definitions shown in the ⓘ tooltips next to every taxonomy term. */
+export const GLOSSARY: Record<string, string> = {
+  "Verified Good Law": "The judgment was found and read, and it supports the proposition counsel asserted.",
+  "Ratio Unconfirmed": "The citation exists in official records, but the asserted legal proposition could not be located in the court's holding. Check the pinpoint paragraph. Earns half credit.",
+  "Misquoted Judgment": "The judgment exists, but it holds the opposite of what the brief says, or the brief attributes to it something it never discusses.",
+  "Fabricated Precedent": "No record of this citation was found in IndianKanoon, court portals or legal digests.",
+  "Semi-Verified Record": "The authority is real, but its judgment text was not read, so the proposition was not compared.",
+  Verbatim: "The quoted words match the judgment word for word (95% or more).",
+  Paraphrased: "Counsel's own words, and the judgment supports the substance.",
+  Altered: "The quoted words differ from the judgment (under 95% similar); the redline shows exactly where.",
+  Distorted: "The quotation or holding misstates the rule the court actually laid down.",
+  "Ratio Decidendi": "The legal principle the court actually decided, the part of a judgment that binds later courts.",
+  "Quotation Accuracy": "How closely the words in the brief match the judgment: Verbatim, Paraphrased, Altered or Distorted.",
+};
 
 /** Style / label for a verdict string that may be missing or unknown (an older saved run, a half-hydrated card): never undefined. */
 export function verdictStyle(verdict?: string | null) {

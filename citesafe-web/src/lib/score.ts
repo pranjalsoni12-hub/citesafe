@@ -4,6 +4,7 @@ import type { Discrepancy, Verdict, VerdictKind } from "./types";
 const WEIGHTS: Record<VerdictKind, number> = {
   VERIFIED_GOOD_LAW: 1,
   UNVERIFIED_REFERENCE: 0.5,
+  RATIO_UNCONFIRMED: 0.5,
   MISQUOTED_JUDGMENT: 0.25,
   FABRICATED_PRECEDENT: 0,
   EXISTENCE_CONFIRMED: 1,
@@ -13,6 +14,7 @@ export const SEVERITY: Record<VerdictKind, number> = {
   FABRICATED_PRECEDENT: 0,
   MISQUOTED_JUDGMENT: 1,
   UNVERIFIED_REFERENCE: 1,
+  RATIO_UNCONFIRMED: 1,
   VERIFIED_GOOD_LAW: 2,
   EXISTENCE_CONFIRMED: 2,
 };
@@ -36,6 +38,7 @@ export function countVerdicts(verdicts: Pick<Verdict, "verdict" | "discrepancy">
     pending,
     verified: n("VERIFIED_GOOD_LAW"),
     misquoted: n("MISQUOTED_JUDGMENT"),
+    ratioUnconfirmed: n("RATIO_UNCONFIRMED"),
     unverified: n("UNVERIFIED_REFERENCE") - pending,
     fabricated: n("FABRICATED_PRECEDENT"),
   };

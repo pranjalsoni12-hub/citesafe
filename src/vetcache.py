@@ -17,7 +17,7 @@ from src.types import RawCitation, VerificationResult
 
 TTL_S = 24 * 3600
 MAX_ENTRIES = 2000
-_CACHEABLE = {"VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT"}
+_CACHEABLE = {"VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED"}
 
 _lock = threading.Lock()
 _entries: "OrderedDict[str, tuple]" = OrderedDict()  # key -> (stored_at, VerificationResult)

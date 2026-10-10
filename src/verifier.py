@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from src.diff_engine import anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
 from src.excerpts import focused_excerpt, select_excerpt
+from src.retrieval import build_context, corroborated
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
@@ -123,6 +124,7 @@ _LEAD_INS = re.compile(r"\b(see|cf|vide|refer(?:red)?|relied|reliance|placed|upo
                        r"judgment|judgement|case|decision|the|in|of|to|and|on|a|an)\b", re.I)
 MIN_PROPOSITION_WORDS = 4
 MIN_FULL_TEXT = 2_000  # shorter than this is a search snippet, not a judgment
+CHAR_THRESHOLD = 15_000   # a judgment up to this long (~2,500 words) reaches the model whole; a longer one only as its targeted window (src/retrieval.py)
 
 
 def tests_proposition(citation: RawCitation) -> bool:
@@ -251,6 +253,8 @@ class _Judgement(BaseModel):
 
 PARAPHRASE_NOTE = "Substantively accurate; minor variations from reported text."
 QUOTE_DIFFERS_NOTE = "The quoted words differ from the judgment's wording (redline below); the card rests on the substance."
+RATIO_UNCONFIRMED_NOTE = ("Citation confirmed in official records, but the asserted legal proposition could not be verified in the court's "
+                          "holding. Pinpoint verification required.")
 NOT_LOCATED_NOTE = "The judgment discusses this area, but the exact point was not located: confirm the pinpoint paragraph."
 
 _AUDITOR = """You are an impartial judicial auditor verifying whether a legal citation is tenable in law, NOT an adversarial opposing counsel trying to disqualify an argument. Legal advocates routinely synthesize case law and apply judicial maxims to their facts.
@@ -523,7 +527,7 @@ def ratio_of(citation: RawCitation, retrieval: RetrievalResult, client=None, exc
     client = client or get_client()
     if client is None:
         return ""
-    focus = focused_excerpt(retrieval["snippet"] or "", citation["claimed_holding"]) or excerpt or (retrieval["snippet"] or "")[:6000]
+    focus = excerpt or focused_excerpt(retrieval["snippet"] or "", citation["claimed_holding"]) or (retrieval["snippet"] or "")[:6000]
     prompt = _PROMPT_RATIO.format(case=citation["case_name"] or citation["raw_text"], claim=citation["claimed_holding"], text=focus)
     config = json_config(client, _Ratio)
 
@@ -559,7 +563,8 @@ def verify_citation(
             f"Retrieved page '{retrieval['canonical_title']}' does not match the cited parties.",
         )
 
-    excerpt = select_excerpt(retrieval["snippet"] or "", citation["claimed_holding"])
+    ctx = build_context(retrieval["snippet"] or "", citation["claimed_holding"], threshold=CHAR_THRESHOLD)
+    excerpt = ctx.text or select_excerpt(retrieval["snippet"] or "", citation["claimed_holding"])
 
     def result(status, confidence, notes, quote=None, holding=None, accuracy=None, ground=None) -> VerificationResult:
         ground = ground or {}
@@ -607,7 +612,8 @@ def verify_citation(
                               accuracy="verbatim", ground=_grounding(checks))
         else:  # only a search snippet: absence proves nothing, ask the model about all of the quoted words
             missing = spans
-        excerpt = (focused_excerpt(retrieval["snippet"] or "", " ".join(missing))
+        qctx = build_context(retrieval["snippet"] or "", citation["claimed_holding"], missing, threshold=CHAR_THRESHOLD)
+        excerpt = (qctx.text or focused_excerpt(retrieval["snippet"] or "", " ".join(missing))
                    or select_excerpt(retrieval["snippet"] or "", " ".join(missing)) or excerpt)
     if not spans:   # no quotation marks: the asserted proposition itself is the target text
         target = proposition_target(citation)
@@ -626,6 +632,10 @@ def verify_citation(
     if misquoted:   # a direct inversion or a false attribution, with evidence the pipeline checked itself
         ground = _grounding(checks) if checks else (_passage_ground(j.contradicting_quote or j.supporting_quote, full_text, court) if full_ok else {})
         return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.contradicting_quote or j.supporting_quote, j.actual_holding, "distorted", ground=ground)
+    said_not_addressed = (j.finding or "").strip().lower() == "not_addressed"   # the model's own finding; a rejected accusation or a missing finding is not it
+    if said_not_addressed and finding == "not_addressed" and not checks \
+            and not corroborated(full_text, citation["claimed_holding"], CHAR_THRESHOLD):   # the authority is real, the asserted rule was not located in it: half credit, never green
+        return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, j.actual_holding, "unconfirmed")
     if not missing:   # a proposition: in the advocate's own words, rooted in the judgment
         ground = {}
         if full_ok:   # the judgment's own passage, shown beside the summary; never a redline

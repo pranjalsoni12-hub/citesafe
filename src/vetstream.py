@@ -21,7 +21,7 @@ UNRESOLVED_REASONS = {"lookup": "IndianKanoon lookup failed", "llm": "AI verific
                       "error": "Unexpected error",
                       "not_confirmed": "Could not confirm: check this citation"}
 
-_CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMENT_FULL_TEXT,
+_CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMENT_FULL_TEXT, "RATIO_UNCONFIRMED": JUDGMENT_FULL_TEXT,
           "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
 Emit = Callable[[Dict], Awaitable[None]]

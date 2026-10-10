@@ -4,6 +4,7 @@ CitationStatus = Literal[
     "VERIFIED_GOOD_LAW",
     "MISQUOTED_JUDGMENT",
     "FABRICATED_PRECEDENT",
+    "RATIO_UNCONFIRMED",      # the authority exists but the asserted proposition could not be located in its holding (50% credit)
     "UNVERIFIED_REFERENCE",   # shown as "Semi-Verified Record": real, but its text was not read (court order cites it, official record or web page)
 ]
 

@@ -1,17 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronDown, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
 import type { Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import { InfoTip } from "./InfoTip";
 import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
+
+const RATIO_UNCONFIRMED_NOTICE =
+  "Citation confirmed in official records, but the asserted legal proposition could not be verified in the court's holding. Pinpoint verification required.";
 
 const ICON = {
   VERIFIED_GOOD_LAW: Check,
   MISQUOTED_JUDGMENT: TriangleAlert,
+  RATIO_UNCONFIRMED: CircleHelp,
   FABRICATED_PRECEDENT: OctagonAlert,
   EXISTENCE_CONFIRMED: Check,
   UNVERIFIED_REFERENCE: TriangleAlert,
@@ -136,6 +141,7 @@ export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKin
       )}
     >
       <Icon size={13} strokeWidth={3} aria-hidden /> {verdictMeta(verdict).label}
+      <InfoTip term={verdictMeta(verdict).label} className="!ml-0.5" />
     </span>
   );
 }
@@ -145,16 +151,28 @@ const ACCURACY = {
   paraphrased: { label: "Paraphrased", cls: "border-slate-300 bg-slate-100 text-slate-700" },
   altered: { label: "Altered", cls: "badge-amber" },
   distorted: { label: "Distorted", cls: "badge-amber" },
+  unconfirmed: { label: "Citation Exists · Holding Unverified", cls: "badge-ratio", tip: "Ratio Unconfirmed" },
   reference_only: { label: "Reference Only", cls: "border-slate-300 bg-slate-100 text-slate-700" },
 } as const;
 
 /** Secondary badge under the status: how faithfully quoted text matches the judgment. Nothing when nothing was quoted. */
 export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
-  const a = accuracy && accuracy in ACCURACY ? ACCURACY[accuracy as keyof typeof ACCURACY] : null;
+  const a = accuracy && accuracy in ACCURACY ? (ACCURACY[accuracy as keyof typeof ACCURACY] as { label: string; cls: string; tip?: string }) : null;
   if (!a) return null;
   return (
     <span className={cn("inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium", a.cls)}>
-      Quotation Accuracy: {a.label}
+      {accuracy === "unconfirmed" ? (
+        <>
+          {a.label}
+          <InfoTip term={a.tip ?? a.label} className="!ml-0.5 !h-3.5 !w-3.5 !text-[11px]" />
+        </>
+      ) : (
+        <>
+          Quotation Accuracy
+          <InfoTip term="Quotation Accuracy" className="!ml-0.5 !h-3.5 !w-3.5 !text-[11px]" />: {a.label}
+          <InfoTip term={a.label} className="!ml-0.5 !h-3.5 !w-3.5 !text-[11px]" />
+        </>
+      )}
     </span>
   );
 }
@@ -483,7 +501,10 @@ export function VerdictCard({
             <p className="mt-2 text-sm italic leading-relaxed">“{v.claim}”</p>
           </div>
           <div className="border-t border-stone-200 bg-white p-5 sm:border-l sm:border-t-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Actual Ratio Decidendi</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              Actual Ratio Decidendi
+              <InfoTip term="Ratio Decidendi" />
+            </p>
             <p className="mt-2 text-sm leading-relaxed">{v.actual_holding || v.reason}</p>
             {v.url && <SourceLink url={v.url} />}
           </div>
@@ -496,7 +517,27 @@ export function VerdictCard({
         </p>
       )}
 
-      {v.verdict !== "FABRICATED_PRECEDENT" && !pending && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && (
+      {v.verdict === "RATIO_UNCONFIRMED" && (
+        <div className="mt-2 space-y-2">
+          <p className="text-sm">
+            <span className="font-medium">Claimed in brief:</span> {v.claim}
+          </p>
+          <div
+            className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]"
+            data-testid="ratio-unconfirmed-notice"
+          >
+            {RATIO_UNCONFIRMED_NOTICE}
+          </div>
+          {v.actual_holding && (
+            <p className="text-sm">
+              <span className="font-medium">Actual Ratio Decidendi<InfoTip term="Ratio Decidendi" />:</span> {v.actual_holding}
+            </p>
+          )}
+          {v.url && <SourceLink url={v.url} />}
+        </div>
+      )}
+
+      {v.verdict !== "FABRICATED_PRECEDENT" && v.verdict !== "RATIO_UNCONFIRMED" && !pending && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && (
         <Reason
           text={v.reason}
           label={
@@ -539,6 +580,8 @@ export function VerdictCard({
           prompt={
             v.discrepancy?.kind === "declined"
               ? "You kept the original citation. If it was a typo, correct the case name or citation and verify again."
+              : v.verdict === "RATIO_UNCONFIRMED"
+              ? "If the claim is misstated, correct it and verify again; otherwise confirm the pinpoint paragraph in the judgment before relying on it."
               : v.verdict === "FABRICATED_PRECEDENT"
               ? "Nothing matched. If the case name or citation has a typo, correct it and verify again."
               : v.verdict === "UNVERIFIED_REFERENCE"

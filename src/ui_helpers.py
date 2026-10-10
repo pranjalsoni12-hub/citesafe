@@ -28,6 +28,10 @@ STATUS_META: Dict[str, dict] = {
 
 # Statuses of the web product only (the legacy Streamlit app keeps exactly the three above).
 EXTRA_STATUS_META: Dict[str, dict] = {
+    "RATIO_UNCONFIRMED": {"label": "Ratio Unconfirmed", "cls": "orange", "rank": 1,
+                          "bg": TOKENS["misquoted_bg"], "border": TOKENS["misquoted_bar"], "fg": TOKENS["misquoted_fg"],
+                          "meaning": "The citation exists, but the asserted legal proposition could not be located in the court's holding.",
+                          "explain": "Citation confirmed in official records, but the asserted legal proposition could not be verified in the court's holding. Pinpoint verification required."},
     "UNVERIFIED_REFERENCE": {"label": "Semi-Verified Record", "cls": "slate", "rank": 1,
                              "bg": TOKENS["misquoted_bg"], "border": TOKENS["misquoted_bar"], "fg": TOKENS["misquoted_fg"],
                              "meaning": "The authority is real, but the judgment text was not read: cited by a court order, or found on an official or web source.",

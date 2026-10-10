@@ -1,6 +1,7 @@
 export type VerdictKind =
   | "VERIFIED_GOOD_LAW"
   | "MISQUOTED_JUDGMENT"
+  | "RATIO_UNCONFIRMED"
   | "UNVERIFIED_REFERENCE"
   | "FABRICATED_PRECEDENT"
   | "EXISTENCE_CONFIRMED";
@@ -104,7 +105,7 @@ export interface Verdict {
   /** Semi-Verified only: other recognised legal sources that carry the case. */
   sources?: ExternalSource[];
   /** Why this status was given: what kind of evidence, and which forums were compared. */
-  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "distorted" | "reference_only" | null; corroboration?: Corroboration | null };
+  evidence?: { class: string; match_basis: string | null; cited_forum: string | null; found_forum: string | null; source: string | null; from_cache?: boolean; quotation_accuracy?: "verbatim" | "paraphrased" | "altered" | "distorted" | "unconfirmed" | "reference_only" | null; corroboration?: Corroboration | null };
   verdict: VerdictKind;
   citation: string;
   case_name: string;
@@ -213,6 +214,7 @@ export interface RunSummary {
   pending?: number;
   good: number;
   unverified?: number;
+  ratio_unconfirmed?: number;
   misquoted: number;
   fabricated: number;
 }
