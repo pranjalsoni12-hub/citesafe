@@ -246,3 +246,61 @@ def test_other_paths_never_claim_a_correction(env):
     assert not lalita["data"].get("discrepancy") and not lalita["data"].get("original_citation")
     kept = c.post("/api/vet-citation", headers=h, json={**ACCEPT, "reporter": "(1985) 1 SCC 248", "run_id": rid, "strict_original": True}).json()
     assert kept["data"]["discrepancy"]["kind"] == "declined" and not kept["data"].get("original_citation")
+
+
+# ---------- end to end: a run produced by the real pipeline, then Accept exactly as the web sends it, then Export ----------
+
+def test_accepting_a_live_typo_suggestion_unlocks_the_pdf(env):
+    from tests.test_api import stream
+    c, state = env
+    text = ("Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996\n\nEquivalent citations: 1997IAD(DELHI)190, 65(1997)DLT166\n\nJUDGMENT\n"
+            + "The suit is for a declaration. " * 120)
+    hit = {"href": "https://indiankanoon.org/doc/1073965/", "title": "Classic Motors Ltd. vs Maruti Udyog Ltd. on 13 December, 1996", "body": "",
+           "docsource": "Delhi High Court"}
+    state["search_fn"] = lambda q: [hit] if ("DLT 166" in q and "56 (1997)" not in q and "Clasic" not in q and "Moters" not in q) or "Maruti" in q and "Moters" not in q else []
+    state["doc_fn"] = lambda u: text
+    h = login(c, ALICE)
+    ev, _ = stream(c, h, "The four-factor test applies to economic duress. Clasic Moters Ltd. v. Maruti Udyog Ltd., 56 (1997) DLT 166.")
+    done = next(e for e in ev if e["type"] == "completed")
+    card = next(e["data"] for e in ev if e["type"] == "citation_resolved")
+    assert card["discrepancy"]["kind"] == "external" and done.get("pending") == 1
+    rid = ev[0]["run_id"]
+    assert c.get(f"/api/runs/{rid}/pdf", headers=h).status_code == 409
+    d = card["discrepancy"]
+    r = c.post("/api/vet-citation", headers=h, json={"case_name": d["suggested_case_name"], "reporter": d["court_records"], "claim": card["claim"],
+                                                     "fresh": True, "run_id": rid, "citation_id": card["id"], "strict_original": False}).json()
+    assert r["status"] == "resolved" and r["data"]["discrepancy"]["kind"] == "corrected" and r["summary"]["pending"] == 0
+    stored = c.get(f"/api/history/{rid}", headers=h).json()
+    assert not [v for v in stored["verdicts"] if v["verdict"] == "UNVERIFIED_REFERENCE" and (v.get("discrepancy") or {}).get("kind") == "external"], stored["verdicts"]
+    assert c.get(f"/api/runs/{rid}/pdf", headers=h).status_code == 200
+
+
+def test_two_overlapping_decisions_on_one_run_both_survive(env):
+    """Each decision is slow (live lookups). One that finishes while another is still verifying must not be undone by it: the stored run is
+    re-read right before a decision is applied, never taken from a snapshot made when the request started."""
+    c, state = env
+    h = login(c, ALICE)
+    verdicts = [_pending("c1"), {**_pending("c3"), "serial_no": 3}, _good("c2")]
+    summary = runs.summarize(verdicts)
+    base = {"authorities": {"authorities": []}, "hierarchy": "flat", "notes": [], "analysis": None, "mode": "full"}
+    path = state["db_path"]
+    rid = userdb.create_run(ALICE, "brief", "t", 3, 1, "general", path, base)
+    userdb.save_state(rid, ALICE, {"verdicts": verdicts, "unresolved": [], "summary": summary, **base}, status="completed", score=None, counts=summary, db_path=path)
+    inner, fired = state["search_fn"], []
+
+    def racing(q):
+        if not fired:   # while c1 is being verified, a second decision (c3) completes and is stored
+            fired.append(1)
+            run = userdb.get_run(rid, ALICE, path)
+            resolved = {**_good("c3"), "serial_no": 3}
+            new = runs.apply_recheck(run, "c3", resolved)
+            userdb.save_state(rid, ALICE, new, score=new["summary"]["score"], counts=new["summary"], db_path=path)
+        return inner(q)
+
+    state["search_fn"] = racing
+    r = c.post("/api/vet-citation", headers=h, json={"case_name": "Maneka Gandhi v. Union of India", "reporter": "(1978) 1 SCC 248",
+                                                     "claim": "Liberty includes travel.", "run_id": rid, "citation_id": "c1"}).json()
+    assert r["status"] == "resolved" and fired
+    stored = c.get(f"/api/history/{rid}", headers=h).json()
+    assert runs.pending_count(stored) == 0 and r["summary"]["pending"] == 0
+    assert c.get(f"/api/runs/{rid}/pdf", headers=h).status_code == 200

@@ -492,6 +492,14 @@ export function VerificationConsole() {
     try {
       await downloadReport(tok, runId);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        // The server still holds a card awaiting a decision: show the server's truth (the card to act on), not a stale screen.
+        try {
+          applyRun(await getRun(tok, runId));
+        } catch {
+          /* the message below is still right */
+        }
+      }
       fail(e, "Could not create the PDF.");
     } finally {
       setExporting(false);

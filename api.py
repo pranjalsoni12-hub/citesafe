@@ -6,6 +6,7 @@ Sign-in is mandatory for everything that spends quota: Google ID token -> /api/a
 import json
 import os
 import re
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Literal, Optional
 
@@ -316,6 +317,14 @@ async def vet(request: Request, user: User = Depends(current_user), deps: dict =
                        unresolved=[u["name"] for u in run["unresolved"]])
 
 
+_RUN_LOCKS: Dict[str, asyncio.Lock] = {}
+
+
+def _run_lock(run_id: Optional[str]) -> asyncio.Lock:
+    """One lock per run for the read-modify-write of a human decision (the lookups themselves stay concurrent)."""
+    return _RUN_LOCKS.setdefault(run_id or "", asyncio.Lock())
+
+
 @app.post("/api/vet-citation")
 async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
     """Human in the loop: re-verify ONE citation after the advocate corrected its name, citation or claim.
@@ -390,10 +399,14 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
             verdict["brief_location"] = old["brief_location"]
             verdict["brief_locations"] = old.get("brief_locations") or [old["brief_location"]]
-        state = runs.apply_recheck(run, cid, verdict)
-        summary = state["summary"]
-        await run_in_threadpool(lambda: userdb.save_state(body.run_id, user.email, state, score=summary["score"],
-                                                          counts=summary, db_path=db_path))
+        async with _run_lock(body.run_id):
+            # Verifying is slow and other decisions on this run may finish meanwhile: apply onto the run AS STORED NOW (never the snapshot
+            # taken when this request began, which would silently undo them), and save before the next decision reads it.
+            fresh_run = await run_in_threadpool(userdb.get_run, body.run_id, user.email, db_path) or run
+            state = runs.apply_recheck(fresh_run, cid, verdict)
+            summary = state["summary"]
+            await run_in_threadpool(lambda: userdb.save_state(body.run_id, user.email, state, score=summary["score"],
+                                                              counts=summary, db_path=db_path))
     left = None if user.is_admin else await run_in_threadpool(userdb.units_available, user.email, db_path)
     return {"status": "resolved", "data": verdict, "summary": summary, "units_left": left}
 
