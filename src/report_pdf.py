@@ -393,7 +393,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         body.append(t)
         near, where = v.get("judgment_holding_snippet"), _anchor_text(v.get("source_anchor"))
-        if near:
+        if near and not any(c.get("operative_ratio_excerpt") == near for c in v.get("case_assist") or []):   # a pinpoint card prints it once
             body += [Spacer(1, 4), Paragraph(f"<b>Closest passage in the judgment</b>{(' | ' + _t(where)) if where else ''}", S["cell"]),
                      Paragraph(_t(near), S["narr"]),
                      Paragraph("This passage does not state or apply the rule counsel asserted. Check the pinpoint paragraph before relying on the point.", S["small"])]
@@ -511,18 +511,43 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
     return []
 
 
+def _target_line(t: Dict[str, Any]) -> str:
+    return " | ".join(x for x in (t.get("case_name"), t.get("reporter"), t.get("court"), t.get("bench_strength"),
+                                  f"para {t['pinpoint_paragraph']}" if t.get("pinpoint_paragraph") else "") if x)
+
+
+def _draft_box(text: str) -> Table:
+    t = Table([[Paragraph("<b>Ready to insert</b>", S["cell"])], [Paragraph(_t(text), S["narr"])]], colWidths=[174 * mm])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFFFF")), ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#D97706")),
+                           ("LINEBELOW", (0, 0), (-1, 0), 0.3, RULE), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                           ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+    return t
+
+
 def _case_assist(v: Dict) -> List:
-    """Case Assist suggestions under the amber callout: framing, the authority with its pinpoint, the verbatim excerpt and the disclaimer."""
+    """The whole Case Assist card under the callout: badge, framing, advocate-style formulation, the authority and its pinpoint, the verbatim
+    excerpt, the ready-to-insert draft box, the disclaimer and the alternate authority. Each card stays on one page when it fits."""
     out: List = []
     for c in v.get("case_assist") or []:
         t = c.get("target_citation") or {}
-        label = "Right case, wrong pinpoint" if c.get("type") == "SCENARIO_A_PINPOINT" else "Suggested replacement authority"
-        head = " | ".join(x for x in (t.get("case_name"), t.get("reporter"), t.get("court"), t.get("bench_strength"),
-                                      f"para {t['pinpoint_paragraph']}" if t.get("pinpoint_paragraph") else "") if x)
-        out += [Spacer(1, 4), Paragraph(f"<b>Case Assist: {label}</b>", S["cell"]), Paragraph(_t(c.get("framing_reason")), S["small"]),
-                Paragraph(_t(head), S["narr"]), Paragraph(f'"{_t(c.get("operative_ratio_excerpt"))}"', S["narr"])]
+        label = "Closest operative passage" if c.get("type") == "SCENARIO_A_PINPOINT" else "Suggested replacement authority"
+        card: List = [Spacer(1, 6), Paragraph(f"<b>Case Assist: {label}</b>", S["cell"])]
+        if c.get("framing_reason"):
+            card.append(Paragraph(_t(c["framing_reason"]), S["small"]))
+        if c.get("advocate_style_formulation"):
+            card += [Spacer(1, 2), Paragraph(f"<b>Advocate-style formulation:</b> {_t(c['advocate_style_formulation'])}", S["narr"])]
+        card += [Paragraph(_t(_target_line(t)), S["cell"]), Paragraph(f'"{_t(c.get("operative_ratio_excerpt"))}"', S["narr"]), Spacer(1, 3)]
+        if c.get("ready_to_insert_draft_text"):
+            card.append(_draft_box(c["ready_to_insert_draft_text"]))
         if c.get("disclaimer"):
-            out.append(Paragraph(_t(c["disclaimer"]), S["small"]))
+            card.append(Paragraph(_t(c["disclaimer"]), S["small"]))
+        for a in c.get("alternates") or []:
+            card += [Spacer(1, 4), Paragraph("<b>Another authority</b>", S["cell"]),
+                     Paragraph(_t(_target_line(a.get("target_citation") or {})), S["cell"]),
+                     Paragraph(f'"{_t(a.get("operative_ratio_excerpt"))}"', S["narr"])]
+            if a.get("ready_to_insert_draft_text"):
+                card += [Spacer(1, 2), _draft_box(a["ready_to_insert_draft_text"])]
+        out.append(KeepTogether(card))
     return out
 
 
