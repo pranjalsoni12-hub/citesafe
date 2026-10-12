@@ -70,3 +70,12 @@ def test_a_verdict_without_cards_prints_nothing_extra():
     run = _run(_card())
     run["verdicts"][0]["case_assist"] = []
     assert "Ready to insert" not in _text(run) and t
+
+
+def test_hygiene_notes_page_lists_findings_and_is_absent_when_there_are_none():
+    run = _run(_card())
+    run["hygiene"] = [{"kind": "placeholder", "severity": "high", "text": "[insert date]", "location": "Para 3, Line 2", "suggestion": "Fill in or delete this placeholder before filing."},
+                      {"kind": "statute_format", "severity": "low", "text": "Sec. 34", "location": None, "suggestion": 'Write "Section 34".'}]
+    t = " ".join(_text(run).split())
+    assert "Hygiene notes" in t and "[insert date]" in t and "Para 3, Line 2" in t and 'Write "Section 34".' in t and "never changed" in t
+    assert "Hygiene notes" not in _text(_run(_card()))

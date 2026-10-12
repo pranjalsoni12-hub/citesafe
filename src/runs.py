@@ -5,7 +5,7 @@ import asyncio
 import re
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
-from src import db, doctype, memory, userdb
+from src import hygiene, db, doctype, memory, userdb
 from src.auth import User
 from src.analysis import HITL_MESSAGE, build_analysis
 from src.compilation import merge_with_brief, parse_compilation
@@ -177,6 +177,10 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             await asyncio.to_thread(userdb.refund_units, user.email, charged, db_path)
             charged = 0
         state["summary"] = summary
+        try:   # read-only brief hygiene (no model, no charge); never allowed to fail the audit
+            state["hygiene"] = await asyncio.to_thread(hygiene.scan, (brief.text if brief is not None else text))
+        except Exception:
+            state["hygiene"] = []
         found = {v["id"] for v in state["verdicts"] if v["verdict"] != "FABRICATED_PRECEDENT"}
         state["analysis"] = build_analysis(parsed, category, {c["id"]: ("exists" if c["id"] in found else "suspect")
                                                                for c in citations})
@@ -185,7 +189,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
         await channel.emit({"type": "completed", "run_id": run_id, "score": summary["score"], "total": n,
                             "good_law": summary["good"], "misquoted": summary["misquoted"],
                             "fabricated": summary["fabricated"], "mode": mode, "pending": summary.get("pending", 0),
-                            "confirmed": summary.get("confirmed"),
+                            "confirmed": summary.get("confirmed"), "hygiene": state.get("hygiene") or [],
                             "unresolved": [u["name"] for u in state["unresolved"]]})
         # memory last, and only after the user already has their results
         final = await asyncio.to_thread(userdb.get_run, run_id, user.email, db_path)
@@ -213,7 +217,7 @@ async def _abort(run_id: Optional[str], user: User, charged: int, db_path, statu
             run = await asyncio.to_thread(userdb.get_run, run_id, user.email, db_path)
             if run:
                 state = {k: run.get(k) for k in ("verdicts", "unresolved", "summary", "authorities", "hierarchy", "notes",
-                                                 "analysis", "mode")}
+                                                 "analysis", "mode", "hygiene")}
                 await asyncio.to_thread(userdb.save_state, run_id, user.email, state, status=status, db_path=db_path)
     except Exception:
         pass
@@ -238,4 +242,4 @@ def apply_recheck(run: Dict[str, Any], citation_id: str, verdict: Optional[Dict[
     verdicts.sort(key=lambda v: order.get(v["id"], 10_000))
     return {"verdicts": verdicts, "unresolved": unresolved, "summary": summarize(verdicts, run.get("mode") or "full"),
             "authorities": run.get("authorities"), "hierarchy": run.get("hierarchy"), "notes": run.get("notes") or [],
-            "analysis": run.get("analysis"), "mode": run.get("mode") or "full"}
+            "analysis": run.get("analysis"), "mode": run.get("mode") or "full", "hygiene": run.get("hygiene") or []}

@@ -684,6 +684,23 @@ def _legend_table(head: str, rows: List[Any]) -> Table:
     return t
 
 
+_KIND_LABEL = {"ai_artifact": "Drafting-tool leftover", "placeholder": "Placeholder", "nomenclature": "Nomenclature", "statute_format": "Statutory format"}
+
+
+def _hygiene_notes(findings: Optional[List[Dict[str, Any]]]) -> List[Any]:
+    """The read-only hygiene findings about the brief (nothing when there are none)."""
+    rows = [f for f in findings or [] if isinstance(f, dict) and f.get("text")]
+    if not rows:
+        return []
+    out: List[Any] = [Spacer(1, 8), Paragraph("Hygiene notes", S["h2"]),
+                      Paragraph("Suggestions about the brief itself. Your brief is never changed by CiteSafe.", S["small"]), Spacer(1, 3)]
+    for f in rows:
+        where = f" | {_t(f['location'])}" if f.get("location") else ""
+        out.append(KeepTogether([Paragraph(f"<b>{_t(_KIND_LABEL.get(f.get('kind'), 'Note'))}</b>{where}", S["cell"]),
+                                 Paragraph(_t(f["text"]), S["narr"]), Paragraph(_t(f.get("suggestion")), S["small"]), Spacer(1, 3)]))
+    return out
+
+
 def _legend() -> KeepTogether:
     """The auditing taxonomy: what every status and every quotation-accuracy marker means. Never split across pages."""
     return KeepTogether([Paragraph("Auditing Taxonomy &amp; Legend", S["h2"]),
@@ -733,6 +750,7 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
             story.append(KeepTogether(lines + [Spacer(1, 6)]))
     story += [Paragraph("Verification Details", S["h2"])]
     story += [_detail(i, v, by_serial.get(v.get("serial_no"))) for i, v in enumerate(verdicts, 1)]
+    story += _hygiene_notes(run.get("hygiene"))
     att = Table([[[Paragraph(_t(AUDIT_NOTE_EXISTENCE if run.get("mode") == "existence_only" else AUDIT_NOTE), S["body"]),
                    Spacer(1, 4),
                    Paragraph(f"Report generated {when:%d %B %Y, %H:%M} UTC. Run reference: {_t(run.get('run_id'))}",

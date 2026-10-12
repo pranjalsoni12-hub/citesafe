@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import type {
   Authorities,
   DocumentAnalysis,
+  HygieneFinding,
   RecheckValues,
   Run,
   RunMode,
@@ -88,6 +89,7 @@ export function VerificationConsole() {
   const [unresolved, setUnresolved] = useState<UnresolvedCitation[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [authorities, setAuthorities] = useState<Authorities | null>(null);
+  const [hygiene, setHygiene] = useState<HygieneFinding[]>([]);
   const [runMode, setRunMode] = useState<RunMode>("full");
   const [hitl, setHitl] = useState<Hitl | null>(null);
   const [briefFile, setBriefFile] = useState<File | null>(null);
@@ -169,6 +171,7 @@ export function VerificationConsole() {
       setVerdicts([]);
       setUnresolved([]);
       setAuthorities(null);
+      setHygiene([]);
       setFinished(false);
       setRunId(null);
       runIdRef.current = null;
@@ -193,6 +196,7 @@ export function VerificationConsole() {
       setVerdicts([]);
       setUnresolved([]);
       setAuthorities(null);
+      setHygiene([]);
       setFinished(false);
       setProgress(null);
       setRunId(null);
@@ -229,6 +233,7 @@ export function VerificationConsole() {
     setVerdicts(run.verdicts ?? []);
     setUnresolved(run.unresolved ?? []);
     setAuthorities(run.authorities ?? null);
+    setHygiene(run.hygiene ?? []);
     setRunMode(run.mode ?? "full");
     setFinished(run.status !== "running");
     const done = (run.verdicts?.length ?? 0) + (run.unresolved?.length ?? 0);
@@ -379,6 +384,7 @@ export function VerificationConsole() {
     setVerdicts([]);
     setUnresolved([]);
     setAuthorities(null);
+    setHygiene([]);
     setHitl(null);
     setRunMode(opts.mode ?? "full");
     setRunId(null);
@@ -418,6 +424,7 @@ export function VerificationConsole() {
         }
         case "completed":
           completed = true;
+          setHygiene(e.hygiene ?? []);
           setFinished(true);
           void refreshUser();
           break;
@@ -747,6 +754,7 @@ export function VerificationConsole() {
           onExport={finished && runId ? exportPdf : undefined}
           exporting={exporting}
           authorities={authorities}
+          hygiene={hygiene}
           mode={runMode}
         />
       ) : null}
@@ -770,6 +778,7 @@ export function VerificationConsole() {
             setVerdicts([]);
             setUnresolved([]);
             setAuthorities(null);
+            setHygiene([]);
             setFinished(false);
             saveCache(null);
             setView("start");

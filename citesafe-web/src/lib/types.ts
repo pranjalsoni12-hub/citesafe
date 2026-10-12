@@ -146,6 +146,15 @@ export interface RecommendationCard {
   alternates?: { target_citation: TargetCitation; operative_ratio_excerpt: string; ready_to_insert_draft_text: string }[];
 }
 
+/** One read-only finding of the document hygiene pass (src/hygiene.py). */
+export interface HygieneFinding {
+  kind: "ai_artifact" | "placeholder" | "nomenclature" | "statute_format";
+  severity: "high" | "medium" | "low";
+  text: string;
+  location: string | null;
+  suggestion: string;
+}
+
 export interface Verdict {
   id: string;
   /** Case Assist suggestions for a proposition the judgment does not carry. */
@@ -268,6 +277,7 @@ export type VerifyEvent =
       unresolved: string[];
       mode?: RunMode;
       confirmed?: number | null;
+      hygiene?: HygieneFinding[];
     }
   | { type: "quota_exceeded"; needed: number; available: number; citations: number }
   | { type: "error"; status: number; message: string };
@@ -318,6 +328,7 @@ export interface Run {
   authorities?: Authorities | null;
   hierarchy?: "toa" | "flat" | null;
   notes?: string[];
+  hygiene?: HygieneFinding[];
 }
 
 export interface User {

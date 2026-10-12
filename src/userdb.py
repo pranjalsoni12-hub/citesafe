@@ -136,6 +136,7 @@ def upgrade_legacy(state: Optional[dict]) -> Optional[dict]:
     if not state:
         return state
     from src.taxonomy import attach
+    state.setdefault("hygiene", [])   # saved before the hygiene pass existed
     moved = 0
     for key in ("verdicts",):
         for v in state.get(key) or []:

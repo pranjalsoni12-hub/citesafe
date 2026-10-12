@@ -5,7 +5,8 @@ import { FileDown, LoaderCircle, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { AMBER_TONE, VERDICT_STYLE, verdictMeta, verdictStyle } from "@/lib/content";
 import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
-import type { Authorities, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
+import { HygienePanel } from "./HygienePanel";
+import type { Authorities, HygieneFinding, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { RecheckPanel } from "./RecheckPanel";
 import { ScoreGauge } from "./ScoreGauge";
@@ -37,6 +38,7 @@ export function VerificationResults({
   onExport,
   exporting = false,
   authorities = null,
+  hygiene = [],
   mode = "full",
 }: {
   verdicts: Verdict[];
@@ -51,6 +53,8 @@ export function VerificationResults({
   exporting?: boolean;
   /** Parsed structure of the brief: supplies the citations found inside each primary authority. */
   authorities?: Authorities | null;
+  /** Read-only hygiene findings about the brief itself. */
+  hygiene?: HygieneFinding[];
   /** "existence_only": the authorities were only checked for existence (no brief), so there is no score. */
   mode?: RunMode;
 }) {
@@ -206,6 +210,8 @@ export function VerificationResults({
           </div>
         </>
       )}
+
+      {finished && <HygienePanel findings={hygiene} />}
     </section>
   );
 }
