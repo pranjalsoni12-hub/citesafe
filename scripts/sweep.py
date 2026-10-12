@@ -15,8 +15,11 @@ sys.path.insert(0, str(ROOT))
 
 from src import config, db  # noqa: E402
 from src.extractor import extract_citations  # noqa: E402
+from src import retriever  # noqa: E402
+from src.commentary import add_commentary  # noqa: E402
 from src.graph import Deps, vet_entity  # noqa: E402
-from src.llm import get_client  # noqa: E402
+from src.llm import get_client
+from src.vetstream import verdict_dict  # noqa: E402
 
 config.load_dotenv()
 
@@ -77,6 +80,12 @@ def run(text, claim, typo=False):
     kind, v, _ = vet_entity(c, [c["reporter"]], deps, fresh=bool(claim))   # the path real runs take (typo recovery included)
     if kind == "verdict" and (v.get("source") == "CACHE" or (v.get("evidence") or {}).get("from_cache")):
         CACHED.append(text)
+    card = None
+    if kind == "verdict":   # the card as the app builds it, with its commentary links (one real Serper search per non-fabricated case)
+        card = verdict_dict(c, v)
+        if retriever.web_search_configured() and card["verdict"] != "FABRICATED_PRECEDENT":
+            add_commentary(card, retriever.web_search)
+        v = {**v, "_card": card}
     return (v if kind == "verdict" else None), (v["status"] if kind == "verdict" else f"UNRESOLVED:{v}"), time.time() - t
 
 
@@ -86,7 +95,8 @@ def main() -> int:
     for text, claim in REAL:
         v, status, secs = run(text, claim)
         flag = (v or {}).get("discrepancy") or {}
-        print(f"real  {status:<22} {text} ({secs:.0f}s){'  [banner: ' + flag['kind'] + ']' if flag else ''}", flush=True)
+        links = (((v or {}).get("_card") or {}).get("analysis") or {}).get("external_resources", {}).get("commentary_and_analysis", [])
+        print(f"real  {status:<22} {text} ({secs:.0f}s)  [links: {len(links)}]{'  [banner: ' + flag['kind'] + ']' if flag else ''}", flush=True)
         if status != "VERIFIED_GOOD_LAW":
             bad_real.append(text)
         if flag.get("kind") in ("name", "external"):

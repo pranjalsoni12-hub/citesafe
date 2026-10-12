@@ -82,11 +82,14 @@ def relevant(result: Dict, case_name: str, variants: List[str], year: Optional[i
     body = result.get("body") or result.get("snippet") or ""
     blob = f"{title} {body}"
     nb = _norm(blob)
-    cited = any(_norm(v) and _norm(v) in nb for v in variants)
+    # the citation as cited, YEAR INCLUDED, in any spacing or dotting: '(2009) 3 SCC 49' is not supported by a page that prints the real case's '(2015) 3 SCC 49'
+    cited = any(_norm(v) and _norm(v) in nb for v in variants) or any(_citation_regex(v).search(blob) for v in variants)
     if case_name:
         if not title_matches(case_name, title) and not title_matches(case_name, blob[:400]):
             return False
-        return cited or bool(year and str(year) in blob)
+        # A brief that gives a structured citation (volume + reporter + page, or a neutral / vendor citation) is only supported by a page that
+        # prints that citation: the year alone proves nothing (a real case's page mentions many years). Without a checkable citation the year may still do.
+        return cited if variants else bool(year and str(year) in blob)
     return cited  # a naked citation must appear literally
 
 
