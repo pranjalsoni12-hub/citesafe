@@ -104,7 +104,7 @@ def test_legend_pills_use_the_specified_colours():
     assert [c.hexval() for c in LEGEND_PILLS["Verified Good Law"]] == ["0x10b981", "0xecfdf5", "0x065f46"]
     assert [c.hexval() for c in LEGEND_PILLS["Fabricated Precedent"]] == ["0xf43f5e", "0xfff1f2", "0x9f1239"]
     assert [c.hexval() for c in LEGEND_PILLS["Semi-Verified Record"]] == ["0x0284c7", "0xf0f9ff", "0x0369a1"]
-    assert [c.hexval() for c in LEGEND_PILLS["Misquoted Judgment"]] == ["0xf59e0b", "0xfffbeb", "0x92400e"]
+    assert [c.hexval() for c in LEGEND_PILLS["Misquoted Judgment"]] == ["0xf43f5e", "0xfff1f2", "0x9f1239"]   # a contrary ruling is rose now
     assert set(LEGEND_PILLS) >= {"Verbatim", "Paraphrased", "Distorted", "Reference Only"}
 
 

@@ -5,7 +5,7 @@ import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAle
 import { cn } from "@/lib/cn";
 import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
-import type { Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Analysis, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
@@ -146,6 +146,82 @@ export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKin
   );
 }
 
+const BADGE_CLS: Record<string, string> = {
+  emerald: "badge-green",
+  amber: "badge-ratio",
+  rose: "badge-red",
+  slate: "border-slate-300 bg-slate-100 text-slate-700",
+};
+const BADGE_ICON: Record<string, typeof Check> = {
+  emerald: Check,
+  amber: CircleHelp,
+  rose: OctagonAlert,
+  slate: CircleHelp,
+};
+
+/** The two classifications of a citation, side by side: is the citation real, and does the court's reasoning support the point. */
+export function DualBadges({ analysis }: { analysis?: Analysis | null }) {
+  if (!analysis) return null;
+  const items = [
+    { key: "citation", ...analysis.citation_verification },
+    { key: "substance", ...analysis.substance_verification },
+  ];
+  return (
+    <div className="flex flex-col items-end gap-1.5" data-testid="dual-badges">
+      {items.map((b) => {
+        const Icon = BADGE_ICON[b.badge_color] ?? Check;
+        return (
+          <span
+            key={b.key}
+            data-testid={`badge-${b.key}`}
+            className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-semibold", BADGE_CLS[b.badge_color] ?? BADGE_CLS.slate)}
+          >
+            <Icon size={13} strokeWidth={3} aria-hidden /> {b.badge_text}
+            <InfoTip term={b.badge_text} text={b.tooltip_explanation} className="!ml-0.5" />
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Commentary links fetched during verification: shown straight away, nothing to click to load them. */
+export function CommentaryLinks({ analysis }: { analysis?: Analysis | null }) {
+  const ext = analysis?.external_resources;
+  const links: CommentaryLink[] = ext?.commentary_and_analysis ?? [];
+  if (!ext || (links.length === 0 && ext.commentary_status !== "none_found")) return null;
+  return (
+    <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm" data-testid="commentary">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Commentary &amp; analysis</p>
+      {links.length > 0 ? (
+        <>
+          <ol className="mt-2 space-y-1.5">
+            {links.map((l) => (
+              <li key={l.url} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="rounded-full border border-stone-300 bg-white px-2 py-px text-[10px] font-medium text-stone-600">{l.badge_label}</span>
+                <a href={l.url} target="_blank" rel="noopener noreferrer" className="font-medium text-ink underline underline-offset-2">
+                  {l.title}
+                </a>
+                <span className="text-xs text-stone-500">{l.source_name}</span>
+              </li>
+            ))}
+          </ol>
+          {links.length < 4 && (
+            <p className="mt-2 text-[11px] text-stone-500">
+              {links.length} verified link{links.length === 1 ? "" : "s"} found for this case.
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="mt-1 text-stone-600">
+          No commentary links were found for this case.
+          {ext.suggested_query_terms?.length ? ` Try searching: ${ext.suggested_query_terms.join(", ")}.` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const ACCURACY = {
   verbatim: { label: "Verbatim", cls: "badge-green" },
   paraphrased: { label: "Paraphrased", cls: "border-slate-300 bg-slate-100 text-slate-700" },
@@ -178,6 +254,7 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 }
 
 export interface CardData {
+  analysis?: Analysis | null;
   source_anchor?: SourceAnchor | null;
   diff_ops?: DiffOp[] | null;
   quote_ratio?: number | null;
@@ -467,7 +544,7 @@ export function VerdictCard({
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
-          <VerdictBadge verdict={v.verdict} pending={pending} />
+          {pending || !v.analysis ? <VerdictBadge verdict={v.verdict} pending={pending} /> : <DualBadges analysis={v.analysis} />}
           <QuotationBadge accuracy={v.evidence?.quotation_accuracy} />
         </div>
       </div>
@@ -496,8 +573,8 @@ export function VerdictCard({
 
       {v.verdict === "MISQUOTED_JUDGMENT" && (
         <div className="mt-2 grid overflow-hidden rounded-lg border border-stone-200 sm:grid-cols-2">
-          <div className="bg-[#FEF3C7]/70 p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B45309]">Claimed in Brief</p>
+          <div className="bg-[#FEE2E2]/60 p-5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B91C1C]">Claimed in Brief</p>
             <p className="mt-2 text-sm italic leading-relaxed">“{v.claim}”</p>
           </div>
           <div className="border-t border-stone-200 bg-white p-5 sm:border-l sm:border-t-0">
@@ -528,6 +605,16 @@ export function VerdictCard({
           >
             {RATIO_UNCONFIRMED_NOTICE}
           </div>
+          {v.analysis?.court_analysis.closest_passage.text && (
+            <div className="rounded-lg border border-stone-200 bg-white p-3 text-sm" data-testid="closest-passage">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Closest passage in the judgment
+                {v.analysis.court_analysis.closest_passage.paragraph_or_line ? ` · ${v.analysis.court_analysis.closest_passage.paragraph_or_line}` : ""}
+              </p>
+              <p className="mt-1.5 leading-relaxed">{v.analysis.court_analysis.closest_passage.text}</p>
+              <p className="mt-1.5 text-xs text-stone-600">{v.analysis.court_analysis.diff_analysis.summary_of_contrast}</p>
+            </div>
+          )}
           {v.actual_holding && (
             <p className="text-sm">
               <span className="font-medium">Actual Ratio Decidendi<InfoTip term="Ratio Decidendi" />:</span> {v.actual_holding}
@@ -571,6 +658,8 @@ export function VerdictCard({
       )}
 
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
+
+      <CommentaryLinks analysis={v.analysis} />
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 

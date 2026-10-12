@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from src.diff_engine import anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
 from src.excerpts import focused_excerpt, select_excerpt
-from src.retrieval import build_context, corroborated
+from src.retrieval import build_context, closest_passage, corroborated
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
@@ -277,6 +277,24 @@ _RUBRIC = """CLASSIFY with `finding`, exactly one of:
 Nuance, legal synthesis, broader or narrower framing, a different emphasis, a missing section number or a differently worded rule is NEVER
 "inverted" or "alien_subject": it is "paraphrase" or "not_addressed". When in doubt choose "paraphrase"."""
 
+_RATIO_GUIDE = """HOW TO FIND THE COURT'S RULE (ratio decidendi). The rule is whatever the bench itself formulates, affirms or applies, in ANY wording. The
+following are categories of signals, examples and not an exhaustive list of phrases:
+1. The bench states a definitive view as 'we' or 'in our view' (it is of the considered opinion, it has no hesitation in holding, it holds and
+   declares, the conclusion is inescapable) and lays down an interpretation of a statute or a contractual doctrine.
+2. The bench states established or emerging jurisprudence (the position is settled, no longer res integra, the legal position that emerges, a
+   survey or conspectus of the precedents, the principles governing the doctrine are).
+3. The bench frames a rule or a multi-part test: numbered guidelines, categories, or the questions for consideration with its answers.
+4. The bench adopts or rejects a party's legal contention (it cannot accept the submission, the High Court fell into error by holding).
+5. The bench defines the scope of a statutory provision or the boundary between a statute and a contract.
+A passage that fits several of these categories is NOT automatically the bench's own holding: a generic historical survey of what earlier courts
+or authors said, a recital of counsel's or the lower court's view, and an observation made in passing (obiter dictum) are weaker evidence than
+an OPERATIVE holding, where the bench lays the rule down as its own interpretation or adopts it as the basis of its decision. Give operative
+holdings full weight; treat a survey or obiter remark as support only when the bench goes on to adopt the rule, and say in `notes` which kind of
+passage you relied on.
+Skip the recital of the facts and the lower-court record, and the one-line decree at the end (appeal dismissed, ordered accordingly). Read the
+analytical discussion. If the court endorses the rule counsel asserts, the point is supported EVEN IF the appeal was dismissed or the
+litigant lost on other, factual grounds. Choose "not_addressed" only when no such passage in the text you were given formulates or applies it."""
+
 _PROMPT = _AUDITOR + """
 
 The brief states a PROPOSITION about this case. It is not a quotation, so the judgment does NOT have to repeat the
@@ -289,6 +307,8 @@ twin conditions for Section 263 are that the order is erroneous AND prejudicial 
 whether the judgment states, applies or affirms that rule. Which party won on the facts, and whether the order was set aside,
 remanded or upheld, is irrelevant unless the brief itself claims an outcome. A rule that the judgment expressly rejects (for example
 that either condition alone suffices) is "inverted".
+
+""" + _RATIO_GUIDE + """
 
 """ + _RUBRIC + """
 
@@ -632,10 +652,13 @@ def verify_citation(
     if misquoted:   # a direct inversion or a false attribution, with evidence the pipeline checked itself
         ground = _grounding(checks) if checks else (_passage_ground(j.contradicting_quote or j.supporting_quote, full_text, court) if full_ok else {})
         return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.contradicting_quote or j.supporting_quote, j.actual_holding, "distorted", ground=ground)
+    full_ok_early = len(full_text) >= MIN_FULL_TEXT
     said_not_addressed = (j.finding or "").strip().lower() == "not_addressed"   # the model's own finding; a rejected accusation or a missing finding is not it
     if said_not_addressed and finding == "not_addressed" and not checks \
             and not corroborated(full_text, citation["claimed_holding"], CHAR_THRESHOLD):   # the authority is real, the asserted rule was not located in it: half credit, never green
-        return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, j.actual_holding, "unconfirmed")
+        near = closest_passage(full_text, citation["claimed_holding"]) if full_ok_early else None   # the nearest text, shown as such, never as the rule
+        ground = {"source_anchor": near["anchor"], "judgment_holding_snippet": near["snippet"]} if near else {}
+        return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, j.actual_holding, "unconfirmed", ground=ground)
     if not missing:   # a proposition: in the advocate's own words, rooted in the judgment
         ground = {}
         if full_ok:   # the judgment's own passage, shown beside the summary; never a redline

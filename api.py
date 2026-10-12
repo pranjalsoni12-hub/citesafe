@@ -17,9 +17,11 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from src import cachecheck, auth, config, db, memory, runs, userdb
+from src.taxonomy import attach
 from src.auth import AuthError, User
 from src.documents import MAX_CHARS, Document, DocumentError, load_document, pages_from_text
-from src.graph import Deps, check_existence, verify_original, vet_citation
+from src.commentary import add_commentary
+from src.graph import Deps, _web_search, check_existence, verify_original, vet_citation
 from src.llm import get_client
 from src.report_pdf import build_pdf
 from src.types import RawCitation
@@ -149,6 +151,7 @@ class Verdict(BaseModel):
     diff_html: Optional[str] = None
     diff_ops: Optional[List[Dict[str, str]]] = None
     judgment_holding_snippet: Optional[str] = None
+    analysis: Optional[Dict[str, Any]] = None   # the derived two-badge taxonomy + court analysis + commentary
     suggested_citation: Optional[str] = None   # a Potential Citation Typo: "Did you mean ...?"
 
 
@@ -398,6 +401,15 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
                                       "verified_citation": verdict["citation"], "court": verdict.get("court")}
         elif od.get("kind") == "corrected" and not verdict.get("discrepancy") and flat(verdict["citation"]) == flat(od.get("verified_citation")):
             verdict["original_citation"], verdict["discrepancy"] = old.get("original_citation"), od   # an ordinary recheck keeps it
+    attach(verdict)   # the two badges follow the verdict as it now stands (corrected trail included)
+    if not existence and verdict["verdict"] != "FABRICATED_PRECEDENT":
+        prior = ((old or {}).get("analysis") or {}).get("external_resources") or {}
+        if old and old.get("case_name") == verdict.get("case_name") and prior.get("commentary_and_analysis"):
+            verdict["analysis"]["external_resources"]["commentary_and_analysis"] = prior["commentary_and_analysis"]   # same case: keep what was fetched
+        else:
+            ws = _web_search(d)
+            if ws is not None:
+                await run_in_threadpool(add_commentary, verdict, ws)   # one search for the case; never fails the verdict
     if run is not None:
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
             verdict["brief_location"] = old["brief_location"]

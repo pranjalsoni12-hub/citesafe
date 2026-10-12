@@ -135,12 +135,15 @@ def upgrade_legacy(state: Optional[dict]) -> Optional[dict]:
     """Runs saved before Authentic Record was retired: those verdicts are Semi-Verified Records now."""
     if not state:
         return state
+    from src.taxonomy import attach
     moved = 0
     for key in ("verdicts",):
         for v in state.get(key) or []:
             if v.get("verdict") == "AUTHENTIC_RECORD":
                 v["verdict"] = "UNVERIFIED_REFERENCE"
                 moved += 1
+            if not v.get("analysis"):
+                attach(v)   # saved before the two-badge taxonomy existed
     summ = state.get("summary")
     if isinstance(summ, dict) and (moved or summ.get("authentic")):
         n = summ.pop("authentic", 0) or moved

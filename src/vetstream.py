@@ -7,9 +7,11 @@ import asyncio
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from src.taxonomy import attach
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
-from src.graph import Deps, check_existence, vet_entity
+from src.commentary import add_commentary
+from src.graph import Deps, _web_search, check_existence, vet_entity
 from src.retriever import citation_variants
 from src.evidence import JUDGMENT_FULL_TEXT, MENTION_ONLY, NONE, evidence_block
 from src.types import RawCitation, VerificationResult
@@ -24,6 +26,7 @@ UNRESOLVED_REASONS = {"lookup": "IndianKanoon lookup failed", "llm": "AI verific
 _CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMENT_FULL_TEXT, "RATIO_UNCONFIRMED": JUDGMENT_FULL_TEXT,
           "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
+COMMENTARY_TIMEOUT_S = 20
 Emit = Callable[[Dict], Awaitable[None]]
 
 
@@ -93,7 +96,11 @@ def discrepancy_block(result: VerificationResult, variants: Optional[List[Dict]]
 
 
 def verdict_dict(citation: RawCitation, result: VerificationResult, location=None, variants=None) -> Dict:
-    """One verdict in the shape the API, the UI, history and the PDF share."""
+    """One verdict in the shape the API, the UI, history and the PDF share (with the derived two-badge `analysis`)."""
+    return attach(_verdict_dict(citation, result, location, variants))
+
+
+def _verdict_dict(citation: RawCitation, result: VerificationResult, location=None, variants=None) -> Dict:
     cited = result.get("resolved_citation") or citation["raw_text"]   # the variant that resolved, if the brief cites it several ways
     return {
         "id": citation["id"],
@@ -132,6 +139,10 @@ def verdict_dict(citation: RawCitation, result: VerificationResult, location=Non
 
 
 def existence_dict(citation: RawCitation, retrieval: Dict, location=None) -> Dict:
+    return attach(_existence_dict(citation, retrieval, location))
+
+
+def _existence_dict(citation: RawCitation, retrieval: Dict, location=None) -> Dict:
     """An existence-only result: the authority exists on IndianKanoon (nothing is said about its proposition)."""
     basis = {"CITATION": "by its citation", "PARTY_NAMES": "by its party names",
              "PARTY_YEAR_FORUM": "by party names, year and forum"}.get(retrieval.get("match_basis") or "", "")
@@ -194,6 +205,8 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
     verdicts: List[Dict] = []
     unresolved: List[Dict] = []
 
+    ws = _web_search(deps) if mode != "existence_only" else None   # commentary needs a search service; none configured means none shown
+
     async def one(c: RawCitation) -> None:
         nonlocal started
         async with sem:
@@ -209,6 +222,11 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         if kind == "verdict":
             loc = (locations or {}).get(c["id"])
             v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc, (variants or {}).get(c["id"]))
+            if ws is not None and v["verdict"] != "FABRICATED_PRECEDENT":
+                try:   # eager commentary links (one search for the case), embedded in the card; never allowed to delay or fail the verdict
+                    await asyncio.wait_for(asyncio.to_thread(add_commentary, v, ws), COMMENTARY_TIMEOUT_S)
+                except Exception:
+                    pass
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
         else:

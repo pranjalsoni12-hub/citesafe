@@ -73,8 +73,56 @@ export type Discrepancy =
       locations: string[];
     };
 
+export interface TypoDetails {
+  has_typo: boolean;
+  original_citation: string | null;
+  corrected_citation: string | null;
+  note: string;
+}
+
+export interface CommentaryLink {
+  rank: number;
+  source_name: string;
+  title: string;
+  url: string;
+  relevance_type: "DEDICATED_CASE_ANALYSIS" | "DOCTRINAL_COMMENTARY" | "GENERAL_SURVEY";
+  badge_label: string;
+}
+
+/** The two-badge taxonomy and court analysis derived by the backend from the engine status (src/taxonomy.py). */
+export interface Analysis {
+  citation_verification: {
+    status: "VERIFIED" | "TYPO_CORRECTED" | "FABRICATED_OR_UNINDEXED";
+    badge_text: string;
+    badge_color: "emerald" | "amber" | "rose";
+    tooltip_explanation: string;
+    typo_details: TypoDetails;
+  };
+  substance_verification: {
+    status: "PRINCIPLE_MATCHES" | "PRINCIPLE_NOT_FOUND" | "CONTRARY_RULING" | "NOT_ASSESSED";
+    badge_text: string;
+    badge_color: "emerald" | "amber" | "rose" | "slate";
+    tooltip_explanation: string;
+  };
+  court_analysis: {
+    what_counsel_argued: string;
+    what_court_actually_held: string | null;
+    closest_passage: { text: string | null; paragraph_or_line: string | null };
+    diff_analysis: { is_distortion: boolean; summary_of_contrast: string };
+  };
+  external_resources: {
+    official_sources: { indiankanoon_url: string | null; has_official_court_copy: boolean; court_copy_download_url: string | null };
+    commentary_and_analysis: CommentaryLink[];
+    /** ok | none_found | unavailable; absent when no search service ran. */
+    commentary_status?: "ok" | "none_found" | "unavailable";
+    suggested_query_terms: string[];
+  };
+}
+
 export interface Verdict {
   id: string;
+  /** Derived two-badge taxonomy, court analysis and the commentary links fetched during verification. */
+  analysis?: Analysis | null;
   /** The brief put the words in quotation marks. */
   is_direct_quote?: boolean;
   /** Paragraph and line of the judgment where the quoted words / the supporting passage sit. */

@@ -6,6 +6,8 @@ paragraphs and only the paragraphs that carry the claim reach the model:
   * quoted words        -> `best_match` (word n-gram inverted index) isolates the exact paragraph;
   * stated / paraphrased -> BM25 over paragraphs with the claim's distinctive stems, statutory provisions (Article 16(4), Section 154) and
                            acronyms, plus a co-occurrence bonus; the top 1-3 confident paragraphs, each with its neighbouring sentence;
+  * rule signalling     -> paragraphs where the bench formulates, affirms or applies a rule (five families of patterns) outrank recitation of
+                           the record and one-line decrees;
   * nothing confident   -> structural anchors: the operative conclusion (last 10-15 paragraphs) and the headnote / syllabus when present.
 
 `corroborated()` is the evidence gate for Ratio Unconfirmed: a claim whose terms are found together in the judgment (or in its anchors) is
@@ -17,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from src.diff_engine import best_match
+from src.diff_engine import anchor_of, best_match, extract_passage
 
 CONFIDENT = 0.5            # share of the claim's (weighted) terms one paragraph must carry
 MIN_TERMS_PRESENT = 2      # ... and at least this many distinct terms (fewer is a coincidence, not corroboration)
@@ -138,11 +140,82 @@ def query_terms(claim: str, subject_terms: Optional[Sequence[str]] = None) -> Di
     return terms
 
 
+# ---------- judicial signalling: where a bench formulates a rule ----------
+# Broad FAMILIES of patterns (flexible morphology, optional adverbs and determiners), not a phrase list: the court's rule is whatever the bench
+# formulates, affirms or applies in these ways. They steer which paragraphs the model reads; the model and the rubric still decide the verdict.
+
+_I = re.IGNORECASE
+_FAMILIES: Dict[str, List["re.Pattern[str]"]] = {
+    "bench_opinion": [   # the bench speaks as 'we' / 'in our ...' and states a view, a holding or a conclusion
+        re.compile(r"\b(?:we|this\s+court|the\s+bench)\b[^.;]{0,80}\b(?:hold|held|declare|conclude|rule|find|opine|are\s+of\s+the\b[^.;]{0,30}\b(?:view|opinion)|"
+                   r"are\s+(?:\w+ly\s+)?of\s+(?:the\s+)?(?:\w+\s+){0,2}(?:view|opinion))\b", _I),
+        re.compile(r"\bin\s+our\s+(?:\w+\s+){0,2}(?:view|opinion|judg(?:e)?ment|understanding)\b", _I),
+        re.compile(r"\b(?:no|not\s+the\s+(?:slightest|least))\s+hesitation\s+in\s+\w+ing\b|\bunhesitatingly\b", _I),
+        re.compile(r"\b(?:inescapable|inevitable)\b|\bnecessarily\s+follows\b|\bonly\s+conclusion\b", _I),
+    ],
+    "settled_law": [   # established or emerging jurisprudence
+        re.compile(r"\b(?:well|long|firmly|now)[-\s]*(?:settled|established|entrenched|recognised|recognized)\b|\bsettled\s+(?:proposition|position|principle|law)\b", _I),
+        re.compile(r"\bno\s+longer\s+res\s+integra\b|\bres\s+integra\b", _I),
+        re.compile(r"\b(?:legal\s+)?position\s+(?:that\s+)?emerg\w+|\bconspectus\b|\bsurvey\s+of\s+(?:the\s+)?(?:\w+\s+)?(?:precedents?|authorities|decisions|case\s+law)\b", _I),
+        re.compile(r"\bprinciples?\s+(?:governing|applicable|that\s+emerge|which\s+emerge|laid\s+down|culled)\b|\bbroadly\s+stated\b|\bcatena\s+of\s+(?:decisions|judg)", _I),
+    ],
+    "rule_framing": [   # questions for consideration, answers, guidelines and multi-part tests
+        re.compile(r"\bquestions?\s+(?:that\s+|which\s+)?(?:arises?|for\s+(?:our\s+)?consideration|framed|to\s+be\s+decided)\b", _I),
+        re.compile(r"\bour\s+(?:answer|conclusion|finding)s?\s+to\s+(?:the\s+)?(?:question|issue|point)\b", _I),
+        re.compile(r"\b(?:guidelines?|tests?|conditions?|principles?)\b[^.]{0,60}\b(?:are|is|as\s+follows|laid\s+down|enumerated)\b[^.]{0,30}(?::|\(\s*(?:i|a|1)\s*\))", _I),
+    ],
+    "submission": [   # the bench adopts or rejects a party's legal contention
+        re.compile(r"\b(?:cannot|can\s+not|unable\s+to|not\s+able\s+to)\s+(?:accept|countenance|agree|subscribe|sustain|uphold)\b", _I),
+        re.compile(r"\b(?:contention|submission|argument|plea)s?\b[^.;]{0,100}\b(?:cannot\s+be\s+(?:accepted|countenanced|sustained)|is\s+(?:misconceived|untenable|devoid\s+of\s+merit|without\s+merit)|merits?\s+acceptance|must\s+fail)\b", _I),
+        re.compile(r"\b(?:fell|erred|committed\s+an?\s+error|was\s+wrong)\b[^.;]{0,50}\b(?:in\s+(?:holding|law|interpreting|construing|concluding)|by\s+holding)\b", _I),
+    ],
+    "statutory": [   # the scope of a provision, or the boundary between statute and contract
+        re.compile(r"\b(?:section|sections|article|rule|clause)\s*\d+[a-z]?(?:\(\w+\))*[^.]{0,140}\b(?:mandate[sd]?|operates?|bars?|barred|does\s+not\s+(?:apply|bar|preclude)|"
+                   r"scope|ambit|interpret\w*|constru\w+|attracted|applicable)\b", _I),
+        re.compile(r"\bindian\s+contract\s+act\b|\barbitration\s+and\s+conciliation\s+act\b|\boperates?\s+as\s+(?:an?\s+)?(?:absolute\s+)?bar\b", _I),
+    ],
+}
+_DECREE = re.compile(r"^\W*(?:the\s+)?(?:(?:civil\s+|writ\s+|criminal\s+)?(?:appeals?|petitions?|applications?|suits?)\b[^.]{0,40}\b(?:dismissed|allowed|disposed)|"
+                     r"ordered\s+accordingly|impugned\s+(?:judg(?:e)?ment|order)\s+(?:is\s+)?(?:upheld|affirmed|set\s+aside)|no\s+order\s+as\s+to\s+costs|"
+                     r"parties\s+(?:shall|to)\s+bear)", _I)
+DECREE_MAX_CHARS = 200
+
+
+def principle_signals(paragraph: str) -> List[str]:
+    """The signalling families a paragraph shows (empty for bare facts and mechanical decrees)."""
+    text = paragraph or ""
+    if is_decree(text):
+        return []
+    return [name for name, pats in _FAMILIES.items() if any(p.search(text) for p in pats)]
+
+
+def is_decree(paragraph: str) -> bool:
+    """A one-line mechanical order ('Appeal dismissed', 'Ordered accordingly'): never the court's rule."""
+    t = (paragraph or "").strip()
+    return len(t) <= DECREE_MAX_CHARS and bool(_DECREE.search(t))
+
+
+FACTS_SHARE = 0.15      # the opening recitation of the record is where factual narrative is looked for
+_NARRATIVE = re.compile(
+    r"\b(?:brief\s+facts?|facts\s+(?:of\s+the\s+case\s+)?(?:are|in\s+brief)|heard\s+(?:the\s+)?learned|was\s+(?:appointed|employed|posted|arrested|charged|"
+    r"incorporated|registered|born|married)|(?:filed|preferred|instituted|lodged)\s+(?:a|an|the)\s+(?:writ\s+|civil\s+|criminal\s+)?(?:petition|suit|appeal|"
+    r"complaint|application|reply|written\s+statement)|being\s+aggrieved|aggrieved\s+by|leave\s+granted|delay\s+condoned|dated\s+\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|"
+    r"on\s+\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december),?\s+\d{4})", _I)
+
+
+def is_factual_narrative(paragraph: str) -> bool:
+    """Explicit recital of the record (dates, appointments, filings, appearances) with no rule formulated in it."""
+    t = paragraph or ""
+    return bool(_NARRATIVE.search(t)) and not principle_signals(t)
+
+
 # ---------- ranking ----------
 
-def bm25_rank(paras: Sequence[Para], terms: Dict[str, float]) -> List[Tuple[float, float, int]]:
+def bm25_rank(paras: Sequence[Para], terms: Dict[str, float], *, signals: bool = True) -> List[Tuple[float, float, int]]:
     """[(score, coverage, paragraph index)] best first. `coverage` = weighted share of the query terms present in the paragraph; the BM25
-    score is scaled by (0.5 + coverage) so a paragraph carrying the terms TOGETHER beats one repeating a single term."""
+    score is scaled by (0.5 + coverage) so a paragraph carrying the terms TOGETHER beats one repeating a single term. With `signals` the bench
+    formulating a rule is boosted and an OPENING paragraph that is explicit factual narrative is skipped (nothing is dropped by position alone);
+    `signals=False` is the plain BM25 ranking used as the fallback."""
     if not paras or not terms:
         return []
     docs = [tokens_of(p.text) for p in paras]
@@ -151,7 +224,10 @@ def bm25_rank(paras: Sequence[Para], terms: Dict[str, float]) -> List[Tuple[floa
     df = {t: sum(1 for d in docs if t in set(d)) for t in terms}
     total_w = sum(terms.values())
     ranked = []
+    lead = int(n * FACTS_SHARE)
     for i, d in enumerate(docs):
+        if is_decree(paras[i].text):
+            continue
         tf: Dict[str, int] = {}
         for tok in d:
             if tok in terms:
@@ -163,7 +239,12 @@ def bm25_rank(paras: Sequence[Para], terms: Dict[str, float]) -> List[Tuple[floa
             idf = math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5))
             score += terms[t] * idf * f * (K1 + 1) / (f + K1 * (1 - B + B * len(d) / avg))
         coverage = sum(terms[t] for t in tf) / total_w
-        ranked.append((round(score * (0.5 + coverage), 6), round(coverage, 4), i))
+        boost = 1.0
+        if signals:
+            if i < lead and is_factual_narrative(paras[i].text):
+                continue                                               # an opening recital of the record, by what it says, not by where it sits
+            boost = 1 + 0.2 * min(len(principle_signals(paras[i].text)), 3)   # the bench formulating a rule outranks recitation of the same words
+        ranked.append((round(score * (0.5 + coverage) * boost, 6), round(coverage, 4), i))
     ranked.sort(key=lambda r: (-r[0], r[2]))
     return ranked
 
@@ -278,8 +359,7 @@ def build_context(text: str, claim: str, spans: Optional[Sequence[str]] = None, 
         picked, lowest = quote_paragraphs(paras, text, spans)
         if picked and lowest >= 0.3:
             return Context(_windowed(paras, picked, cap), "quote", 1.0, True, [], (paras[picked[0]].start, paras[picked[0]].end))
-    ranked = bm25_rank(paras, q)
-    good = [(s, c, i) for s, c, i in ranked if _confident(c, _present(paras[i].text, q)[1], q)][:TOP_PARAS]
+    good = _confident_paras(paras, q)
     if good:
         return Context(_windowed(paras, [i for _, _, i in good], cap), "lexical", good[0][1], True, [],
                        (paras[good[0][2]].start, paras[good[0][2]].end))
@@ -290,13 +370,24 @@ def build_context(text: str, claim: str, spans: Optional[Sequence[str]] = None, 
                    None)
 
 
+def _confident_paras(paras: Sequence[Para], q: Dict[str, float]) -> List[Tuple[float, float, int]]:
+    """The top confident paragraphs: from the signal-boosted ranking, and, when that pool has none, from the plain BM25 ranking, so a rule stated
+    without any signalling wording (or hidden behind a decoy that merely signals) is still found."""
+    for signals in (True, False):
+        good = [(s, c, i) for s, c, i in bm25_rank(paras, q, signals=signals) if _confident(c, _present(paras[i].text, q)[1], q)][:TOP_PARAS]
+        if good:
+            return good
+    return []
+
+
 def _corroboration(text: str, q: Dict[str, float]) -> Context:
     """Is the claim's subject in the judgment? A confident paragraph, else its headnote / conclusion."""
     paras = paragraphs(text)
     ranked = bm25_rank(paras, q)
-    for _, c, i in ranked:
-        if _confident(c, _present(paras[i].text, q)[1], q):
-            return Context(text, "full", c, True, [], (paras[i].start, paras[i].end))
+    good = _confident_paras(paras, q)
+    if good:
+        _, c, i = good[0]
+        return Context(text, "full", c, True, [], (paras[i].start, paras[i].end))
     anchors = structural_anchors(paras)
     cov, present = _present("\n".join(t for _, t in anchors), q)
     best = ranked[0][1] if ranked else 0.0
@@ -312,3 +403,19 @@ def corroborated(text: str, claim: str, threshold: int = 15_000, terms: Optional
     if len(text) <= threshold:
         return _corroboration(text, q).corroborated
     return build_context(text, claim, None, threshold=threshold, terms=terms).corroborated
+
+
+def closest_passage(text: str, claim: str) -> Optional[Dict[str, object]]:
+    """The single paragraph of the judgment nearest to the claim at ANY coverage, sentence-snapped and located: {'snippet', 'anchor', 'coverage'}.
+    None when nothing in the judgment shares a term with it."""
+    text = (text or "").strip()
+    q = query_terms(claim)
+    if not text or not q:
+        return None
+    paras = paragraphs(text)
+    ranked = bm25_rank(paras, q)
+    if not ranked:
+        return None
+    _, cov, i = ranked[0]
+    p = paras[i]
+    return {"snippet": extract_passage(text, p.start, p.end), "anchor": anchor_of(text, p.start), "coverage": cov}

@@ -58,3 +58,39 @@ def test_api_names_the_status_and_the_pill():
 def test_summary_counts_and_scores_it_at_half_credit():
     s = summarize([{"verdict": "VERIFIED_GOOD_LAW"}, {"verdict": "RATIO_UNCONFIRMED"}, {"verdict": "FABRICATED_PRECEDENT"}])
     assert s["ratio_unconfirmed"] == 1 and s["score"] == 50 and s["good"] == 1 and s["pending"] == 0
+
+
+# ---------- two badges, closest passage and commentary in the PDF ----------
+
+from src.taxonomy import attach  # noqa: E402
+
+
+def _with_analysis(v):
+    return attach(v)
+
+
+def test_the_card_header_shows_both_badges_and_the_legend_explains_them():
+    v = _with_analysis(verdict(1, "MISQUOTED_JUDGMENT", "distorted"))
+    text = " ".join(_text(_run([v, _with_analysis(verdict(2, "VERIFIED_GOOD_LAW", "paraphrased"))])).split())
+    assert "Citation Verified" in text and "Contrary Ruling by Court" in text and "Legal Principle Matches" in text
+    assert "Part 3: The Two Badges on Each Card" in text and "Principle Not Found in Judgment" in text
+
+
+def test_a_ratio_unconfirmed_card_shows_the_closest_passage_and_why_it_falls_short():
+    v = _with_analysis(_unconfirmed(1, judgment_holding_snippet="The court discussed limitation only.", source_anchor={"para": 14, "line": 2}))
+    text = " ".join(_text(_run([v])).split())
+    assert "Closest passage in the judgment" in text and "The court discussed limitation only." in text and "Para 14, Line 2" in text
+    assert "does not state or apply the rule counsel asserted" in text
+
+
+def test_commentary_links_are_listed_under_the_card_when_they_were_fetched():
+    v = _with_analysis(verdict(1, "VERIFIED_GOOD_LAW", "paraphrased"))
+    v["analysis"]["external_resources"]["commentary_and_analysis"] = [
+        {"rank": 1, "source_name": "LiveLaw", "title": "Boghara Polyfab explained", "url": "https://www.livelaw.in/a1", "relevance_type": "DEDICATED_CASE_ANALYSIS", "badge_label": "Case Analysis"}]
+    text = " ".join(_text(_run([v])).split())
+    assert "Commentary & analysis" in text and "[Case Analysis]" in text and "Boghara Polyfab explained" in text and "LiveLaw" in text
+    assert "Commentary & analysis" not in " ".join(_text(_run([_with_analysis(verdict(2, "VERIFIED_GOOD_LAW", "paraphrased"))])).split())
+
+
+def test_a_card_saved_before_the_taxonomy_still_renders():
+    assert "Verified Good Law" in " ".join(_text(_run([verdict(1, "VERIFIED_GOOD_LAW", "paraphrased")])).split())

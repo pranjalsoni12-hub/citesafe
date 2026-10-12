@@ -180,10 +180,13 @@ const TONE = {
   red: { bar: "border-l-red-600", badge: "badge-red", text: "text-[#B91C1C]", bg: "bg-[#FEE2E2]" },
 } as const;
 
+/** Amber for notices and pending states (Misquoted is red now). */
+export const AMBER_TONE = TONE.amber;
+
 export const VERDICT_STYLE = {
   VERIFIED_GOOD_LAW: TONE.green,
   EXISTENCE_CONFIRMED: TONE.green,
-  MISQUOTED_JUDGMENT: TONE.amber,
+  MISQUOTED_JUDGMENT: TONE.red,   // a contrary ruling is red (rose); Ratio Unconfirmed keeps the light amber
   RATIO_UNCONFIRMED: TONE.ratio,
   UNVERIFIED_REFERENCE: TONE.sky,
   FABRICATED_PRECEDENT: TONE.red,

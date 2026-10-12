@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { FileDown, LoaderCircle, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { VERDICT_STYLE, verdictMeta, verdictStyle } from "@/lib/content";
+import { AMBER_TONE, VERDICT_STYLE, verdictMeta, verdictStyle } from "@/lib/content";
 import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
 import type { Authorities, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
@@ -100,9 +100,9 @@ export function VerificationResults({
               <p className={cn("font-serif text-2xl", VERDICT_STYLE.EXISTENCE_CONFIRMED.text)}>{verdicts.length}</p>
               <p className={cn("text-[11px] font-semibold", VERDICT_STYLE.EXISTENCE_CONFIRMED.text)}>Exist on IndianKanoon</p>
             </div>
-            <div className={cn("rounded-xl p-3 text-center", VERDICT_STYLE.MISQUOTED_JUDGMENT.bg)}>
-              <p className={cn("font-serif text-2xl", VERDICT_STYLE.MISQUOTED_JUDGMENT.text)}>{unresolved.length}</p>
-              <p className={cn("text-[11px] font-semibold", VERDICT_STYLE.MISQUOTED_JUDGMENT.text)}>Could not confirm</p>
+            <div className={cn("rounded-xl p-3 text-center", AMBER_TONE.bg)}>
+              <p className={cn("font-serif text-2xl", AMBER_TONE.text)}>{unresolved.length}</p>
+              <p className={cn("text-[11px] font-semibold", AMBER_TONE.text)}>Could not confirm</p>
             </div>
           </div>
         </div>
@@ -143,7 +143,7 @@ export function VerificationResults({
               )}
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
                 {counters.map(({ kind, n }) => {
-                  const style = kind === "PENDING" ? VERDICT_STYLE.MISQUOTED_JUDGMENT : verdictStyle(kind);
+                  const style = kind === "PENDING" ? AMBER_TONE : verdictStyle(kind);
                   return (
                     <div key={kind} className={cn("rounded-xl p-3 text-center", style.bg)}>
                       <p className={cn("font-serif text-2xl", style.text)}>{n}</p>

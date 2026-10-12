@@ -26,7 +26,7 @@ LOGO = Path(__file__).resolve().parent.parent / "assets" / "logo.png"
 INK, MUTED, RULE = colors.HexColor("#0F0E0D"), colors.HexColor("#5C554E"), colors.HexColor("#D6D3D1")
 VERDICT = {  # label, text colour, fill colour
     "VERIFIED_GOOD_LAW": ("Verified Good Law", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
-    "MISQUOTED_JUDGMENT": ("Misquoted Judgment", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
+    "MISQUOTED_JUDGMENT": ("Misquoted Judgment", colors.HexColor("#BE123C"), colors.HexColor("#FFE4E6")),   # a contrary ruling is rose
     "FABRICATED_PRECEDENT": ("Fabricated Precedent", colors.HexColor("#B91C1C"), colors.HexColor("#FEE2E2")),
     "EXISTENCE_CONFIRMED": ("Exists on IndianKanoon", colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
     "UNVERIFIED_REFERENCE": ("Semi-Verified Record", colors.HexColor("#075985"), colors.HexColor("#E0F2FE")),
@@ -308,7 +308,7 @@ def _toa(verdicts: List[Dict[str, Any]], formal_order: bool = False) -> Table:
 
 ACCENT = {  # thin left rule per status: emerald verified, amber misquoted / unverified, rose fabricated
     "VERIFIED_GOOD_LAW": colors.HexColor("#10B981"),
-    "EXISTENCE_CONFIRMED": colors.HexColor("#10B981"), "MISQUOTED_JUDGMENT": colors.HexColor("#F59E0B"),
+    "EXISTENCE_CONFIRMED": colors.HexColor("#10B981"), "MISQUOTED_JUDGMENT": colors.HexColor("#F43F5E"),
     "UNVERIFIED_REFERENCE": colors.HexColor("#0EA5E9"), "FABRICATED_PRECEDENT": colors.HexColor("#E11D48"),
     "RATIO_UNCONFIRMED": colors.HexColor("#D97706"),
 }
@@ -319,6 +319,14 @@ ACCURACY = {  # label, text, fill (paraphrased is a neutral slate: a secondary b
     "distorted": ("Distorted", colors.HexColor("#B45309"), colors.HexColor("#FEF3C7")),
     "unconfirmed": ("Citation Exists \u00b7 Holding Unverified", colors.HexColor("#D97706"), colors.HexColor("#FFFBEB")),
     "reference_only": ("Reference Only", colors.HexColor("#334155"), colors.HexColor("#E2E8F0")),
+}
+
+
+_BADGE_COLOURS = {   # text, fill
+    "emerald": (colors.HexColor("#15803D"), colors.HexColor("#DCFCE7")),
+    "amber": (colors.HexColor("#D97706"), colors.HexColor("#FFFBEB")),
+    "rose": (colors.HexColor("#BE123C"), colors.HexColor("#FFE4E6")),
+    "slate": (colors.HexColor("#475569"), colors.HexColor("#F1F5F9")),
 }
 
 
@@ -337,7 +345,14 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     accent = ACCENT.get(v["verdict"], RULE)
     num = v.get("serial_no") or i
     # header: title + citation on the left; status pill with the Quotation Accuracy pill directly under it, top right
-    pills: List[List[Any]] = [[_pill(label + (" [Typo Corrected]" if _typo_corrected(v) else ""), fg, bg, 56)]]
+    an = v.get("analysis") if isinstance(v.get("analysis"), dict) else None
+    marker = " [Typo Corrected]" if _typo_corrected(v) else ""
+    if an:   # the two badges of the derived taxonomy: is the citation real, does the court's reasoning support the point
+        cit, sub_ = an.get("citation_verification") or {}, an.get("substance_verification") or {}
+        pills: List[List[Any]] = [[_pill(_t(cit.get("badge_text") or "Citation Verified"), *_BADGE_COLOURS.get(cit.get("badge_color"), _BADGE_COLOURS["slate"]), 56)],
+                                  [_pill(_t(sub_.get("badge_text") or label) + marker, *_BADGE_COLOURS.get(sub_.get("badge_color"), _BADGE_COLOURS["slate"]), 56)]]
+    else:
+        pills = [[_pill(label + marker, fg, bg, 56)]]
     accuracy = ACCURACY.get(((v.get("evidence") or {}).get("quotation_accuracy") or ""))
     if accuracy:
         pills.append([_pill(accuracy[0] if v["verdict"] == "RATIO_UNCONFIRMED" else f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2], 56)])
@@ -376,6 +391,11 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                                ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         body.append(t)
+        near, where = v.get("judgment_holding_snippet"), _anchor_text(v.get("source_anchor"))
+        if near:
+            body += [Spacer(1, 4), Paragraph(f"<b>Closest passage in the judgment</b>{(' | ' + _t(where)) if where else ''}", S["cell"]),
+                     Paragraph(_t(near), S["narr"]),
+                     Paragraph("This passage does not state or apply the rule counsel asserted. Check the pinpoint paragraph before relying on the point.", S["small"])]
         if v.get("actual_holding"):
             body += [Spacer(1, 4), Paragraph(f'<b>Actual Ratio Decidendi:</b> {_t(v["actual_holding"])}', S["narr"])]
     elif v["verdict"] == "FABRICATED_PRECEDENT":
@@ -394,6 +414,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
             if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     body += _quote_grounding(v)
+    body += _commentary(v)
     cor = _corroboration(v)
     if cor:
         meta = ", ".join(x for x in (cor.get("court"), cor.get("decision_date")) if x)
@@ -488,6 +509,20 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
     return []
 
 
+def _commentary(v: Dict[str, Any]) -> List[Any]:
+    """The commentary links fetched during verification, listed under the card (nothing when none were found)."""
+    ext = ((v.get("analysis") or {}).get("external_resources") or {}) if isinstance(v.get("analysis"), dict) else {}
+    links = [x for x in ext.get("commentary_and_analysis") or [] if isinstance(x, dict) and x.get("url") and x.get("title")]
+    if not links:
+        return []
+    out: List[Any] = [Spacer(1, 4), Paragraph("<b>Commentary &amp; analysis</b>", S["cell"])]
+    for x in links[:4]:
+        url = escape(x["url"], {chr(34): "&quot;"})
+        out.append(Paragraph(f'{x.get("rank", "")}. [{_t(x.get("badge_label"))}] <link href="{url}" color="#0F0E0D"><u>{_t(x["title"])}</u></link> '
+                             f'<font color="#5C554E" size="7">{_t(x.get("source_name"))}</font>', S["narr"]))
+    return out
+
+
 def _at(locs: List[str]) -> str:
     return " in the brief at " + " | ".join(locs) if locs else " in the brief"
 
@@ -544,6 +579,15 @@ LEGEND_VERDICTS = [
     ("Fabricated Precedent", "No record found across court portals, law reports, or digital registries. Indicative of LLM "
                              "citation hallucination."),
 ]
+LEGEND_BADGES = [
+    ("Citation Verified", "The citation exists in court records with matching parties and reporter details."),
+    ("Citation Corrected", "The brief's citation had a clerical or reporter typo; it resolves to a court record, and the correction is logged."),
+    ("Unindexed / Unknown Citation", "No record of the citation was found; it may be a mistake or a hallucination."),
+    ("Legal Principle Matches", "The court's reasoning supports the legal point counsel asserted."),
+    ("Principle Not Found in Judgment", "The judgment is genuine, but the specific rule claimed was not laid down in the text checked."),
+    ("Contrary Ruling by Court", "The court held the opposite of what counsel asserted."),
+    ("Not Assessed", "The judgment text was not read, so the point was not compared."),
+]
 LEGEND_ACCURACY = [
     ("Verbatim", "Quoted words match the official reported judgment text (word-level similarity of 95% or more)."),
     ("Paraphrased", "Legal proposition and ratio decidendi are substantively sound, phrased in counsel's own words or condensed."),
@@ -557,7 +601,14 @@ _H = colors.HexColor
 LEGEND_PILLS = {  # border, fill, text
     "Verified Good Law": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
     "Semi-Verified Record": (_H("#0284c7"), _H("#f0f9ff"), _H("#0369a1")),
-    "Misquoted Judgment": (_H("#f59e0b"), _H("#fffbeb"), _H("#92400e")),
+    "Misquoted Judgment": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
+    "Citation Verified": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
+    "Citation Corrected": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
+    "Unindexed / Unknown Citation": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
+    "Legal Principle Matches": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
+    "Principle Not Found in Judgment": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
+    "Contrary Ruling by Court": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
+    "Not Assessed": (_H("#94a3b8"), _H("#f1f5f9"), _H("#475569")),
     "Ratio Unconfirmed": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
     "Citation Exists \u00b7 Holding Unverified": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
     "Fabricated Precedent": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
@@ -593,7 +644,8 @@ def _legend() -> KeepTogether:
     """The auditing taxonomy: what every status and every quotation-accuracy marker means. Never split across pages."""
     return KeepTogether([Paragraph("Auditing Taxonomy &amp; Legend", S["h2"]),
                          Paragraph("Part 1: Primary Verdicts", S["h3"]), _legend_table("Status", LEGEND_VERDICTS), Spacer(1, 12),
-                         Paragraph("Part 2: Quotation Accuracy Scale", S["h3"]), _legend_table("Marker", LEGEND_ACCURACY)])
+                         Paragraph("Part 2: Quotation Accuracy Scale", S["h3"]), _legend_table("Marker", LEGEND_ACCURACY), Spacer(1, 12),
+                         Paragraph("Part 3: The Two Badges on Each Card", S["h3"]), _legend_table("Badge", LEGEND_BADGES)])
 
 
 def build_pdf(run: Dict[str, Any]) -> bytes:
