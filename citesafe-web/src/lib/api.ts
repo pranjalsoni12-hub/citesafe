@@ -143,6 +143,7 @@ export function parseSseBlock(block: string): VerifyEvent | null {
     "needs_brief_context",
     "progress",
     "citation_resolved",
+    "case_assist",
     "citation_unresolved",
     "completed",
     "quota_exceeded",

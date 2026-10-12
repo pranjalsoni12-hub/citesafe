@@ -144,6 +144,12 @@ def upgrade_legacy(state: Optional[dict]) -> Optional[dict]:
                 v["verdict"] = "UNVERIFIED_REFERENCE"
                 moved += 1
             v.setdefault("case_assist", [])   # saved before Case Assist existed
+            if v.get("case_assist_status") is None and v.get("verdict") != "FABRICATED_PRECEDENT":
+                from src.case_assist import NO_AUTHORITY_NOTICE, triggered
+                if triggered(v):   # an unconfirmed card always carries its resolution: the stored cards, or the uniform notice
+                    v["case_assist_status"] = "found" if v["case_assist"] else "none"
+                    if not v["case_assist"]:
+                        v["case_assist_notice"] = NO_AUTHORITY_NOTICE
             if not v.get("analysis"):
                 attach(v)   # saved before the two-badge taxonomy existed
     summ = state.get("summary")
@@ -169,6 +175,11 @@ def _public(row, state: Optional[dict], *, brief: Optional[str] = None, title: O
         out["brief"] = brief
     if state is not None:
         out.update(upgrade_legacy(state))
+        if row["status"] != "running":   # a run that ended (or was interrupted) never leaves a card waiting for its resolution
+            from src.case_assist import UNAVAILABLE_NOTICE
+            for v in out.get("verdicts") or []:
+                if v.get("case_assist_status") == "pending":
+                    v["case_assist_status"], v["case_assist"], v["case_assist_notice"] = "none", [], UNAVAILABLE_NOTICE
     return out
 
 

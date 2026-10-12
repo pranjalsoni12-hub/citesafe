@@ -31,6 +31,9 @@ MAX_ALTERNATES = 1
 QUOTE_OK = 0.95
 DISCLAIMER = ("Suggested from the court record for your due diligence: read the full judgment, confirm it is still good law and that it binds "
               "your forum before relying on it.")
+NO_AUTHORITY_NOTICE = ("No binding Supreme Court or High Court authority meeting the corroboration threshold was identified for this proposition. "
+                       "Manual primary-record review required.")
+UNAVAILABLE_NOTICE = "The authority search could not be completed for this proposition. Manual primary-record review required."
 TRIGGER = ("RATIO_UNCONFIRMED",)
 
 _BENCH = re.compile(r"^\s*bench\s*:\s*(.+)$", re.I | re.M)
@@ -76,9 +79,12 @@ def _tiers(court: Optional[str]) -> List[str]:
     return list(dict.fromkeys(tiers))
 
 
-_HEADING_RUN = re.compile(r"(?:\b[A-Z][A-Z'’&-]+\b[\s:,;.\-—–]*){3,}")
-_ARG_PREAMBLE = re.compile(r"\b(?:[A-Z][\w.&'’-]*\s+){0,3}(?:'s|’s)\s+(?:arguments?|submissions?|contentions?)\b|"
-                           r"\b(?:contends?|submits?|argues?|avers?|states?|alleges?|asserts?|urges?)\s+that\b|^\W*[A-Z]\.\s+", re.I)
+_HEADING_RUN = re.compile(r"(?:\b(?:[A-Z][A-Z'’&-]+|\d{1,3}[A-Z]?)\b[\s:,;.\-—–]*){3,}")
+_ROLE = r"(?:learned\s+)?(?:counsel|advocate|senior\s+advocate)s?(?:\s+(?:for|appearing\s+for|on\s+behalf\s+of)\s+(?:the\s+)?\w+)?|(?:the\s+)?(?:petitioner|respondent|appellant|applicant|claimant|defendant|plaintiff|state|union|employer|employee|department|authority|board|tribunal|assessee|revenue)s?"
+_SAYS = r"(?:contends?|contended|submits?|submitted|argues?|argued|urges?|urged|avers?|averred|alleges?|alleged|asserts?|asserted|states?|stated|pleads?|pleaded|claims?|claimed)"
+_ARG_PREAMBLE = re.compile(
+    r"\b(?:[A-Z][\w.&-]*\s+){0,3}[A-Z][\w.&-]*(?:'s|\u2019s)\s+(?:arguments?|submissions?|contentions?)\b|"
+    rf"\bit\s+is\s+{_SAYS}\s+(?:by\s+(?:the\s+)?\w+\s+)?that\b|\b(?:{_ROLE})\s+{_SAYS}(?:\s+that)?\b|\b{_SAYS}\s+that\b|^\W*[A-Z]\.\s+", re.I)
 _DATE = re.compile(r"(?:\b(?:dated|on)\s+)?\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+\w+,?\s+\d{4}\b")
 _WORD = re.compile(r"[A-Za-z][A-Za-z'’-]*|[.;:!?]|,")
 _STOP = set("""a an the of in on at to for from by with and or nor but as is are was were be been being it its this that these those which who whom
@@ -88,7 +94,8 @@ through during against per via their there them they he she his her we our you y
 _DRAFTING = set("""argument arguments contends contention submission submissions learned counsel court courts judgment judgement hold holds held
 present validity applying apply applied including include includes freely voluntarily executed knowledge implications dated being thereof
 therein herein hereby aforesaid respective instant matter case cases party parties contractor employer petitioner respondent appellant
-claimant principle principles ratio proposition""".split())
+claimant principle principles ratio proposition argued argues contended contends submitted submits urged urges averred alleged asserted stated
+states pleaded ought must cannot high issued""".split())
 
 
 def _stop_word(w: str) -> bool:
@@ -167,6 +174,60 @@ def legal_terms(claim: str, terms_fn: Optional[Callable] = None, limit: int = 4)
             scored.append((-(len(ph.split()) + bonus), len(scored), ph))
     scored.sort()
     return [ph for _, _, ph in scored[:limit]]
+
+
+_PROV = re.compile(r"\b(Section|Sec\.?|Article|Art\.?|Order|Rule|Clause|Regulation)\s+([IVXLC]+\b|\d+[A-Za-z]{0,2})((?:\s*\(\s*\w+\s*\))*)"
+                   r"(?:\s+(?:Rule|Sub-?rule)\s+(\d+[A-Za-z]{0,2}(?:\s*\(\s*\w+\s*\))*))?", re.I)
+_KIND = {"section": "Section", "sec": "Section", "article": "Article", "art": "Article", "order": "Order", "rule": "Rule", "clause": "Clause",
+         "regulation": "Regulation"}
+
+
+def provision_phrases(text: str) -> List[str]:
+    """Statutory provisions as printed in the brief, normalised ('Sec. 34' -> 'Section 34'), any Act or Code: Section 143(3), Article 226,
+    Order XXXVII Rule 3. Nothing is looked up or assumed: only what the text itself cites."""
+    out: List[str] = []
+    for m in _PROV.finditer(text or ""):
+        if m.group(1).lower().rstrip(".") in ("clause", "rule") and not re.search(r"\d", m.group(2)):
+            continue
+        s = f"{_KIND[m.group(1).lower().rstrip('.')]} {m.group(2).upper() if m.group(2).isalpha() else m.group(2)}" + re.sub(r"\s+", "", m.group(3) or "")
+        if m.group(4):
+            s += " Rule " + re.sub(r"\s+", "", m.group(4))
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def distill(claim: Optional[str], case_name: Optional[str] = None, terms_fn: Optional[Callable] = None) -> Dict[str, object]:
+    """The pure legal proposition of a claim, for ANY branch of law: {rule, provisions, terms}. Party names (the card's own and capitalised
+    run-ons), dates, headings and procedural framing ('Petitioner contends', 'learned counsel argued') are gone; what is left is the rule, the
+    statutory sections it cites, and the ranked legal terms. Deterministic; never raises."""
+    claim = claim or ""
+    try:
+        from src.commentary import clean_party
+        from src.retriever import split_parties
+        names = [clean_party(x) for x in split_parties(case_name or "")] if case_name else []
+        stripped = claim
+        for n in sorted((x for x in names if len(x) > 3), key=len, reverse=True):
+            stripped = re.sub(re.escape(n), " ", stripped, flags=re.I)
+        stripped = re.sub(r"(?<!\w)(?:v|vs)\.?(?!\w)", " ", stripped)   # what is left of 'A v. B' once the names are gone
+        rule = proposition(stripped)
+        return {"rule": rule, "provisions": provision_phrases(claim), "terms": legal_terms(stripped, terms_fn)}
+    except Exception:
+        return {"rule": "", "provisions": [], "terms": []}
+
+
+def search_terms(claim: str, case_name: Optional[str], terms_fn: Optional[Callable]) -> List[str]:
+    """What the index is asked: the cited provisions, then canonical doctrine terms the model may add (they need not appear in the brief; they only
+    widen the search), then the claim's own ranked terms. Corroboration never uses the model's words."""
+    base = distill(claim, case_name)
+    canonical: List[str] = []
+    if terms_fn is not None:
+        try:
+            canonical = [t.strip().lower() for t in (terms_fn(claim) or []) if isinstance(t, str) and 2 < len(t.strip()) <= 60][:2]
+        except Exception:
+            canonical = []
+    out = list(dict.fromkeys([p.lower() for p in base["provisions"][:1]] + canonical + list(base["terms"])))  # type: ignore[arg-type]
+    return out[:MAX_QUERY_TERMS]
 
 
 def _rungs(terms: List[str]) -> List[str]:
@@ -259,11 +320,9 @@ def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optio
 
 def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn, terms_fn=None, match: Optional[str] = None, raw: Optional[str] = None) -> List[Dict]:
     match = match or claim
-    terms = legal_terms(raw or match, terms_fn)
-    issue = " ".join(terms[:3]) or match   # a replacement must carry the ISSUE (the legal terms together), not every fact of the brief's paragraph
-    rungs = _rungs(terms)
-    if not rungs:
-        return []
+    own = distill(raw or match, v.get("case_name"))["terms"]
+    issue = " ".join(own[:3]) or match   # a replacement must carry the ISSUE (the claim's own legal terms together), not every fact of the paragraph
+    rungs = _rungs(search_terms(raw or match, v.get("case_name"), terms_fn))   # may be wider: provisions and canonical doctrine terms
     fetched = searches = 0
     for tier in _tiers(v.get("court")):
         if fetched >= MAX_FETCHES or searches >= MAX_SEARCHES:
@@ -324,6 +383,28 @@ def add_case_assist(v: Dict, doc_fn: Optional[Callable] = None, search_fn: Optio
     return v
 
 
+def resolve(v: Dict, doc_fn: Optional[Callable] = None, search_fn: Optional[Callable] = None, draft_fn: Optional[Callable] = None,
+            terms_fn: Optional[Callable] = None) -> Dict:
+    """Case Assist for one verdict, ALWAYS resolving a qualifying card: case_assist_status 'found' (cards) or 'none' (the uniform notice, or the
+    'could not be completed' notice when the document / search source failed). A card that does not qualify gets an empty list and no status."""
+    v["case_assist"] = []
+    if not triggered(v):
+        return v
+    try:
+        from src.retriever import default_search, fetch_doc_text
+        cards = build_cards(v, doc_fn=doc_fn or fetch_doc_text, search_fn=search_fn or default_search, draft_fn=draft_fn, terms_fn=terms_fn)
+        failed = False
+    except Exception:
+        cards, failed = [], True
+    v["case_assist"] = cards
+    v["case_assist_status"] = "found" if cards else "none"
+    if cards:
+        v.pop("case_assist_notice", None)
+    else:
+        v["case_assist_notice"] = UNAVAILABLE_NOTICE if failed else NO_AUTHORITY_NOTICE
+    return v
+
+
 def make_draft_fn(client) -> Optional[Callable]:
     """A drafting pass over the extracted excerpt (pleading style only) for the configured model; None when no model is configured."""
     if client is None:
@@ -351,7 +432,7 @@ def make_draft_fn(client) -> Optional[Callable]:
 
 
 def make_terms_fn(client) -> Optional[Callable]:
-    """A model pass that picks the legal terms out of a claim (each must be copied from it; `legal_terms` drops any that is not)."""
+    """A model pass that names the claim's legal doctrine in canonical terms. Used only to widen the SEARCH (`search_terms`); corroboration never uses them."""
     if client is None:
         return None
     from pydantic import BaseModel
@@ -362,8 +443,10 @@ def make_terms_fn(client) -> Optional[Callable]:
         terms: List[str]
 
     def pick(claim: str) -> List[str]:
-        prompt = ("From the CLAIM below, copy out at most 4 short legal terms or phrases (the doctrine or issue it turns on, e.g. a defence, a clause type, "
-                  "a statutory concept). Copy them exactly as written in the claim. No party names, dates or whole sentences.\n"
+        prompt = ("From the CLAIM below, give at most 4 short canonical legal search terms: the standard names of the doctrines, defences, clause types "
+                  "or statutory concepts the claim turns on (for example 'economic duress', 'accord and satisfaction', 'locus standi', 'reassessment'). "
+                  "You may use standard legal terminology that the claim does not spell out, but only for the legal rule: no party names, dates, "
+                  "case names or whole sentences, and prefer the substantive doctrine over a Latin maxim.\n"
                   f'CLAIM: {claim[:1500]}\nReturn JSON {{"terms": ["..."]}}.')
         cfg = json_config(client, _Terms)
 

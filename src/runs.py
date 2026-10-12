@@ -160,6 +160,15 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
                 async with lock:
                     state["verdicts"].append(event["data"])
                     await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
+            elif event["type"] == "case_assist":
+                async with lock:   # the card's resolution (cards or the uniform notice) is stored the moment the browser gets it
+                    for v in state["verdicts"]:
+                        if v["id"] == event["id"]:
+                            v["case_assist"], v["case_assist_status"] = event["cards"], event["status"]
+                            v.pop("case_assist_notice", None)
+                            if event.get("notice"):
+                                v["case_assist_notice"] = event["notice"]
+                    await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
             elif event["type"] == "citation_unresolved":
                 async with lock:
                     state["unresolved"].append({k: v for k, v in event.items() if k != "type"})

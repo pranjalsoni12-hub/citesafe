@@ -88,8 +88,8 @@ def test_commentary_links_are_listed_under_the_card_when_they_were_fetched():
     v["analysis"]["external_resources"]["commentary_and_analysis"] = [
         {"rank": 1, "source_name": "LiveLaw", "title": "Boghara Polyfab explained", "url": "https://www.livelaw.in/a1", "relevance_type": "DEDICATED_CASE_ANALYSIS", "badge_label": "Case Analysis"}]
     text = " ".join(_text(_run([v])).split())
-    assert "Commentary & analysis" in text and "[Case Analysis]" in text and "Boghara Polyfab explained" in text and "\u00b7 livelaw.in" in text
-    assert "Commentary & analysis" not in " ".join(_text(_run([_with_analysis(verdict(2, "VERIFIED_GOOD_LAW", "paraphrased"))])).split())
+    assert "Practice Notes & Articles (1)" in text and "[Case Analysis]" in text and "Boghara Polyfab explained" in text and "\u00b7 livelaw.in" in text
+    assert "Practice Notes & Articles" not in " ".join(_text(_run([_with_analysis(verdict(2, "VERIFIED_GOOD_LAW", "paraphrased"))])).split())
 
 
 def test_a_card_saved_before_the_taxonomy_still_renders():
@@ -105,5 +105,5 @@ def test_commentary_tags_always_close_their_brackets_and_read_label_title_domain
     text = " ".join(_text(_run([v])).split())
     for label, domain in (("Case Analysis", "livelaw.in"), ("Doctrinal Analysis", "scconline.com"), ("Practice Note", "mondaq.com")):
         assert f"[{label}]" in text and f"· {domain}" in text
-    commentary = text.split("Commentary & analysis")[1]
+    commentary = text.split("Practice Notes & Articles")[1]
     assert commentary.count("[") == commentary.count("]") == 3

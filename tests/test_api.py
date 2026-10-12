@@ -952,3 +952,21 @@ def test_a_brief_uploaded_with_a_compilation_is_what_is_stored(env):
     run_id = next(e["run_id"] for e in ev if e.get("run_id"))
     got = c.get(f"/api/history/{run_id}/source", headers=admin).json()
     assert got["kind"] == "brief" and [p["page"] for p in got["pages"]] == [1, 2] and "Counsel submits" in got["text"] and "Lalita" not in got["text"]
+
+
+def test_case_assist_reaches_the_browser_and_the_stored_run_before_completed(env, monkeypatch):
+    c, state = env
+    monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, d: v["verdict"] != "FABRICATED_PRECEDENT")
+
+    def stub(v, d):
+        v["case_assist"], v["case_assist_status"] = [{"id": "k1", "type": "SCENARIO_B_REPLACEMENT"}], "found"
+        return v
+    monkeypatch.setattr(vetstream, "case_assist_for", stub)
+    admin = login(c, ADMIN)
+    ev, _ = stream(c, admin)
+    kinds = [e["type"] for e in ev]
+    assist = [e for e in ev if e["type"] == "case_assist"]
+    assert assist and all(e["status"] == "found" and e["cards"][0]["id"] == "k1" for e in assist)
+    assert max(i for i, k in enumerate(kinds) if k == "case_assist") < kinds.index("completed")
+    stored = c.get(f"/api/history/{ev[0]['run_id']}", headers=admin).json()
+    assert all(v["case_assist_status"] == "found" for v in stored["verdicts"] if v["verdict"] != "FABRICATED_PRECEDENT")

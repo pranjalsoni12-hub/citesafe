@@ -79,3 +79,19 @@ def test_hygiene_notes_page_lists_findings_and_is_absent_when_there_are_none():
     t = " ".join(_text(run).split())
     assert "Hygiene notes" in t and "[insert date]" in t and "Para 3, Line 2" in t and 'Write "Section 34".' in t and "never changed" in t
     assert "Hygiene notes" not in _text(_run(_card()))
+
+
+def test_an_unconfirmed_card_with_no_authority_prints_the_uniform_banner():
+    from src.case_assist import NO_AUTHORITY_NOTICE
+    run = _run(_card())
+    run["verdicts"][0].update({"case_assist": [], "case_assist_status": "none", "case_assist_notice": NO_AUTHORITY_NOTICE})
+    t = " ".join(_text(run).split())
+    assert "RESOLUTION / CASE ASSIST" in t and NO_AUTHORITY_NOTICE in t and "Ready to insert" not in t
+
+
+def test_unconfirmed_block_two_is_labelled_what_this_judgment_actually_ruled_with_the_passage_beneath():
+    run = _run(_card("SCENARIO_B_REPLACEMENT"), actual_holding="The Court held that the appeal fails on limitation.",
+               judgment_holding_snippet="Limitation runs from the date of refusal.", source_anchor={"para": 9, "line": 2})
+    t = " ".join(_text(run).split())
+    assert "WHAT THIS JUDGMENT ACTUALLY RULED" in t and "Actual Ratio Decidendi" not in t
+    assert t.index("WHAT THIS JUDGMENT ACTUALLY RULED") < t.index("Closest passage in the judgment") < t.index("Limitation runs from the date of refusal.")

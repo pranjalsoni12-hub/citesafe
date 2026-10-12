@@ -4,13 +4,14 @@
 and the rest carry on.
 """
 import asyncio
+import copy
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from src.taxonomy import attach
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
-from src.case_assist import add_case_assist, make_draft_fn, make_terms_fn, triggered as assist_triggered
+from src.case_assist import NO_AUTHORITY_NOTICE, UNAVAILABLE_NOTICE, make_draft_fn, make_terms_fn, resolve as resolve_assist, triggered as assist_triggered
 from src.commentary import add_commentary
 from src.graph import Deps, _web_search, check_existence, vet_entity
 from src.retriever import citation_variants
@@ -28,7 +29,7 @@ _CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMEN
           "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
 COMMENTARY_TIMEOUT_S = 20
-CASE_ASSIST_TIMEOUT_S = 45
+CASE_ASSIST_TIMEOUT_S = 90
 Emit = Callable[[Dict], Awaitable[None]]
 
 
@@ -39,13 +40,15 @@ def is_pending(v: Dict[str, Any]) -> bool:
     return v.get("verdict") == "UNVERIFIED_REFERENCE" and d.get("kind") == "external"
 
 
-def case_assist_for(v: Dict, deps: Deps) -> Dict:
-    """Sets v['case_assist'] (always present, [] unless the card qualifies and a search service / document source is available)."""
-    v.setdefault("case_assist", [])
+def assist_qualifies(v: Dict, deps: Deps) -> bool:
+    """A card Case Assist must resolve: Ratio Unconfirmed or Principle Not Found (and a search / document source exists to ask)."""
     from src import retriever
-    if assist_triggered(v) and (deps.search_fn is not None or retriever.get_ik_token()):
-        add_case_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client), terms_fn=make_terms_fn(deps.client))
-    return v
+    return assist_triggered(v) and (deps.search_fn is not None or bool(retriever.get_ik_token()))
+
+
+def case_assist_for(v: Dict, deps: Deps) -> Dict:
+    """Resolve Case Assist on `v` (found cards, or the uniform notice). Runs in a worker thread on a COPY of the card (see `vet_all`)."""
+    return resolve_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client), terms_fn=make_terms_fn(deps.client))
 
 
 def clean_claim(claim: str, case_name: str) -> str:
@@ -218,6 +221,24 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
 
     ws = _web_search(deps) if mode != "existence_only" else None   # commentary needs a search service; none configured means none shown
 
+    assists: List[asyncio.Task] = []
+
+    async def finish_assist(v: Dict) -> None:
+        """Case Assist for one card, on a copy; the result reaches the card and the browser together, by event. Never raises, always resolves."""
+        work = copy.deepcopy(v)
+        try:
+            await asyncio.wait_for(asyncio.to_thread(case_assist_for, work, deps), CASE_ASSIST_TIMEOUT_S)
+            cards, status, notice = work.get("case_assist") or [], work.get("case_assist_status") or "none", work.get("case_assist_notice")
+        except Exception:
+            cards, status, notice = [], "none", UNAVAILABLE_NOTICE
+        if status != "found":
+            cards, status, notice = [], "none", notice or NO_AUTHORITY_NOTICE
+        v["case_assist"], v["case_assist_status"] = cards, status
+        v.pop("case_assist_notice", None)
+        if notice and status == "none":
+            v["case_assist_notice"] = notice
+        await emit({"type": "case_assist", "id": v["id"], "status": status, "cards": cards, "notice": v.get("case_assist_notice")})
+
     async def one(c: RawCitation) -> None:
         nonlocal started
         async with sem:
@@ -235,19 +256,24 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc, (variants or {}).get(c["id"]))
             if ws is not None and v["verdict"] != "FABRICATED_PRECEDENT":
                 try:   # eager commentary links (one search for the case), embedded in the card; never allowed to delay or fail the verdict
-                    await asyncio.wait_for(asyncio.to_thread(add_commentary, v, ws), COMMENTARY_TIMEOUT_S)
+                    work = copy.deepcopy(v)   # a worker thread that outlives the timeout must never touch a card that was already sent
+                    await asyncio.wait_for(asyncio.to_thread(add_commentary, work, ws), COMMENTARY_TIMEOUT_S)
+                    v["analysis"] = work["analysis"]
                 except Exception:
                     pass
-            try:   # Case Assist (Scenario A / B) for a proposition the judgment does not carry; never allowed to delay or fail the verdict
-                await asyncio.wait_for(asyncio.to_thread(case_assist_for, v, deps), CASE_ASSIST_TIMEOUT_S)
-            except Exception:
-                v.setdefault("case_assist", [])
+            v.setdefault("case_assist", [])
+            qualifies = mode != "existence_only" and assist_qualifies(v, deps)
+            if qualifies:
+                v["case_assist_status"] = "pending"   # the cards follow as a `case_assist` event; the browser shows a skeleton meanwhile
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
+            if qualifies:
+                assists.append(asyncio.create_task(finish_assist(v)))
         else:
             u = unresolved_dict(c, payload, (locations or {}).get(c["id"]), (variants or {}).get(c["id"]))
             unresolved.append(u)
             await emit({"type": "citation_unresolved", **u})
 
     await asyncio.gather(*(one(c) for c in citations))
+    await asyncio.gather(*assists)   # `completed` is never sent before the last card has its resolution
     return verdicts, unresolved

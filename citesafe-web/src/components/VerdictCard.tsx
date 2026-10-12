@@ -1,7 +1,7 @@
 "use client";
 
 import { parseLocation, useOpenSource } from "@/components/SourcePanel";
-import { RecommendationCard } from "@/components/RecommendationCard";
+import { CaseAssistBlock } from "@/components/RecommendationCard";
 import { useState } from "react";
 import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -116,13 +116,13 @@ function LocationRef({ text }: { text: string }) {
   );
 }
 
-function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_locations"> }) {
+function Locations({ v, compact = false }: { v: Pick<CardData, "brief_location" | "brief_locations">; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const all = Array.from(new Set((v.brief_locations?.length ? v.brief_locations : v.brief_location ? [v.brief_location] : []).map(cleanLocation).filter(Boolean)));
   if (!all.length) return null;
   const rest = all.slice(1);
   return (
-    <div className="mt-4 font-mono text-[11px] tracking-wide text-stone-500">
+    <div className={cn("font-mono text-[11px] tracking-wide text-stone-500", compact ? "" : "mt-4")}>
       <p>
         <LocationRef text={all[0]} />
         {rest.length > 0 && (
@@ -148,6 +148,24 @@ function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_location
       )}
     </div>
   );
+}
+
+/** BLOCK 1 of a card: what the brief claims, with its place in the brief as a link in the header row. */
+function ClaimBlock({ v }: { v: CardData }) {
+  return (
+    <div className="mt-4" data-testid="block-claimed">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-sm font-semibold uppercase tracking-wide text-slate-900">Claimed in brief</p>
+        <Locations v={v} compact />
+      </div>
+      <p className="mt-1.5 text-sm leading-relaxed text-slate-800">{v.claim}</p>
+    </div>
+  );
+}
+
+/** A card whose proposition the judgment was not found to carry: it always gets a resolution block. */
+function isUnconfirmed(v: CardData) {
+  return v.verdict === "RATIO_UNCONFIRMED" || v.analysis?.substance_verification?.status === "PRINCIPLE_NOT_FOUND";
 }
 
 export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKind; pending?: boolean }) {
@@ -217,8 +235,11 @@ export function CommentaryLinks({ analysis }: { analysis?: Analysis | null }) {
   const links: CommentaryLink[] = ext?.commentary_and_analysis ?? [];
   if (!ext || (links.length === 0 && ext.commentary_status !== "none_found")) return null;
   return (
-    <div className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm" data-testid="commentary">
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Commentary &amp; analysis</p>
+    <details className="group mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm" data-testid="commentary">
+      <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+        <span>Practice Notes &amp; Articles ({links.length})</span>
+        <ChevronDown size={14} aria-hidden className="transition-transform group-open:rotate-180" />
+      </summary>
       {links.length > 0 ? (
         <>
           <ol className="mt-2 space-y-1.5">
@@ -244,7 +265,7 @@ export function CommentaryLinks({ analysis }: { analysis?: Analysis | null }) {
           {ext.suggested_query_terms?.length ? ` Try searching: ${ext.suggested_query_terms.join(", ")}.` : ""}
         </p>
       )}
-    </div>
+    </details>
   );
 }
 
@@ -282,6 +303,8 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 export interface CardData {
   analysis?: Analysis | null;
   case_assist?: RecommendationCardData[];
+  case_assist_status?: string | null;
+  case_assist_notice?: string | null;
   source_anchor?: SourceAnchor | null;
   diff_ops?: DiffOp[] | null;
   quote_ratio?: number | null;
@@ -596,7 +619,7 @@ export function VerdictCard({
         </div>
       )}
 
-      {v.verdict !== "FABRICATED_PRECEDENT" && <Locations v={v} />}
+      {v.verdict !== "FABRICATED_PRECEDENT" && v.verdict !== "RATIO_UNCONFIRMED" && v.verdict !== "VERIFIED_GOOD_LAW" && <Locations v={v} />}
 
       {v.verdict === "MISQUOTED_JUDGMENT" && (
         <div className="mt-2 grid overflow-hidden rounded-lg border border-stone-200 sm:grid-cols-2">
@@ -606,7 +629,7 @@ export function VerdictCard({
           </div>
           <div className="border-t border-stone-200 bg-white p-5 sm:border-l sm:border-t-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-              Actual Ratio Decidendi
+              What this judgment actually ruled
               <InfoTip term="Ratio Decidendi" />
             </p>
             <p className="mt-2 text-sm leading-relaxed">{v.actual_holding || v.reason}</p>
@@ -615,39 +638,37 @@ export function VerdictCard({
         </div>
       )}
 
-      {v.verdict === "VERIFIED_GOOD_LAW" && (
-        <p className="mt-2 text-sm">
-          <span className="font-medium">Claimed in brief:</span> {v.claim}
-        </p>
-      )}
+      {v.verdict === "VERIFIED_GOOD_LAW" && <ClaimBlock v={v} />}
 
       {v.verdict === "RATIO_UNCONFIRMED" && (
-        <div className="mt-2 space-y-2">
-          <p className="text-sm">
-            <span className="font-medium">Claimed in brief:</span> {v.claim}
-          </p>
+        <div className="mt-2">
           <div
             className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-3 text-sm leading-relaxed text-[#92400E]"
             data-testid="ratio-unconfirmed-notice"
           >
             {RATIO_UNCONFIRMED_NOTICE}
           </div>
-          {v.analysis?.court_analysis.closest_passage.text && (
-            <div className="rounded-lg border border-stone-200 bg-white p-3 text-sm" data-testid="closest-passage">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                Closest passage in the judgment
-                {v.analysis.court_analysis.closest_passage.paragraph_or_line ? ` · ${v.analysis.court_analysis.closest_passage.paragraph_or_line}` : ""}
-              </p>
-              <p className="mt-1.5 leading-relaxed">{v.analysis.court_analysis.closest_passage.text}</p>
-              <p className="mt-1.5 text-xs text-stone-600">{v.analysis.court_analysis.diff_analysis.summary_of_contrast}</p>
-            </div>
-          )}
-          {v.actual_holding && (
-            <p className="text-sm">
-              <span className="font-medium">Actual Ratio Decidendi<InfoTip term="Ratio Decidendi" />:</span> {v.actual_holding}
+          <ClaimBlock v={v} />
+          <div className="mt-4" data-testid="block-ruled">
+            <p className="text-sm font-semibold uppercase tracking-wide text-slate-900">
+              What this judgment actually ruled
+              <InfoTip term="Ratio Decidendi" />
             </p>
-          )}
-          {v.url && <SourceLink url={v.url} />}
+            <p className="mt-1.5 text-sm leading-relaxed text-slate-800">
+              {v.actual_holding || "The judgment does not address the proposition asserted in the brief."}
+            </p>
+            {v.analysis?.court_analysis.closest_passage.text && (
+              <div className="ml-4 mt-3 border-l-2 border-stone-300 pl-3 text-sm" data-testid="closest-passage">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  Closest passage in the judgment
+                  {v.analysis.court_analysis.closest_passage.paragraph_or_line ? ` · ${v.analysis.court_analysis.closest_passage.paragraph_or_line}` : ""}
+                </p>
+                <p className="mt-1.5 leading-relaxed">{v.analysis.court_analysis.closest_passage.text}</p>
+                <p className="mt-1.5 text-xs text-stone-600">{v.analysis.court_analysis.diff_analysis.summary_of_contrast}</p>
+              </div>
+            )}
+            {v.url && <SourceLink url={v.url} />}
+          </div>
         </div>
       )}
 
@@ -686,11 +707,7 @@ export function VerdictCard({
 
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
 
-      {(v.case_assist ?? []).map((c) => (
-        <RecommendationCard key={c.id} card={c} />
-      ))}
-
-      <CommentaryLinks analysis={v.analysis} />
+      {isUnconfirmed(v) && <CaseAssistBlock status={v.case_assist_status} cards={v.case_assist} notice={v.case_assist_notice} />}
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 
@@ -714,6 +731,8 @@ export function VerdictCard({
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && (
         <p className="mt-4 border-t border-stone-200 pt-3 text-xs italic leading-relaxed text-stone-600">{SEMI_CAUTION}</p>
       )}
+
+      <CommentaryLinks analysis={v.analysis} />
     </article>
   );
 }

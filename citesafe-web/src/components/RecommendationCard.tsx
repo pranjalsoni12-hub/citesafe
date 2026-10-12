@@ -38,7 +38,7 @@ export function RecommendationCard({ card }: { card: Card }) {
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
   return (
-    <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-sm" data-testid="case-assist">
+    <div className="mt-3 rounded-lg border border-amber-200 bg-white p-3 text-sm" data-testid="case-assist">
       <div className="flex items-center justify-between gap-2">
         <span className="rounded-full border border-amber-300 bg-white px-2 py-px text-[10px] font-semibold uppercase tracking-wider text-amber-800">
           {BADGE[card.type]}
@@ -66,5 +66,32 @@ export function RecommendationCard({ card }: { card: Card }) {
         </details>
       )}
     </div>
+  );
+}
+
+/** The uniform fallback shown when no authority cleared the corroboration threshold (or the search could not run). */
+export const NO_AUTHORITY_NOTICE =
+  "No binding Supreme Court or High Court authority meeting the corroboration threshold was identified for this proposition. Manual primary-record review required.";
+
+/** BLOCK 3 of an unconfirmed card: ALWAYS renders (searching skeleton, the recommended precedent with its draft box, or the uniform banner). */
+export function CaseAssistBlock({ status, cards, notice }: { status?: string | null; cards?: Card[]; notice?: string | null }) {
+  const list = cards ?? [];
+  return (
+    <section className="mt-4 rounded-xl border-2 border-amber-300 bg-amber-50/40 p-4" data-testid="case-assist-block" aria-label="Resolution and case assist">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-900">Resolution / Case Assist</p>
+      {list.length > 0 ? (
+        list.map((c) => <RecommendationCard key={c.id} card={c} />)
+      ) : status === "pending" ? (
+        <div className="mt-3" role="status" aria-live="polite">
+          <div className="h-3 w-2/3 animate-pulse rounded bg-amber-200/70" />
+          <div className="mt-2 h-3 w-1/2 animate-pulse rounded bg-amber-200/70" />
+          <p className="mt-2 text-xs text-stone-600">Looking for a Supreme Court or High Court authority that states this proposition…</p>
+        </div>
+      ) : (
+        <p className="mt-2 rounded-lg border border-amber-300 bg-white p-3 text-sm leading-relaxed text-amber-900" data-testid="no-authority-notice">
+          {notice || NO_AUTHORITY_NOTICE}
+        </p>
+      )}
+    </section>
   );
 }

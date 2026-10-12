@@ -420,6 +420,13 @@ export function VerificationConsole() {
         case "citation_resolved":
           setVerdicts((v) => upsert(v, e.data));
           break;
+        case "case_assist":   // the card's resolution (cards, or the uniform notice) arrives after the verdict
+          setVerdicts((list) =>
+            list.map((v) =>
+              v.id === e.id ? { ...v, case_assist: e.cards, case_assist_status: e.status, case_assist_notice: e.notice ?? null } : v,
+            ),
+          );
+          break;
         case "citation_unresolved": {
           const { type: _t, ...u } = e;
           void _t;

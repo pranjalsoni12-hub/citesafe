@@ -94,6 +94,9 @@ S = {
     "small": _style("small", fontSize=8, leading=10, textColor=MUTED),
     "cell": _style("cell", fontSize=8.5, leading=11),
     "narr": _style("narr", fontSize=8.5, leading=13.2, spaceAfter=10),          # 1.55 line height, 10pt between blocks
+    "indent_cell": _style("indent_cell", fontSize=8.5, leading=11, leftIndent=14),
+    "indent_narr": _style("indent_narr", fontSize=8.5, leading=13.2, spaceAfter=4, leftIndent=14),
+    "indent_small": _style("indent_small", fontSize=8, leading=10, textColor=MUTED, leftIndent=14),
     "toa": _style("toa", fontSize=8.5, leading=12.3),                           # 1.45 line height
     "toab": _style("toab", fontName="Helvetica-Bold", fontSize=8.5, leading=12.3),
     "legend": _style("legend", fontSize=8.5, leading=12.3),
@@ -393,12 +396,13 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         body.append(t)
         near, where = v.get("judgment_holding_snippet"), _anchor_text(v.get("source_anchor"))
+        body += [Spacer(1, 5), Paragraph("<b>WHAT THIS JUDGMENT ACTUALLY RULED</b>", S["cell"])]
+        body.append(Paragraph(_t(v["actual_holding"]) if v.get("actual_holding") else
+                              "The judgment does not address the proposition asserted in the brief.", S["narr"]))
         if near and not any(c.get("operative_ratio_excerpt") == near for c in v.get("case_assist") or []):   # a pinpoint card prints it once
-            body += [Spacer(1, 4), Paragraph(f"<b>Closest passage in the judgment</b>{(' | ' + _t(where)) if where else ''}", S["cell"]),
-                     Paragraph(_t(near), S["narr"]),
-                     Paragraph("This passage does not state or apply the rule counsel asserted. Check the pinpoint paragraph before relying on the point.", S["small"])]
-        if v.get("actual_holding"):
-            body += [Spacer(1, 4), Paragraph(f'<b>Actual Ratio Decidendi:</b> {_t(v["actual_holding"])}', S["narr"])]
+            body += [Spacer(1, 3), Paragraph(f"<b>Closest passage in the judgment</b>{(' | ' + _t(where)) if where else ''}", S["indent_cell"]),
+                     Paragraph(_t(near), S["indent_narr"]),
+                     Paragraph("This passage does not state or apply the rule counsel asserted. Check the pinpoint paragraph before relying on the point.", S["indent_small"])]
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
                               "Do not cite it until you have the judgment in hand." + (f"<br/><b>Why:</b> {_t(v.get('reason'))}" if v.get("reason") else ""), S["cell"])]],
@@ -524,14 +528,27 @@ def _draft_box(text: str) -> Table:
     return t
 
 
+def _resolution_banner(notice: str) -> Table:
+    t = Table([[Paragraph(_t(notice), S["cell"])]], colWidths=[174 * mm])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFBEB")), ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#D97706")),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                           ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    return t
+
+
 def _case_assist(v: Dict) -> List:
     """The whole Case Assist card under the callout: badge, framing, advocate-style formulation, the authority and its pinpoint, the verbatim
     excerpt, the ready-to-insert draft box, the disclaimer and the alternate authority. Each card stays on one page when it fits."""
     out: List = []
-    for c in v.get("case_assist") or []:
+    cards = v.get("case_assist") or []
+    if v.get("case_assist_status") in ("none", "pending") and not cards:   # an unconfirmed card ALWAYS carries its resolution
+        from src.case_assist import NO_AUTHORITY_NOTICE
+        out.append(KeepTogether([Spacer(1, 6), Paragraph("<b>RESOLUTION / CASE ASSIST</b>", S["cell"]), Spacer(1, 2),
+                                 _resolution_banner(v.get("case_assist_notice") or NO_AUTHORITY_NOTICE)]))
+    for c in cards:
         t = c.get("target_citation") or {}
         label = "Closest operative passage" if c.get("type") == "SCENARIO_A_PINPOINT" else "Suggested replacement authority"
-        card: List = [Spacer(1, 6), Paragraph(f"<b>Case Assist: {label}</b>", S["cell"])]
+        card: List = [Spacer(1, 6), Paragraph("<b>RESOLUTION / CASE ASSIST</b>", S["cell"]), Paragraph(f"<b>{label}</b>", S["cell"])]
         if c.get("framing_reason"):
             card.append(Paragraph(_t(c["framing_reason"]), S["small"]))
         if c.get("advocate_style_formulation"):
@@ -557,7 +574,7 @@ def _commentary(v: Dict[str, Any]) -> List[Any]:
     links = [x for x in ext.get("commentary_and_analysis") or [] if isinstance(x, dict) and x.get("url") and x.get("title")]
     if not links:
         return []
-    out: List[Any] = [Spacer(1, 4), Paragraph("<b>Commentary &amp; analysis</b>", S["cell"])]
+    out: List[Any] = [Spacer(1, 4), Paragraph(f"<b>Practice Notes &amp; Articles ({len(links)})</b>", S["cell"])]
     for x in links[:4]:
         url = escape(x["url"], {chr(34): "&quot;"})
         label = _t(x.get("badge_label") or "Commentary").replace(" ", "&nbsp;")   # the bracketed label never breaks across lines: '[Doctrinal Analysis]' stays whole

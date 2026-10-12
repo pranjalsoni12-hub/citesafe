@@ -119,6 +119,8 @@ export interface Analysis {
   };
 }
 
+export type CaseAssistStatus = "pending" | "found" | "none";
+
 export type RecommendationCardType = "SCENARIO_A_PINPOINT" | "SCENARIO_B_REPLACEMENT" | "OMITTED_COMPANION_PRECEDENT" | "UNPLEADED_GROUND";
 
 export interface TargetCitation {
@@ -159,6 +161,10 @@ export interface Verdict {
   id: string;
   /** Case Assist suggestions for a proposition the judgment does not carry. */
   case_assist?: RecommendationCard[];
+  /** pending (still searching) | found | none. Present exactly on Ratio Unconfirmed / Principle Not Found cards. */
+  case_assist_status?: CaseAssistStatus | null;
+  /** The uniform "no authority identified" notice when the status is none. */
+  case_assist_notice?: string | null;
   /** Derived two-badge taxonomy, court analysis and the commentary links fetched during verification. */
   analysis?: Analysis | null;
   /** The brief put the words in quotation marks. */
@@ -265,6 +271,7 @@ export type VerifyEvent =
   | { type: "authorities"; data: Authorities }
   | { type: "progress"; current: number; total: number; citation: string; message: string }
   | { type: "citation_resolved"; data: Verdict }
+  | { type: "case_assist"; id: string; status: CaseAssistStatus; cards: RecommendationCard[]; notice?: string | null }
   | ({ type: "citation_unresolved" } & UnresolvedCitation)
   | {
       type: "completed";

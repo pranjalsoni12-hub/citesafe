@@ -7,6 +7,7 @@ import json
 import os
 import re
 import asyncio
+import copy
 from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Literal, Optional
 
@@ -151,6 +152,8 @@ class Verdict(BaseModel):
     diff_html: Optional[str] = None
     diff_ops: Optional[List[Dict[str, str]]] = None
     judgment_holding_snippet: Optional[str] = None
+    case_assist_status: Optional[str] = None   # pending | found | none (only for Ratio Unconfirmed / Principle Not Found cards)
+    case_assist_notice: Optional[str] = None
     case_assist: List[Dict[str, Any]] = []   # Scenario A / B RecommendationCards (empty unless the proposition was not found)
     analysis: Optional[Dict[str, Any]] = None   # the derived two-badge taxonomy + court analysis + commentary
     suggested_citation: Optional[str] = None   # a Potential Citation Typo: "Did you mean ...?"
@@ -412,10 +415,15 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
             if ws is not None:
                 await run_in_threadpool(add_commentary, verdict, ws)   # one search for the case; never fails the verdict
     if not existence:
-        from src.vetstream import case_assist_for
-        try:
-            await asyncio.wait_for(run_in_threadpool(case_assist_for, verdict, d), 45)
-        except Exception:
+        from src.vetstream import assist_qualifies, case_assist_for
+        if assist_qualifies(verdict, d):   # a recheck resolves the card inline (cards or the uniform notice); a failure is a notice, never blank
+            work = copy.deepcopy(verdict)
+            try:
+                await asyncio.wait_for(run_in_threadpool(case_assist_for, work, d), 90)
+                verdict.update({k: work.get(k) for k in ("case_assist", "case_assist_status", "case_assist_notice") if k in work})
+            except Exception:
+                verdict.update({"case_assist": [], "case_assist_status": "none", "case_assist_notice": "The authority search could not be completed for this proposition. Manual primary-record review required."})
+        else:
             verdict.setdefault("case_assist", [])
     if run is not None:
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
