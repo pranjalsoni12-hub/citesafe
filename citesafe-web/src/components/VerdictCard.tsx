@@ -1,11 +1,12 @@
 "use client";
 
+import { RecommendationCard } from "@/components/RecommendationCard";
 import { useState } from "react";
 import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
-import type { Analysis, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Analysis, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
@@ -255,6 +256,7 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 
 export interface CardData {
   analysis?: Analysis | null;
+  case_assist?: RecommendationCardData[];
   source_anchor?: SourceAnchor | null;
   diff_ops?: DiffOp[] | null;
   quote_ratio?: number | null;
@@ -658,6 +660,10 @@ export function VerdictCard({
       )}
 
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
+
+      {(v.case_assist ?? []).map((c) => (
+        <RecommendationCard key={c.id} card={c} />
+      ))}
 
       <CommentaryLinks analysis={v.analysis} />
 

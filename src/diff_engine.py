@@ -173,7 +173,7 @@ def anchor_of(text: str, offset: int, court: Optional[str] = None) -> Dict[str, 
     * neither: `relative` position in the document (Near Beginning ... Near Conclusion) and the line in the document."""
     text = text or ""
     offset = max(0, min(offset, len(text)))
-    marks = [m for m in _PARA_MARK.finditer(text[:offset + 8]) if m.start() < offset]   # +8: a marker right before the offset needs its lookahead
+    marks = [m for m in _PARA_MARK.finditer(text[:offset + 8]) if m.start() <= offset]   # +8: a marker right before the offset needs its lookahead
     if marks:
         m = marks[-1]
         return {"para": int(m.group(1) or m.group(2)), "line": text.count("\n", m.start(), offset) + 1, "court": court, "heading": None, "relative": None}

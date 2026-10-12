@@ -415,6 +415,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
             if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     body += _quote_grounding(v)
+    body += _case_assist(v)
     body += _commentary(v)
     cor = _corroboration(v)
     if cor:
@@ -508,6 +509,21 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
     if accuracy == "verbatim" and where:
         return [Spacer(1, 3), Paragraph(f'<font color="#065F46"><b>Verified Verbatim Match ({_t(where)})</b></font>', S["cell"])]
     return []
+
+
+def _case_assist(v: Dict) -> List:
+    """Case Assist suggestions under the amber callout: framing, the authority with its pinpoint, the verbatim excerpt and the disclaimer."""
+    out: List = []
+    for c in v.get("case_assist") or []:
+        t = c.get("target_citation") or {}
+        label = "Right case, wrong pinpoint" if c.get("type") == "SCENARIO_A_PINPOINT" else "Suggested replacement authority"
+        head = " | ".join(x for x in (t.get("case_name"), t.get("reporter"), t.get("court"), t.get("bench_strength"),
+                                      f"para {t['pinpoint_paragraph']}" if t.get("pinpoint_paragraph") else "") if x)
+        out += [Spacer(1, 4), Paragraph(f"<b>Case Assist: {label}</b>", S["cell"]), Paragraph(_t(c.get("framing_reason")), S["small"]),
+                Paragraph(_t(head), S["narr"]), Paragraph(f'"{_t(c.get("operative_ratio_excerpt"))}"', S["narr"])]
+        if c.get("disclaimer"):
+            out.append(Paragraph(_t(c["disclaimer"]), S["small"]))
+    return out
 
 
 def _commentary(v: Dict[str, Any]) -> List[Any]:

@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from src.taxonomy import attach
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
+from src.case_assist import add_case_assist, make_draft_fn, triggered as assist_triggered
 from src.commentary import add_commentary
 from src.graph import Deps, _web_search, check_existence, vet_entity
 from src.retriever import citation_variants
@@ -27,6 +28,7 @@ _CLASS = {"VERIFIED_GOOD_LAW": JUDGMENT_FULL_TEXT, "MISQUOTED_JUDGMENT": JUDGMEN
           "UNVERIFIED_REFERENCE": MENTION_ONLY, "FABRICATED_PRECEDENT": NONE}
 
 COMMENTARY_TIMEOUT_S = 20
+CASE_ASSIST_TIMEOUT_S = 45
 Emit = Callable[[Dict], Awaitable[None]]
 
 
@@ -35,6 +37,15 @@ def is_pending(v: Dict[str, Any]) -> bool:
     Resolving it replaces the verdict, so no flag is needed (older saved runs have none)."""
     d = v.get("discrepancy") or {}
     return v.get("verdict") == "UNVERIFIED_REFERENCE" and d.get("kind") == "external"
+
+
+def case_assist_for(v: Dict, deps: Deps) -> Dict:
+    """Sets v['case_assist'] (always present, [] unless the card qualifies and a search service / document source is available)."""
+    v.setdefault("case_assist", [])
+    from src import retriever
+    if assist_triggered(v) and (deps.search_fn is not None or retriever.get_ik_token()):
+        add_case_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client))
+    return v
 
 
 def clean_claim(claim: str, case_name: str) -> str:
@@ -227,6 +238,10 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                     await asyncio.wait_for(asyncio.to_thread(add_commentary, v, ws), COMMENTARY_TIMEOUT_S)
                 except Exception:
                     pass
+            try:   # Case Assist (Scenario A / B) for a proposition the judgment does not carry; never allowed to delay or fail the verdict
+                await asyncio.wait_for(asyncio.to_thread(case_assist_for, v, deps), CASE_ASSIST_TIMEOUT_S)
+            except Exception:
+                v.setdefault("case_assist", [])
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
         else:

@@ -442,7 +442,12 @@ def closest_passage(text: str, claim: str) -> Optional[Dict[str, object]]:
     if not ranked:
         return None
     _, cov, i = ranked[0]
-    p = paras[i]
+    return {**_narrowed(text, paras[i], q), "coverage": cov}
+
+
+def _narrowed(text: str, p: Para, q: Dict[str, float]) -> Dict[str, object]:
+    """The whole sentences of paragraph `p` that carry the query's terms (the best sentence grown to its neighbours while it fits):
+    {'snippet', 'anchor', 'start'}, opening and closing on sentence boundaries."""
     spans = sentence_spans(text[p.start:p.end])
     start, end = p.start, p.end
     if len(spans) > 1:
@@ -458,4 +463,49 @@ def closest_passage(text: str, claim: str) -> Optional[Dict[str, object]]:
             if not grew:
                 break
         start, end = p.start + spans[lo][0], p.start + spans[hi][1]
-    return {"snippet": extract_passage(text, start, end), "anchor": anchor_of(text, start), "coverage": cov}
+    return {"snippet": extract_passage(text, start, end), "anchor": anchor_of(text, start), "start": start}
+
+
+def best_paragraph(text: str, claim: str) -> Optional[Dict[str, object]]:
+    """The paragraph of the judgment most similar to the claim by TF-IDF cosine over the judgment's own paragraphs (stems, provisions, acronyms):
+    {'similarity' 0..1, 'snippet', 'anchor', 'start'}, or None. One-line dispositions and the opening recital of the record never qualify.
+    Lexical and deterministic: no embedding model, no cost."""
+    text = (text or "").strip()
+    claim_toks = tokens_of(claim)
+    if not text or not claim_toks:
+        return None
+    paras = paragraphs(text)
+    docs = [tokens_of(p.text) for p in paras]
+    n = len(docs)
+    if not n:
+        return None
+    df: Dict[str, int] = {}
+    for d in docs:
+        for t in set(d):
+            df[t] = df.get(t, 0) + 1
+    idf = lambda t: math.log(1 + n / (1 + df.get(t, 0)))   # noqa: E731
+
+    def vec(toks: Sequence[str]) -> Dict[str, float]:
+        tf: Dict[str, int] = {}
+        for t in toks:
+            tf[t] = tf.get(t, 0) + 1
+        return {t: (1 + math.log(f)) * idf(t) for t, f in tf.items()}
+
+    qv = vec(claim_toks)
+    qn = math.sqrt(sum(x * x for x in qv.values())) or 1.0
+    lead = int(n * FACTS_SHARE)
+    best: Optional[Tuple[float, int]] = None
+    for i, d in enumerate(docs):
+        if not d or is_disposition(paras[i].text) or (i < lead and is_factual_narrative(paras[i].text)):
+            continue
+        dv = vec(d)
+        dot = sum(w * dv[t] for t, w in qv.items() if t in dv)
+        if not dot:
+            continue
+        sim = dot / (qn * (math.sqrt(sum(x * x for x in dv.values())) or 1.0))
+        if best is None or sim > best[0]:
+            best = (sim, i)
+    if best is None:
+        return None
+    q = query_terms(claim)
+    return {"similarity": round(min(best[0], 1.0), 4), **_narrowed(text, paras[best[1]], q or {t: 1.0 for t in set(claim_toks)})}

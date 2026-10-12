@@ -119,8 +119,37 @@ export interface Analysis {
   };
 }
 
+export type RecommendationCardType = "SCENARIO_A_PINPOINT" | "SCENARIO_B_REPLACEMENT" | "OMITTED_COMPANION_PRECEDENT" | "UNPLEADED_GROUND";
+
+export interface TargetCitation {
+  case_name: string;
+  reporter: string;
+  court: string;
+  bench_strength?: string;
+  pinpoint_paragraph?: string;
+}
+
+/** One Case Assist / Fortify suggestion (src/case_assist.py); every card type shares this shape. */
+export interface RecommendationCard {
+  id: string;
+  type: RecommendationCardType;
+  is_premium_tier: boolean;
+  issue_or_ground_anchor: string;
+  framing_reason: string;
+  advocate_style_formulation: string;
+  target_citation: TargetCitation;
+  operative_ratio_excerpt: string;
+  ready_to_insert_draft_text: string;
+  disclaimer?: string;
+  actions: { can_auto_replace: boolean; can_copy: boolean; recalculate_card_id?: string };
+  /** Further authorities for the same proposition (collapsible drawer). */
+  alternates?: { target_citation: TargetCitation; operative_ratio_excerpt: string; ready_to_insert_draft_text: string }[];
+}
+
 export interface Verdict {
   id: string;
+  /** Case Assist suggestions for a proposition the judgment does not carry. */
+  case_assist?: RecommendationCard[];
   /** Derived two-badge taxonomy, court analysis and the commentary links fetched during verification. */
   analysis?: Analysis | null;
   /** The brief put the words in quotation marks. */

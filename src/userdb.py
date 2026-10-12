@@ -142,6 +142,7 @@ def upgrade_legacy(state: Optional[dict]) -> Optional[dict]:
             if v.get("verdict") == "AUTHENTIC_RECORD":
                 v["verdict"] = "UNVERIFIED_REFERENCE"
                 moved += 1
+            v.setdefault("case_assist", [])   # saved before Case Assist existed
             if not v.get("analysis"):
                 attach(v)   # saved before the two-badge taxonomy existed
     summ = state.get("summary")
