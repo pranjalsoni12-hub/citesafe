@@ -21,8 +21,8 @@ from src.retrieval import best_paragraph, corroborated, provisions
 # Lexical cosine on legal paragraphs runs far below dense-embedding cosine, so the 0.78 of the product spec is recalibrated on the regression
 # fixtures and live judgments (scripts/calibrate_case_assist.py) and kept in this one constant. Live run (5 landmark pairs): a proposition
 # against the judgment that carries it scored 0.10-0.59 (low when the brief paraphrases heavily), against an unrelated judgment 0.10-0.25.
-# 0.30 sits above the unrelated band: only reached after the verifier already said 'not located', so the safe error is Scenario B, not A.
-SCENARIO_A_THRESHOLD = 0.30
+# 0.38 clears boilerplate overlap (arbitration / contract / claims vocabulary reaches ~0.30 on background paragraphs): a false pinpoint is worse than a replacement search, and A is only reached after the verifier said "not located".
+SCENARIO_A_THRESHOLD = 0.38
 MAX_QUERY_TERMS = 6
 FETCHES_PER_TIER = 3
 MAX_FETCHES = 6
