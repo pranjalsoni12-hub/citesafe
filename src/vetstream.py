@@ -10,7 +10,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from src.taxonomy import attach
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
-from src.case_assist import add_case_assist, make_draft_fn, triggered as assist_triggered
+from src.case_assist import add_case_assist, make_draft_fn, make_terms_fn, triggered as assist_triggered
 from src.commentary import add_commentary
 from src.graph import Deps, _web_search, check_existence, vet_entity
 from src.retriever import citation_variants
@@ -44,7 +44,7 @@ def case_assist_for(v: Dict, deps: Deps) -> Dict:
     v.setdefault("case_assist", [])
     from src import retriever
     if assist_triggered(v) and (deps.search_fn is not None or retriever.get_ik_token()):
-        add_case_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client))
+        add_case_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client), terms_fn=make_terms_fn(deps.client))
     return v
 
 

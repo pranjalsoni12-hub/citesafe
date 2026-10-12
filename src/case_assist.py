@@ -16,7 +16,7 @@ import re
 from typing import Callable, Dict, List, Optional
 
 from src.diff_engine import best_match
-from src.retrieval import best_paragraph, corroborated, provisions
+from src.retrieval import best_paragraph, corroborated, is_complete_sentence, provisions
 
 # Lexical cosine on legal paragraphs runs far below dense-embedding cosine, so the 0.78 of the product spec is recalibrated on the regression
 # fixtures and live judgments (scripts/calibrate_case_assist.py) and kept in this one constant. Live run (5 landmark pairs): a proposition
@@ -26,6 +26,7 @@ SCENARIO_A_THRESHOLD = 0.38
 MAX_QUERY_TERMS = 6
 FETCHES_PER_TIER = 3
 MAX_FETCHES = 6
+MAX_SEARCHES = 6
 MAX_ALTERNATES = 1
 QUOTE_OK = 0.95
 DISCLAIMER = ("Suggested from the court record for your due diligence: read the full judgment, confirm it is still good law and that it binds "
@@ -75,11 +76,107 @@ def _tiers(court: Optional[str]) -> List[str]:
     return list(dict.fromkeys(tiers))
 
 
-def query_for(claim: str) -> str:
-    """A concise search of the proposition itself: its statutory provisions and its first distinctive words (never party names)."""
-    from src.verifier import distinctive_terms
-    terms = [re.sub(r"_", " ", p) for p in provisions(claim)][:2] + distinctive_terms(claim)
-    return " ".join(list(dict.fromkeys(terms))[:MAX_QUERY_TERMS])
+_HEADING_RUN = re.compile(r"(?:\b[A-Z][A-Z'’&-]+\b[\s:,;.\-—–]*){3,}")
+_ARG_PREAMBLE = re.compile(r"\b(?:[A-Z][\w.&'’-]*\s+){0,3}(?:'s|’s)\s+(?:arguments?|submissions?|contentions?)\b|"
+                           r"\b(?:contends?|submits?|argues?|avers?|states?|alleges?|asserts?|urges?)\s+that\b|^\W*[A-Z]\.\s+", re.I)
+_DATE = re.compile(r"(?:\b(?:dated|on)\s+)?\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+\w+,?\s+\d{4}\b")
+_WORD = re.compile(r"[A-Za-z][A-Za-z'’-]*|[.;:!?]|,")
+_STOP = set("""a an the of in on at to for from by with and or nor but as is are was were be been being it its this that these those which who whom
+whose where when while whether if then than so such not no any all each every both either neither some more most other another same also only
+very has have had do does did can could may might shall should will would must into upon under over about after before within without between
+through during against per via their there them they he she his her we our you your i""".split())
+_DRAFTING = set("""argument arguments contends contention submission submissions learned counsel court courts judgment judgement hold holds held
+present validity applying apply applied including include includes freely voluntarily executed knowledge implications dated being thereof
+therein herein hereby aforesaid respective instant matter case cases party parties contractor employer petitioner respondent appellant
+claimant principle principles ratio proposition""".split())
+
+
+def _stop_word(w: str) -> bool:
+    from src.verifier import _GENERIC_TERMS
+    lw = w.lower()
+    return lw in _STOP or lw in _DRAFTING or lw in _GENERIC_TERMS or len(lw) < 4
+
+
+def _heading_and_body(claim: str):
+    """(heading words, body text): an all-caps run of 3+ words is a heading, not part of the argument; its words are the best legal terms."""
+    c = _DATE.sub(" ", claim or "")
+    c = re.sub(r"^\s*\d{1,3}\s*[-—–.)]\s*", "", c)
+    heads = [m.group(0) for m in _HEADING_RUN.finditer(c)]
+    body = _HEADING_RUN.sub(" . ", c)
+    return heads, _ARG_PREAMBLE.sub(" . ", body)
+
+
+def _phrases(text: str, *, drop_acronyms: bool) -> List[str]:
+    """Runs of 1-3 content words between function words / punctuation, in order, lower-cased (every phrase is a substring of the text)."""
+    out, run = [], []
+    for tok in _WORD.findall(text or ""):
+        if re.match(r"[A-Za-z]", tok) and not _stop_word(tok) and not (drop_acronyms and len(tok) > 1 and tok.isupper()):
+            run.append(tok.lower().replace("’", "'"))
+            continue
+        if run:
+            out.append(run)
+        run = []
+    if run:
+        out.append(run)
+    phrases: List[str] = []
+    for r in out:
+        for i in range(0, len(r), 3):
+            phrases.append(" ".join(r[i:i + 3]))
+    return phrases
+
+
+def proposition(claim: str) -> str:
+    """The claim as a proposition: heading, numbering, 'X's Argument ... contends that', dates and party acronyms removed (falls back to the
+    heading's words when nothing else is left). What counsel would plead, and what a judgment is compared with."""
+    heads, body = _heading_and_body(claim)
+    body = re.sub(r"\b[A-Z]{2,6}(?:'s)?\b", " ", body)
+    body = re.sub(r"\s+([.;,])", r"\1", re.sub(r"\s+", " ", re.sub(r"(?:\s*\.\s*)+(?=\S)", " ", body))).strip(" .;,")
+    if len(body.split()) < 4:
+        body = " ".join(h.strip().lower() for h in heads) or body
+    return (body[:1].upper() + body[1:] + ".") if body and body[-1] not in ".?!" else body
+
+
+def match_text(claim: str) -> str:
+    """What similarity and corroboration compare a judgment with: the proposition plus the heading's issue words."""
+    heads, _ = _heading_and_body(claim)
+    return (" ".join(h.strip().lower() for h in heads) + " " + proposition(claim)).strip()
+
+
+def legal_terms(claim: str, terms_fn: Optional[Callable] = None, limit: int = 4) -> List[str]:
+    """The legal terms of a claim for a search: heading words first (counsel names the issue there), multi-word phrases before single words, every
+    term copied from the claim itself (never a case or party name, a date, or drafting filler). A model may propose the terms (`terms_fn`);
+    each is kept only when it appears in the claim, and any failure falls back to the deterministic list."""
+    claim = claim or ""
+    low = re.sub(r"\s+", " ", claim.lower().replace("’", "'"))
+    if terms_fn is not None:
+        try:
+            got = [t.strip().lower() for t in (terms_fn(claim) or []) if isinstance(t, str) and t.strip()]
+            got = [t for t in dict.fromkeys(got) if t in low]
+            if got:
+                return got[:limit]
+        except Exception:
+            pass
+    heads, body = _heading_and_body(claim)
+    scored: List = []
+    seen = set()
+    for src, bonus, acr in (("\n".join(heads), 1.5, False), (body, 0.0, True)):
+        for ph in _phrases(src, drop_acronyms=acr):
+            if ph in seen or ph not in low:
+                continue
+            seen.add(ph)
+            scored.append((-(len(ph.split()) + bonus), len(scored), ph))
+    scored.sort()
+    return [ph for _, _, ph in scored[:limit]]
+
+
+def _rungs(terms: List[str]) -> List[str]:
+    """The search ladder: the best three terms (multi-word ones quoted), then the single best term. A rung is only tried when the one before
+    returned nothing, so an over-specific query degrades to a broad one."""
+    q = lambda ts: " ".join(f'"{t}"' if " " in t else t for t in ts)   # noqa: E731
+    rungs = [q(terms[:3])]
+    if len(terms) > 1:
+        rungs.append(q(terms[:1]))
+    return rungs
 
 
 def _pin(anchor: Optional[Dict]) -> Optional[str]:
@@ -130,8 +227,14 @@ def _scenario_a(v: Dict, claim: str, text: str, best: Dict, draft_fn) -> Dict:
     target = {"case_name": v.get("case_name") or "", "reporter": v.get("reporter") or v.get("citation") or "", "court": v.get("court") or "",
               "bench_strength": bench_strength(text), "pinpoint_paragraph": _pin(best.get("anchor"))}
     target = {k: x for k, x in target.items() if x is not None}
-    return _card("SCENARIO_A_PINPOINT", v, "The cited judgment does state this principle, but not where the brief points. Cite the operative paragraph below.",
+    return _card("SCENARIO_A_PINPOINT", v, "Closest operative passage in the cited judgment. Check it against the pinpoint in the brief before relying on it.",
                  target, str(best["snippet"]), claim, draft_fn)
+
+
+def _usable(best: Optional[Dict], claim: str) -> bool:
+    """A pinpoint worth showing counsel: similar enough, a WHOLE sentence (never a clause cut from a longer one), and carrying the claim's terms together."""
+    return bool(best) and best["similarity"] >= SCENARIO_A_THRESHOLD and is_complete_sentence(str(best["snippet"])) \
+        and corroborated(str(best["snippet"]), claim)
 
 
 def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optional[Dict]:
@@ -142,7 +245,7 @@ def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optio
     if not text or not corroborated(text, claim):
         return None
     best = best_paragraph(text, claim)
-    if not best or best["similarity"] < SCENARIO_A_THRESHOLD:
+    if not _usable(best, claim):
         return None
     bench = bench_strength(text)
     target = {"case_name": _case_name(hit.get("title") or ""), "reporter": _reporter(text, hit.get("title") or ""),
@@ -154,20 +257,29 @@ def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optio
     return {"target": target, "excerpt": str(best["snippet"]), "sim": best["similarity"], "url": url}
 
 
-def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn) -> List[Dict]:
-    q = query_for(claim)
-    if not q:
+def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn, terms_fn=None, match: Optional[str] = None, raw: Optional[str] = None) -> List[Dict]:
+    match = match or claim
+    rungs = _rungs(legal_terms(raw or match, terms_fn))
+    if not rungs:
         return []
-    fetched = 0
+    fetched = searches = 0
     for tier in _tiers(v.get("court")):
-        if fetched >= MAX_FETCHES:
+        if fetched >= MAX_FETCHES or searches >= MAX_SEARCHES:
             break
         found: List[Dict] = []
-        for hit in (search_fn(f"{q} doctypes: {tier}") or [])[:FETCHES_PER_TIER]:
+        hits: List[Dict] = []
+        for q in rungs:   # an over-specific query degrades to a broader one; the first rung that answers is used
+            if searches >= MAX_SEARCHES:
+                break
+            searches += 1
+            hits = search_fn(f"{q} doctypes: {tier}") or []
+            if hits:
+                break
+        for hit in hits[:FETCHES_PER_TIER]:
             if fetched >= MAX_FETCHES:
                 break
             fetched += 1
-            c = _candidate(hit, claim, doc_fn, v.get("url"))
+            c = _candidate(hit, match, doc_fn, v.get("url"))
             if c and c["target"]["case_name"].lower() != (v.get("case_name") or "").lower():
                 found.append(c)
         if found:
@@ -182,25 +294,29 @@ def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn) -> List[Dict]:
     return []
 
 
-def build_cards(v: Dict, *, doc_fn: Callable, search_fn: Callable, draft_fn: Optional[Callable] = None) -> List[Dict]:
+def build_cards(v: Dict, *, doc_fn: Callable, search_fn: Callable, draft_fn: Optional[Callable] = None, terms_fn: Optional[Callable] = None) -> List[Dict]:
     """The Case Assist cards for one verdict ([] when it does not qualify or nothing trustworthy is found)."""
-    claim = (v.get("claim") or "").strip()
+    raw = (v.get("claim") or "").strip()
+    claim = proposition(raw) or raw
+    match = match_text(raw) or raw
     if not triggered(v) or not claim or not v.get("url"):
         return []
     text = doc_fn(v["url"])
     if not text:
         return []
-    best = best_paragraph(text, claim)
-    if best and best["similarity"] >= SCENARIO_A_THRESHOLD:
+    best = best_paragraph(text, match)
+    if _usable(best, match):
         return [_scenario_a(v, claim, text, best, draft_fn)]
-    return _scenario_b(v, claim, doc_fn, search_fn, draft_fn)
+    return _scenario_b(v, claim, doc_fn, search_fn, draft_fn, terms_fn, match, raw)
 
 
-def add_case_assist(v: Dict, doc_fn: Optional[Callable] = None, search_fn: Optional[Callable] = None, draft_fn: Optional[Callable] = None) -> Dict:
+def add_case_assist(v: Dict, doc_fn: Optional[Callable] = None, search_fn: Optional[Callable] = None, draft_fn: Optional[Callable] = None,
+                    terms_fn: Optional[Callable] = None) -> Dict:
     """Set v['case_assist']. Silent on any failure (an outage leaves the card without a suggestion and never touches the verdict). Returns v."""
     try:
         from src.retriever import default_search, fetch_doc_text
-        v["case_assist"] = build_cards(v, doc_fn=doc_fn or fetch_doc_text, search_fn=search_fn or default_search, draft_fn=draft_fn)
+        v["case_assist"] = build_cards(v, doc_fn=doc_fn or fetch_doc_text, search_fn=search_fn or default_search, draft_fn=draft_fn,
+                                  terms_fn=terms_fn)
     except Exception:
         v["case_assist"] = []
     return v
@@ -230,3 +346,27 @@ def make_draft_fn(client) -> Optional[Callable]:
             return json.loads(resp.text)
         return retry_call(call, provider_name(client), max_retry_after=LLM_MAX_RETRY_AFTER_S)
     return draft
+
+
+def make_terms_fn(client) -> Optional[Callable]:
+    """A model pass that picks the legal terms out of a claim (each must be copied from it; `legal_terms` drops any that is not)."""
+    if client is None:
+        return None
+    from pydantic import BaseModel
+    from src.llm import json_config, model_name, provider_name
+    from src.resilience import LLM_MAX_RETRY_AFTER_S, retry_call
+
+    class _Terms(BaseModel):
+        terms: List[str]
+
+    def pick(claim: str) -> List[str]:
+        prompt = ("From the CLAIM below, copy out at most 4 short legal terms or phrases (the doctrine or issue it turns on, e.g. a defence, a clause type, "
+                  "a statutory concept). Copy them exactly as written in the claim. No party names, dates or whole sentences.\n"
+                  f'CLAIM: {claim[:1500]}\nReturn JSON {{"terms": ["..."]}}.')
+        cfg = json_config(client, _Terms)
+
+        def call():
+            resp = client.models.generate_content(model=model_name(client=client), contents=prompt, config=cfg)
+            return json.loads(resp.text)["terms"]
+        return retry_call(call, provider_name(client), max_retry_after=LLM_MAX_RETRY_AFTER_S)
+    return pick

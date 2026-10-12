@@ -466,6 +466,14 @@ def _narrowed(text: str, p: Para, q: Dict[str, float]) -> Dict[str, object]:
     return {"snippet": extract_passage(text, start, end), "anchor": anchor_of(text, start), "start": start}
 
 
+def is_complete_sentence(text: str) -> bool:
+    """A whole sentence, fit to be shown to counsel as a pinpoint: opens on a capital, a digit or a quote (a leading paragraph number is
+    fine), ends on sentence punctuation, and has at least 8 words. A clause cut out of a longer sentence is not."""
+    t = re.sub(r"^\s*(?:\(\d{1,4}\)|\d{1,4}[.)])\s+", "", (text or "").strip())
+    t = t.replace("[...]", "").strip()
+    return bool(t) and len(t.split()) >= 8 and (t[0].isupper() or t[0].isdigit() or t[0] in "\"'“‘(") and t[-1] in ".?!\"”'’;" and t.rstrip("\"”'’")[-1:] in ".?!;"
+
+
 def best_paragraph(text: str, claim: str) -> Optional[Dict[str, object]]:
     """The paragraph of the judgment most similar to the claim by TF-IDF cosine over the judgment's own paragraphs (stems, provisions, acronyms):
     {'similarity' 0..1, 'snippet', 'anchor', 'start'}, or None. One-line dispositions and the opening recital of the record never qualify.
