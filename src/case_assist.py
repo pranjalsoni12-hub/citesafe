@@ -66,7 +66,7 @@ def _reporter(text: str, title: str) -> str:
     if m and m.group(1).strip():
         return m.group(1).split(",")[0].strip()
     d = re.search(r"on\s+(\d{1,2}\s+\w+,?\s+\d{4})", title or "")
-    return d.group(1) if d else ""
+    return f"decided {d.group(1)}" if d else ""
 
 
 def _tiers(court: Optional[str]) -> List[str]:
@@ -259,7 +259,9 @@ def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optio
 
 def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn, terms_fn=None, match: Optional[str] = None, raw: Optional[str] = None) -> List[Dict]:
     match = match or claim
-    rungs = _rungs(legal_terms(raw or match, terms_fn))
+    terms = legal_terms(raw or match, terms_fn)
+    issue = " ".join(terms[:3]) or match   # a replacement must carry the ISSUE (the legal terms together), not every fact of the brief's paragraph
+    rungs = _rungs(terms)
     if not rungs:
         return []
     fetched = searches = 0
@@ -279,7 +281,7 @@ def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn, terms_fn=None,
             if fetched >= MAX_FETCHES:
                 break
             fetched += 1
-            c = _candidate(hit, match, doc_fn, v.get("url"))
+            c = _candidate(hit, issue, doc_fn, v.get("url"))
             if c and c["target"]["case_name"].lower() != (v.get("case_name") or "").lower():
                 found.append(c)
         if found:
