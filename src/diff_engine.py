@@ -295,13 +295,44 @@ def holding_snippet(judgment: str, terms: Set[str], hint: Optional[str] = None,
 _LEADING_MARK = re.compile(r"^(?:\(\d{1,3}\)|\d{1,3}[.)])\s+")
 
 
+def sentence_spans(text: str) -> List[Tuple[int, int]]:
+    """(start, end) of every sentence of `text` (abbreviation- and initials-aware, blank lines end a sentence), whitespace trimmed."""
+    spans: List[Tuple[int, int]] = []
+    n, start = len(text), 0
+    for i in range(n):
+        if _is_boundary(text, i):
+            end = i + 1 if text[i] != "\n" else i
+            if text[start:end].strip():
+                spans.append((start + len(text[start:end]) - len(text[start:end].lstrip()), end))
+            start = i + 1
+    if text[start:].strip():
+        spans.append((start + len(text[start:]) - len(text[start:].lstrip()), n))
+    return spans
+
+
+def _cut_to_limit(body: str, limit: int) -> Tuple[str, bool]:
+    """`body` cut to at most `limit` characters at the best edge: the last complete sentence if there is one in the second half of the allowance, else the
+    last clause break (; : ,), else the last whole word. The flag says the cut fell inside a sentence (an ellipsis is due)."""
+    floor = int(limit * 0.35)
+    for i in range(min(limit, len(body)) - 1, floor, -1):
+        if _is_boundary(body, i):
+            return body[: i + 1].rstrip(), False
+    for i in range(min(limit, len(body)) - 1, floor, -1):
+        if body[i] in ";:,":
+            return body[: i + 1], True
+    return body[:limit].rsplit(" ", 1)[0], True
+
+
 def extract_passage(text: str, start: int, end: int, limit: int = MAX_SNIPPET_CHARS) -> str:
     """The passage `text[start:end]` widened to whole sentences, whitespace collapsed, the paragraph number dropped, an ellipsis on any edge that is
-    not a clean sentence boundary and a hard length limit."""
+    not a clean sentence boundary; over the length limit it is cut at a sentence end (else a clause break), never at an arbitrary character."""
     s, e, lead, trail = snap_to_sentences(text, start, end)
     body = _LEADING_MARK.sub("", " ".join(text[s:e].split()))
     if len(body) > limit:
-        body, trail = body[:limit].rsplit(" ", 1)[0], True
+        body, cut_inside = _cut_to_limit(body, limit)
+        trail = trail or cut_inside
+        if not cut_inside:
+            trail = False
     return ("... " if lead else "") + body + (" ..." if trail else "")
 
 

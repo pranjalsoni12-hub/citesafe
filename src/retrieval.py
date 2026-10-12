@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from src.diff_engine import anchor_of, best_match, extract_passage
+from src.diff_engine import MAX_SNIPPET_CHARS, anchor_of, best_match, extract_passage, sentence_spans
 
 CONFIDENT = 0.5            # share of the claim's (weighted) terms one paragraph must carry
 MIN_TERMS_PRESENT = 2      # ... and at least this many distinct terms (fewer is a coincidence, not corroboration)
@@ -147,7 +147,7 @@ def query_terms(claim: str, subject_terms: Optional[Sequence[str]] = None) -> Di
 _I = re.IGNORECASE
 _FAMILIES: Dict[str, List["re.Pattern[str]"]] = {
     "bench_opinion": [   # the bench speaks as 'we' / 'in our ...' and states a view, a holding or a conclusion
-        re.compile(r"\b(?:we|this\s+court|the\s+bench)\b[^.;]{0,80}\b(?:hold|held|declare|conclude|rule|find|opine|are\s+of\s+the\b[^.;]{0,30}\b(?:view|opinion)|"
+        re.compile(r"\b(?:we|this\s+court|the\s+bench)\b[^.;]{0,80}\b(?:hold|held|declare|conclude|rule|find(?!\s+no\b)|opine|are\s+of\s+the\b[^.;]{0,30}\b(?:view|opinion)|"
                    r"are\s+(?:\w+ly\s+)?of\s+(?:the\s+)?(?:\w+\s+){0,2}(?:view|opinion))\b", _I),
         re.compile(r"\bin\s+our\s+(?:\w+\s+){0,2}(?:view|opinion|judg(?:e)?ment|understanding)\b", _I),
         re.compile(r"\b(?:no|not\s+the\s+(?:slightest|least))\s+hesitation\s+in\s+\w+ing\b|\bunhesitatingly\b", _I),
@@ -180,6 +180,19 @@ _DECREE = re.compile(r"^\W*(?:the\s+)?(?:(?:civil\s+|writ\s+|criminal\s+)?(?:app
                      r"ordered\s+accordingly|impugned\s+(?:judg(?:e)?ment|order)\s+(?:is\s+)?(?:upheld|affirmed|set\s+aside)|no\s+order\s+as\s+to\s+costs|"
                      r"parties\s+(?:shall|to)\s+bear)", _I)
 DECREE_MAX_CHARS = 200
+_PROCEEDING = (r"(?:special\s+leave\s+petitions?|slp|(?:civil\s+|criminal\s+|writ\s+|arbitration\s+|review\s+|revision\s+|transfer\s+|contempt\s+)?"
+               r"(?:appeals?|petitions?|applications?|suits?|revisions?|references?|rule|matters?)|section\s+\d+[a-z]?\s+\w+(?:\s+\w+)?)")
+_OUTCOME = (r"(?:dismiss\w+|allow\w+|reject\w+|disposed\s+of|discharged|made\s+absolute|withdrawn|decreed|partly\s+allowed|stands?\s+(?:dismissed|allowed|disposed)|"
+            r"fails?|succeeds?)")
+_DISPOSITION = re.compile(
+    rf"(?:\b{_PROCEEDING}\b[^.;]{{0,70}}\b{_OUTCOME}\b)|"                                     # 'The SLP is dismissed (as withdrawn)', 'Criminal Appeal stands allowed'
+    r"(?:\bno\s+(?:ground|grounds|reason|case|merit|force)\b[^.;]{0,40}\b(?:interfer\w+|appeal|petition)\b)|"   # 'no ground to interfere', 'no merit in the appeal'
+    r"(?:\b(?:does|do)\s+not\s+warrant\s+(?:any\s+)?interference\b)|"
+    r"(?:\b(?:ordered\s+accordingly|so\s+ordered|no\s+order\s+as\s+to\s+costs|(?:costs?|expenses)\s+(?:shall|to)\s+(?:follow|be\s+borne)|"
+    r"(?:pending|interlocutory)\s+applications?[^.]{0,30}(?:disposed|stand))\b)|"
+    r"(?:\bimpugned\s+(?:judg(?:e)?ment|order|decree)\b[^.;]{0,30}\b(?:upheld|affirmed|set\s+aside|quashed|confirmed|sustained)\b)|"
+    r"(?:\b(?:decree|order|judg(?:e)?ment)\s+(?:is\s+)?(?:upheld|affirmed|confirmed|sustained)\b)", _I)
+DISPOSITION_MAX_CHARS = 300
 
 
 def principle_signals(paragraph: str) -> List[str]:
@@ -188,6 +201,16 @@ def principle_signals(paragraph: str) -> List[str]:
     if is_decree(text):
         return []
     return [name for name, pats in _FAMILIES.items() if any(p.search(text) for p in pats)]
+
+
+def is_disposition(paragraph: str) -> bool:
+    """A short sentence that only records how the dispute ended ('The SLP is dismissed', 'Criminal Appeal stands allowed', 'Rule is discharged', 'no ground to
+    interfere'). The outcome is never evidence about a rule, so it neither ranks, nor corroborates, nor supports an accusation. A paragraph that carries
+    ratio-signalling wording is NEVER a disposition, however it ends."""
+    t = (paragraph or "").strip()
+    if not t or len(t) > DISPOSITION_MAX_CHARS or any(p.search(t) for pats in _FAMILIES.values() for p in pats):
+        return False
+    return bool(_DISPOSITION.search(t)) or is_decree(t)
 
 
 def is_decree(paragraph: str) -> bool:
@@ -227,8 +250,8 @@ def bm25_rank(paras: Sequence[Para], terms: Dict[str, float], *, signals: bool =
     ranked = []
     lead = int(n * FACTS_SHARE)
     for i, d in enumerate(docs):
-        if is_decree(paras[i].text):
-            continue
+        if is_disposition(paras[i].text):
+            continue                                                  # an outcome sentence is not evidence about a rule
         tf: Dict[str, int] = {}
         for tok in d:
             if tok in terms:
@@ -407,8 +430,9 @@ def corroborated(text: str, claim: str, threshold: int = 15_000, terms: Optional
 
 
 def closest_passage(text: str, claim: str) -> Optional[Dict[str, object]]:
-    """The single paragraph of the judgment nearest to the claim at ANY coverage, sentence-snapped and located: {'snippet', 'anchor', 'coverage'}.
-    None when nothing in the judgment shares a term with it."""
+    """The passage of the judgment nearest to the claim at ANY coverage: {'snippet', 'anchor', 'coverage'}, or None when nothing shares a term with it.
+    The nearest paragraph is narrowed to the whole sentences that carry the claim's terms (the best sentence, grown to its neighbours while it fits), so
+    the passage opens and closes on sentence boundaries instead of at the paragraph's first words or an arbitrary character."""
     text = (text or "").strip()
     q = query_terms(claim)
     if not text or not q:
@@ -419,4 +443,19 @@ def closest_passage(text: str, claim: str) -> Optional[Dict[str, object]]:
         return None
     _, cov, i = ranked[0]
     p = paras[i]
-    return {"snippet": extract_passage(text, p.start, p.end), "anchor": anchor_of(text, p.start), "coverage": cov}
+    spans = sentence_spans(text[p.start:p.end])
+    start, end = p.start, p.end
+    if len(spans) > 1:
+        score = [_present(text[p.start + a:p.start + b], q)[0] for a, b in spans]
+        k = max(range(len(spans)), key=lambda j: (score[j], -j))
+        lo = hi = k
+        while True:   # grow to the following, then the preceding, sentence while the whole stays within the limit
+            grew = False
+            if hi + 1 < len(spans) and spans[hi + 1][1] - spans[lo][0] <= MAX_SNIPPET_CHARS:
+                hi, grew = hi + 1, True
+            if lo > 0 and spans[hi][1] - spans[lo - 1][0] <= MAX_SNIPPET_CHARS:
+                lo, grew = lo - 1, True
+            if not grew:
+                break
+        start, end = p.start + spans[lo][0], p.start + spans[hi][1]
+    return {"snippet": extract_passage(text, start, end), "anchor": anchor_of(text, start), "coverage": cov}

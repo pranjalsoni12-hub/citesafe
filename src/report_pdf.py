@@ -4,6 +4,7 @@ A formal index of every authority in a vetted brief: score, Table of Authorities
 verdict-by-verdict comparison blocks, and an audit note that says exactly what was and was not checked.
 """
 import io
+from urllib.parse import urlparse
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -518,8 +519,10 @@ def _commentary(v: Dict[str, Any]) -> List[Any]:
     out: List[Any] = [Spacer(1, 4), Paragraph("<b>Commentary &amp; analysis</b>", S["cell"])]
     for x in links[:4]:
         url = escape(x["url"], {chr(34): "&quot;"})
-        out.append(Paragraph(f'{x.get("rank", "")}. [{_t(x.get("badge_label"))}] <link href="{url}" color="#0F0E0D"><u>{_t(x["title"])}</u></link> '
-                             f'<font color="#5C554E" size="7">{_t(x.get("source_name"))}</font>', S["narr"]))
+        label = _t(x.get("badge_label") or "Commentary").replace(" ", "&nbsp;")   # the bracketed label never breaks across lines: '[Doctrinal Analysis]' stays whole
+        domain = _t(urlparse(x["url"]).netloc.lower().removeprefix("www.") or x.get("source_name") or "")
+        out.append(Paragraph(f'{x.get("rank", "")}.&nbsp;[{label}]&nbsp;<link href="{url}" color="#0F0E0D"><u>{_t(x["title"])}</u></link>'
+                             f'<font color="#5C554E" size="7"> &middot; {domain}</font>', S["narr"]))
     return out
 
 

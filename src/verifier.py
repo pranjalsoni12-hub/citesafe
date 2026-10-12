@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from src.diff_engine import anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
 from src.excerpts import focused_excerpt, select_excerpt
-from src.retrieval import build_context, closest_passage, corroborated
+from src.retrieval import build_context, closest_passage, corroborated, is_disposition
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
@@ -295,6 +295,12 @@ Skip the recital of the facts and the lower-court record, and the one-line decre
 analytical discussion. If the court endorses the rule counsel asserts, the point is supported EVEN IF the appeal was dismissed or the
 litigant lost on other, factual grounds. Choose "not_addressed" only when no such passage in the text you were given formulates or applies it."""
 
+_DISPOSITION_RULE = """OPERATIVE RATIO VS. DISPOSITION. Keep two things apart: (a) the operative legal doctrine, statutory interpretation or multi-factor test the court
+affirms or lays down in its reasoning, and (b) the formal disposition of the dispute (appeal dismissed, petition rejected, rule discharged, no ground to
+interfere, decree upheld). Judge counsel's proposition against (a) only: the disposition is never evidence for or against it. A party that lost can still be
+right on the law, and a passage that only records the outcome is not the opposite of a legal rule. If the court's analysis accepts, formulates or adopts the
+proposition as good law, it is supported whatever the final order was."""
+
 _PROMPT = _AUDITOR + """
 
 The brief states a PROPOSITION about this case. It is not a quotation, so the judgment does NOT have to repeat the
@@ -309,6 +315,8 @@ remanded or upheld, is irrelevant unless the brief itself claims an outcome. A r
 that either condition alone suffices) is "inverted".
 
 """ + _RATIO_GUIDE + """
+
+""" + _DISPOSITION_RULE + """
 
 """ + _RUBRIC + """
 
@@ -342,6 +350,8 @@ false attribution, see below).
 
 LEGAL TESTS AND PRINCIPLES: when the quoted words state a legal test or statutory condition, judge ONLY whether the judgment states,
 applies or affirms that rule; which party won on the facts is irrelevant.
+
+""" + _DISPOSITION_RULE + """
 
 Answer:
 - quotation_accuracy: "verbatim", "paraphrased" or "distorted" ("distorted" only with finding "inverted" or "alien_subject").
@@ -385,6 +395,7 @@ _PROMPT_ADJUDICATE = _AUDITOR + """
 You are the SECOND reviewer. Another reviewer says the PASSAGE below proves counsel's CLAIM is a direct inversion of what the court held.
 Decide whether the passage states the exact OPPOSITE of the claim. If the claim is a fair synthesis, condensation, application,
 doctrinal shorthand or nuance of what the court held (even if worded differently or framed in a broader context), it is NOT opposite.
+""" + _DISPOSITION_RULE + """
 Reply with JSON {{"opposite": true|false, "reason": "one sentence"}}.
 
 CLAIM: <<<{claim}>>>
@@ -447,6 +458,8 @@ def rubric_verdict(j: _Judgement, claim: str, full_text: str) -> Tuple[bool, str
         # passage the model says drove its answer (a model often copies the court's own holding there instead)
         for quote in (j.contradicting_quote, j.supporting_quote):
             quote = (quote or "").strip()
+            if is_disposition(quote):
+                continue   # 'the appeal is dismissed' records an outcome; Misquoted needs the court to hold the opposite RULE
             if need and len(_norm_words(quote).split()) >= MIN_QUOTE_WORDS and quote_in_text(quote, full_text) \
                     and len(terms & _stems(quote)) >= need:
                 return True, "inverted"
