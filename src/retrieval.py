@@ -63,8 +63,47 @@ class Context:
 _SENT_SPLIT = re.compile(r"(?<=[.;?!])\s+")
 
 
+_NUMBERED_START = re.compile(r"^\(?\d{1,3}[.)]\s+\S")
+_PAGE_NO = re.compile(r"^(?:page\s+)?\d{1,4}$", re.I)
+WRAP_LINE_CHARS = 110      # a judgment whose typical line is shorter than this is hard-wrapped (a line is not a paragraph)
+WRAP_UNFINISHED = 0.55     # ... and most of its lines stop without sentence punctuation
+GROUP_MIN_CHARS = 250
+
+
+def _is_hard_wrapped(raw: Sequence[Tuple[int, int]], text: str) -> bool:
+    if len(raw) < 12:
+        return False
+    lens = sorted(e - s for s, e in raw)
+    unfinished = sum(1 for s, e in raw if text[e - 1] not in '.;:?!"\u201d\u2019)')
+    return lens[len(lens) // 2] < WRAP_LINE_CHARS and unfinished / len(raw) >= WRAP_UNFINISHED
+
+
+def _logical_paragraphs(raw: Sequence[Tuple[int, int]], text: str) -> List[Tuple[int, int]]:
+    """Hard-wrapped text (some judgments put a blank line after EVERY printed line): the lines of one paragraph are joined again. A new
+    paragraph starts at a numbered marker ('27. ...'), or at a capital after a sentence end once the buffer is long enough; page numbers are dropped."""
+    out: List[Tuple[int, int]] = []
+    cur: Optional[List[int]] = None
+    for s, e in raw:
+        line = text[s:e]
+        if _PAGE_NO.match(line):
+            continue
+        starts = bool(_NUMBERED_START.match(line))
+        if cur is not None and not starts and (cur[1] - cur[0]) >= GROUP_MIN_CHARS and text[cur[1] - 1] in ".?!\u201d\"" and line[:1].isupper():
+            starts = True
+        if cur is None or starts:
+            if cur is not None:
+                out.append((cur[0], cur[1]))
+            cur = [s, e]
+        else:
+            cur[1] = e
+    if cur is not None:
+        out.append((cur[0], cur[1]))
+    return out
+
+
 def paragraphs(text: str) -> List[Para]:
-    """Lines / numbered blocks of the judgment; fragments under 40 characters join the next block, blocks over 1,500 split at sentence ends."""
+    """Lines / numbered blocks of the judgment (hard-wrapped text is joined back into its paragraphs); fragments under 40 characters join the next
+    block, blocks over 1,500 split at sentence ends."""
     raw: List[Tuple[int, int]] = []
     for m in re.finditer(r"[^\n]+", text):
         s, e = m.start(), m.end()
@@ -74,6 +113,8 @@ def paragraphs(text: str) -> List[Para]:
             e -= 1
         if e > s:
             raw.append((s, e))
+    if _is_hard_wrapped(raw, text):
+        raw = _logical_paragraphs(raw, text)
     merged: List[Tuple[int, int]] = []
     carry: Optional[int] = None
     for s, e in raw:
@@ -464,6 +505,56 @@ def _narrowed(text: str, p: Para, q: Dict[str, float]) -> Dict[str, object]:
                 break
         start, end = p.start + spans[lo][0], p.start + spans[hi][1]
     return {"snippet": extract_passage(text, start, end), "anchor": anchor_of(text, start), "start": start}
+
+
+# ---------- who is speaking: the bench, or a party? ----------
+_COUNSEL = re.compile(
+    r"\b(?:learned\s+)?(?:senior\s+|junior\s+|standing\s+)?(?:counsel|advocate|attorney)s?\b|\b(?:mr|ms|mrs|dr|shri|smt)\.?\s+[A-Z]|"
+    r"\b(?:the\s+)?(?:appellants?|respondents?|petitioners?|applicants?|plaintiffs?|defendants?|assessees?|revenue|state|union|employer|claimants?|insurer)\b"
+    r"[^.;]{0,40}\b(?:contend\w*|submit\w*|argu\w*|urg\w*|plead\w*|aver\w*|assert\w*|canvass\w*|pressed|relied)\b|"
+    r"\bit\s+(?:was|is|has\s+been)\s+(?:contended|submitted|argued|urged|pleaded|canvassed)\b|"
+    r"\baccording\s+to\s+(?:the\s+)?(?:appellant|respondent|petitioner|applicant|assessee|revenue|state|insurer)s?\b|"
+    r"\b(?:the\s+)?(?:contention|submission|argument)s?\s+(?:of|raised|advanced|put\s+forth|made)\b", _I)
+_REJECT = re.compile(
+    r"\b(?:cannot|can\s+not|unable\s+to)\s+(?:be\s+)?(?:accept\w*|countenanc\w*|sustain\w*|uphold\w*|agree\w*)|\bnot\s+(?:acceptable|tenable|sustainable|applicable|attracted)\b|"
+    r"\b(?:without|devoid\s+of|no)\s+merit\b|\bmisconceived\b|\bmisplaced\b|\buntenable\b|\bdistinguish\w*|\b(?:has|have)\s+no\s+application\b|"
+    r"\bdoes\s+not\s+apply\b|\brejected?\b|\bnot\s+good\s+law\b", _I)
+_AGREE = re.compile(
+    r"\bwe\s+(?:are\s+inclined\s+to\s+)?(?:agree|accept)\b|\brightly\s+(?:submitted|contended|argued|pointed)|\bforce\s+in\s+(?:the|this|that)\b|"
+    r"\b(?:submission|contention|argument)s?\s+(?:is\s+|are\s+)?(?:well[-\s]?founded|correct|sound|acceptable|accepted)\b|\bwe\s+find\s+(?:merit|substance|force)\b", _I)
+_BENCH_FAMILIES = ("bench_opinion", "settled_law", "rule_framing")
+
+
+def attribution(paragraph: str, following: Sequence[str] = ()) -> str:
+    """Whose words a claim-bearing paragraph is: 'COUNSEL' (a party's or counsel's submission the bench did not adopt), 'REJECTED' (the bench noted the
+    point and rejected or distinguished it), else 'ADOPTED' (the bench's own reasoning, ratio or obiter, or neutral analysis). A submission the bench
+    accepts in the next few paragraphs ('we agree', 'rightly submitted') is ADOPTED. Generic: no case, party or branch of law is named."""
+    t = paragraph or ""
+    signals = principle_signals(t)
+    bench = any(f in signals for f in _BENCH_FAMILIES) or bool(_AGREE.search(t))
+    if _COUNSEL.search(t) and not bench:
+        return "ADOPTED" if any(_AGREE.search(f) for f in following[:3]) else "COUNSEL"
+    if _REJECT.search(t) and not bench:
+        return "REJECTED"
+    return "ADOPTED"
+
+
+def principle_evidence(text: str, claim: str) -> Dict[str, Optional[Dict[str, object]]]:
+    """Over the WHOLE judgment (ratio or obiter, any paragraph), the best claim-bearing passage of each kind: {'ADOPTED', 'COUNSEL', 'REJECTED'}, each
+    {'snippet', 'anchor', 'start', 'para', 'coverage'} or None. 'Confident' = the paragraph carries the claim's terms together (`_confident`)."""
+    out: Dict[str, Optional[Dict[str, object]]] = {"ADOPTED": None, "COUNSEL": None, "REJECTED": None}
+    text = (text or "").strip()
+    q = query_terms(claim)
+    if not text or not q:
+        return out
+    paras = paragraphs(text)
+    for _, cov, i in bm25_rank(paras, q, signals=False)[:12]:
+        if not _confident(cov, _present(paras[i].text, q)[1], q):
+            continue
+        kind = attribution(paras[i].text, [p.text for p in paras[i + 1:i + 4]])
+        if out[kind] is None:
+            out[kind] = {**_narrowed(text, paras[i], q), "para": i, "coverage": cov}
+    return out
 
 
 def is_complete_sentence(text: str) -> bool:

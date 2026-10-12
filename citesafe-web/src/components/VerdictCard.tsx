@@ -7,7 +7,7 @@ import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAle
 import { cn } from "@/lib/cn";
 import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
-import type { Analysis, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Analysis, AuditData, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
@@ -163,6 +163,37 @@ function ClaimBlock({ v }: { v: CardData }) {
   );
 }
 
+/** BLOCK 2 of a card: the Verification Audit, WHY the citation passed or failed, with the paragraph and passage it rests on. */
+function AuditBlock({ v, showPassage = true }: { v: CardData; showPassage?: boolean }) {
+  const a = v.audit;
+  if (!a) return null;
+  const tone = a.outcome === "VERIFIED" ? "text-[#15803D]" : a.outcome === "CONTRARY" ? "text-[#BE123C]" : "text-[#92400E]";
+  return (
+    <div className="mt-4" data-testid="block-audit">
+      <p className="text-sm font-semibold uppercase tracking-wide text-slate-900">
+        Verification audit
+        <InfoTip term="Verification Audit" />
+      </p>
+      <p className={cn("mt-1.5 text-sm font-semibold", tone)} data-testid="audit-title">
+        {a.title}
+      </p>
+      <p className="mt-1 text-sm leading-relaxed text-slate-800" data-testid="audit-explanation">
+        {a.explanation}
+        {a.paragraph && a.outcome === "VERIFIED" ? ` (${a.paragraph})` : ""}
+      </p>
+      {showPassage && a.passage && (
+        <div className="ml-4 mt-3 border-l-2 border-stone-300 pl-3 text-sm" data-testid="audit-passage">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            {a.outcome === "VERIFIED" ? "Court's reasoning" : "Closest passage in the judgment"}
+            {a.paragraph ? ` · ${a.paragraph}` : ""}
+          </p>
+          <p className="mt-1.5 leading-relaxed">{a.passage}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A card whose proposition the judgment was not found to carry: it always gets a resolution block. */
 function isUnconfirmed(v: CardData) {
   return v.verdict === "RATIO_UNCONFIRMED" || v.analysis?.substance_verification?.status === "PRINCIPLE_NOT_FOUND";
@@ -302,6 +333,7 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 
 export interface CardData {
   analysis?: Analysis | null;
+  audit?: AuditData | null;
   case_assist?: RecommendationCardData[];
   case_assist_status?: string | null;
   case_assist_notice?: string | null;
@@ -629,8 +661,8 @@ export function VerdictCard({
           </div>
           <div className="border-t border-stone-200 bg-white p-5 sm:border-l sm:border-t-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-              What this judgment actually ruled
-              <InfoTip term="Ratio Decidendi" />
+              Verification audit
+              <InfoTip term="Verification Audit" />
             </p>
             <p className="mt-2 text-sm leading-relaxed">{v.actual_holding || v.reason}</p>
             {v.url && <SourceLink url={v.url} />}
@@ -638,7 +670,12 @@ export function VerdictCard({
         </div>
       )}
 
-      {v.verdict === "VERIFIED_GOOD_LAW" && <ClaimBlock v={v} />}
+      {v.verdict === "VERIFIED_GOOD_LAW" && (
+        <>
+          <ClaimBlock v={v} />
+          <AuditBlock v={v} showPassage={false} />
+        </>
+      )}
 
       {v.verdict === "RATIO_UNCONFIRMED" && (
         <div className="mt-2">
@@ -649,26 +686,8 @@ export function VerdictCard({
             {RATIO_UNCONFIRMED_NOTICE}
           </div>
           <ClaimBlock v={v} />
-          <div className="mt-4" data-testid="block-ruled">
-            <p className="text-sm font-semibold uppercase tracking-wide text-slate-900">
-              What this judgment actually ruled
-              <InfoTip term="Ratio Decidendi" />
-            </p>
-            <p className="mt-1.5 text-sm leading-relaxed text-slate-800">
-              {v.actual_holding || "The judgment does not address the proposition asserted in the brief."}
-            </p>
-            {v.analysis?.court_analysis.closest_passage.text && (
-              <div className="ml-4 mt-3 border-l-2 border-stone-300 pl-3 text-sm" data-testid="closest-passage">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                  Closest passage in the judgment
-                  {v.analysis.court_analysis.closest_passage.paragraph_or_line ? ` · ${v.analysis.court_analysis.closest_passage.paragraph_or_line}` : ""}
-                </p>
-                <p className="mt-1.5 leading-relaxed">{v.analysis.court_analysis.closest_passage.text}</p>
-                <p className="mt-1.5 text-xs text-stone-600">{v.analysis.court_analysis.diff_analysis.summary_of_contrast}</p>
-              </div>
-            )}
-            {v.url && <SourceLink url={v.url} />}
-          </div>
+          <AuditBlock v={v} />
+          {v.url && <SourceLink url={v.url} />}
         </div>
       )}
 

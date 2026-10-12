@@ -123,7 +123,19 @@ export type CaseAssistStatus = "pending" | "found" | "none";
 
 export type RecommendationCardType = "SCENARIO_A_PINPOINT" | "SCENARIO_B_REPLACEMENT" | "OMITTED_COMPANION_PRECEDENT" | "UNPLEADED_GROUND";
 
+/** The Verification Audit of a card (src/verifier.make_audit): why the citation passed or failed, with the paragraph and passage it rests on. */
+export interface AuditData {
+  outcome: "VERIFIED" | "UNCONFIRMED" | "CONTRARY";
+  reason: "ADOPTED" | "COUNSEL_SUBMISSION" | "REJECTED_OR_DISTINGUISHED" | "ABSENT" | "OPPOSITE_RULE";
+  title: string;
+  explanation: string;
+  paragraph: string | null;
+  passage: string | null;
+}
+
 export interface TargetCitation {
+  /** Fully qualified IndianKanoon link (https://indiankanoon.org/doc/{id}/). */
+  url?: string;
   case_name: string;
   reporter: string;
   court: string;
@@ -159,6 +171,8 @@ export interface HygieneFinding {
 
 export interface Verdict {
   id: string;
+  /** Verification Audit: why this card passed or failed. */
+  audit?: AuditData | null;
   /** Case Assist suggestions for a proposition the judgment does not carry. */
   case_assist?: RecommendationCard[];
   /** pending (still searching) | found | none. Present exactly on Ratio Unconfirmed / Principle Not Found cards. */

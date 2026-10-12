@@ -80,7 +80,7 @@ def test_a_ratio_unconfirmed_card_shows_the_closest_passage_and_why_it_falls_sho
     v = _with_analysis(_unconfirmed(1, judgment_holding_snippet="The court discussed limitation only.", source_anchor={"para": 14, "line": 2}))
     text = " ".join(_text(_run([v])).split())
     assert "Closest passage in the judgment" in text and "The court discussed limitation only." in text and "Para 14, Line 2" in text
-    assert "does not state or apply the rule counsel asserted" in text
+    assert "VERIFICATION AUDIT" in text and "does not state or apply the specific principle asserted in the brief" in text
 
 
 def test_commentary_links_are_listed_under_the_card_when_they_were_fetched():

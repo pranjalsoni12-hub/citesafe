@@ -89,9 +89,28 @@ def test_an_unconfirmed_card_with_no_authority_prints_the_uniform_banner():
     assert "RESOLUTION / CASE ASSIST" in t and NO_AUTHORITY_NOTICE in t and "Ready to insert" not in t
 
 
-def test_unconfirmed_block_two_is_labelled_what_this_judgment_actually_ruled_with_the_passage_beneath():
-    run = _run(_card("SCENARIO_B_REPLACEMENT"), actual_holding="The Court held that the appeal fails on limitation.",
-               judgment_holding_snippet="Limitation runs from the date of refusal.", source_anchor={"para": 9, "line": 2})
+def test_unconfirmed_block_two_is_the_verification_audit_with_the_reason_and_the_passage_beneath():
+    from src.verifier import make_audit
+    anchor = {"para": 9, "line": 2}
+    audit = make_audit("UNCONFIRMED", "COUNSEL_SUBMISSION", anchor, "Limitation runs from the date of refusal.")
+    run = _run(_card("SCENARIO_B_REPLACEMENT"), audit=audit, judgment_holding_snippet="Limitation runs from the date of refusal.", source_anchor=anchor)
     t = " ".join(_text(run).split())
-    assert "WHAT THIS JUDGMENT ACTUALLY RULED" in t and "Actual Ratio Decidendi" not in t
-    assert t.index("WHAT THIS JUDGMENT ACTUALLY RULED") < t.index("Closest passage in the judgment") < t.index("Limitation runs from the date of refusal.")
+    assert "VERIFICATION AUDIT" in t and "WHAT THIS JUDGMENT ACTUALLY RULED" not in t and "Actual Ratio Decidendi" not in t
+    assert "appears in Para 9, Line 2 as a submission by counsel, but was not adopted as a finding by the Court." in t
+    assert t.index("VERIFICATION AUDIT") < t.index("Closest passage in the judgment") < t.index("Limitation runs from the date of refusal.")
+
+
+def test_a_verified_card_states_the_principle_was_verified_in_judicial_reasoning():
+    from src.verifier import make_audit
+    v = {"id": "c1", "verdict": "VERIFIED_GOOD_LAW", "citation": "(2009) 1 SCC 267", "case_name": "A v. B", "title": "A v. B", "claim": "x", "reason": "The court held x.",
+         "url": "https://indiankanoon.org/doc/1/", "court": "Supreme Court of India", "serial_no": 1, "evidence": {"quotation_accuracy": "paraphrased"},
+         "audit": make_audit("VERIFIED", "ADOPTED", {"para": 31, "line": 11}, "It is still open to the appellant to lead evidence.")}
+    t = " ".join(_text({**_run(_card()), "verdicts": [v]}).split())
+    assert "Principle Verified in Judicial Reasoning" in t and "Para 31, Line 11" in t and "Court Held:" in t
+
+
+def test_replacement_authorities_print_a_clickable_indiankanoon_link():
+    run = _run(_card())
+    run["verdicts"][0]["case_assist"][0]["target_citation"]["url"] = "https://indiankanoon.org/doc/77/"
+    pdf = build_pdf(run)
+    assert b"https://indiankanoon.org/doc/77/" in pdf or "View on IndianKanoon" in " ".join(_text(run).split())

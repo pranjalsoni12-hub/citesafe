@@ -395,14 +395,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                                ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         body.append(t)
-        near, where = v.get("judgment_holding_snippet"), _anchor_text(v.get("source_anchor"))
-        body += [Spacer(1, 5), Paragraph("<b>WHAT THIS JUDGMENT ACTUALLY RULED</b>", S["cell"])]
-        body.append(Paragraph(_t(v["actual_holding"]) if v.get("actual_holding") else
-                              "The judgment does not address the proposition asserted in the brief.", S["narr"]))
-        if near and not any(c.get("operative_ratio_excerpt") == near for c in v.get("case_assist") or []):   # a pinpoint card prints it once
-            body += [Spacer(1, 3), Paragraph(f"<b>Closest passage in the judgment</b>{(' | ' + _t(where)) if where else ''}", S["indent_cell"]),
-                     Paragraph(_t(near), S["indent_narr"]),
-                     Paragraph("This passage does not state or apply the rule counsel asserted. Check the pinpoint paragraph before relying on the point.", S["indent_small"])]
+        body += _audit_block(v)
     elif v["verdict"] == "FABRICATED_PRECEDENT":
         t = Table([[Paragraph("<b>No record of this citation was found</b> on IndianKanoon, court portals or legal digests. "
                               "Do not cite it until you have the judgment in hand." + (f"<br/><b>Why:</b> {_t(v.get('reason'))}" if v.get("reason") else ""), S["cell"])]],
@@ -417,6 +410,8 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["narr"]))
         held = ("Note:" if (v.get("evidence") or {}).get("quotation_accuracy") == "reference_only" else "Court Held:") \
             if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
+        if v["verdict"] == "VERIFIED_GOOD_LAW" and held == "Court Held:":
+            body += _audit_block(v, passage=False)
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     body += _quote_grounding(v)
     body += _case_assist(v)
@@ -516,8 +511,12 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
 
 
 def _target_line(t: Dict[str, Any]) -> str:
-    return " | ".join(x for x in (t.get("case_name"), t.get("reporter"), t.get("court"), t.get("bench_strength"),
-                                  f"para {t['pinpoint_paragraph']}" if t.get("pinpoint_paragraph") else "") if x)
+    line = _t(" | ".join(x for x in (t.get("case_name"), t.get("reporter"), t.get("court"), t.get("bench_strength"),
+                                     f"para {t['pinpoint_paragraph']}" if t.get("pinpoint_paragraph") else "") if x))
+    url = t.get("url")
+    if isinstance(url, str) and url.startswith("https://indiankanoon.org/doc/"):
+        line += f' &nbsp;<link href="{_t(url)}" color="#1D4ED8"><u>View on IndianKanoon</u></link>'
+    return line
 
 
 def _draft_box(text: str) -> Table:
@@ -526,6 +525,22 @@ def _draft_box(text: str) -> Table:
                            ("LINEBELOW", (0, 0), (-1, 0), 0.3, RULE), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                            ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
     return t
+
+
+def _audit_block(v: Dict[str, Any], passage: bool = True) -> List[Any]:
+    """BLOCK 2, the Verification Audit: WHY the citation passed or failed, with the paragraph and passage it rests on (older runs: derived)."""
+    from src.taxonomy import audit_for
+    a = audit_for(v)
+    if not a:
+        return []
+    near = a.get("passage")
+    out: List[Any] = [Spacer(1, 5), Paragraph("<b>VERIFICATION AUDIT</b>", S["cell"]), Paragraph(f"<b>{_t(a.get('title'))}</b>", S["cell"]),
+                      Paragraph(_t(a.get("explanation")) + (f" ({_t(a['paragraph'])})" if a.get("outcome") == "VERIFIED" and a.get("paragraph") else ""), S["narr"])]
+    if passage and near and not any(c.get("operative_ratio_excerpt") == near for c in v.get("case_assist") or []):   # a pinpoint card prints it once
+        label = "Court's reasoning" if a.get("outcome") == "VERIFIED" else "Closest passage in the judgment"
+        out += [Spacer(1, 3), Paragraph(f"<b>{label}</b>{(' | ' + _t(a['paragraph'])) if a.get('paragraph') else ''}", S["indent_cell"]),
+                Paragraph(_t(near), S["indent_narr"])]
+    return out
 
 
 def _resolution_banner(notice: str) -> Table:
@@ -553,14 +568,14 @@ def _case_assist(v: Dict) -> List:
             card.append(Paragraph(_t(c["framing_reason"]), S["small"]))
         if c.get("advocate_style_formulation"):
             card += [Spacer(1, 2), Paragraph(f"<b>Advocate-style formulation:</b> {_t(c['advocate_style_formulation'])}", S["narr"])]
-        card += [Paragraph(_t(_target_line(t)), S["cell"]), Paragraph(f'"{_t(c.get("operative_ratio_excerpt"))}"', S["narr"]), Spacer(1, 3)]
+        card += [Paragraph(_target_line(t), S["cell"]), Paragraph(f'"{_t(c.get("operative_ratio_excerpt"))}"', S["narr"]), Spacer(1, 3)]
         if c.get("ready_to_insert_draft_text"):
             card.append(_draft_box(c["ready_to_insert_draft_text"]))
         if c.get("disclaimer"):
             card.append(Paragraph(_t(c["disclaimer"]), S["small"]))
         for a in c.get("alternates") or []:
             card += [Spacer(1, 4), Paragraph("<b>Another authority</b>", S["cell"]),
-                     Paragraph(_t(_target_line(a.get("target_citation") or {})), S["cell"]),
+                     Paragraph(_target_line(a.get("target_citation") or {}), S["cell"]),
                      Paragraph(f'"{_t(a.get("operative_ratio_excerpt"))}"', S["narr"])]
             if a.get("ready_to_insert_draft_text"):
                 card += [Spacer(1, 2), _draft_box(a["ready_to_insert_draft_text"])]

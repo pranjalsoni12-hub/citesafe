@@ -35,6 +35,7 @@ class VerificationResult(TypedDict):
     match_basis: Optional[Literal["CITATION", "PARTY_NAMES", "PARTY_YEAR_FORUM"]]  # which search attempt found it
     citation_confirmed: Optional[bool]  # the cited string appears in the judgment's text (None = not checked)
     sources: Optional[list]  # recognised legal databases / tax publishers that also carry the case (Semi-Verified only)
+    audit: Optional[dict]  # the Verification Audit: {outcome, reason, title, explanation, paragraph, passage} (src/verifier.make_audit)
     corroboration: Optional[dict]  # a court/tribunal order that cites the authority when the judgment itself was not found
     source_anchor: Optional[dict]  # {"para", "line", "court"}: where in the judgment the quoted words / the supporting passage sit
     diff_html: Optional[str]  # escaped word-level redline (altered / distorted quotes only; never for verbatim, paraphrase or fabricated)

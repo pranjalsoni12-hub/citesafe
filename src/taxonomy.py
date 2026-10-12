@@ -94,6 +94,27 @@ def suggested_query_terms(v: Dict[str, Any]) -> List[str]:
     return terms
 
 
+def audit_for(v: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The Verification Audit of a card: the one the verifier made, else derived from the stored fields (older runs). None when no claim was compared."""
+    a = v.get("audit")
+    if isinstance(a, dict) and a.get("outcome"):
+        return a
+    try:
+        from src.diff_engine import anchor_label
+        from src.verifier import make_audit
+        anchor, snippet = v.get("source_anchor"), v.get("judgment_holding_snippet")
+        verdict = v.get("verdict")
+        if verdict == "VERIFIED_GOOD_LAW" and snippet and not (v.get("evidence") or {}).get("quotation_accuracy") == "reference_only":
+            return make_audit("VERIFIED", "ADOPTED", anchor if isinstance(anchor, dict) else None, snippet)
+        if verdict == "RATIO_UNCONFIRMED":
+            return make_audit("UNCONFIRMED", "ABSENT", anchor if isinstance(anchor, dict) else None, snippet)
+        if verdict == "MISQUOTED_JUDGMENT":
+            return make_audit("CONTRARY", "OPPOSITE_RULE", anchor if isinstance(anchor, dict) else None, snippet)
+    except Exception:
+        return None
+    return None
+
+
 def attach(v: Dict[str, Any]) -> Dict[str, Any]:
     """Set v['analysis'] from the verdict as it stands NOW, keeping commentary already fetched for the card. Returns v."""
     kept = _d(_d(v.get("analysis")).get("external_resources"))
@@ -101,6 +122,7 @@ def attach(v: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(kept.get("commentary_and_analysis"), list) and kept["commentary_and_analysis"] or kept.get("commentary_status"):
         a["external_resources"] = {**a["external_resources"], **{k: kept[k] for k in kept if k in ("commentary_and_analysis", "commentary_status")}}
     v["analysis"] = a
+    v["audit"] = audit_for(v)
     return v
 
 

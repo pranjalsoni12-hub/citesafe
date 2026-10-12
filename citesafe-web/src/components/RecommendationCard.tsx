@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ExternalLink } from "lucide-react";
 import type { RecommendationCard as Card, TargetCitation } from "@/lib/types";
 
 const BADGE: Record<Card["type"], string> = {
@@ -12,6 +13,27 @@ const BADGE: Record<Card["type"], string> = {
 
 function cite(t: TargetCitation) {
   return [t.case_name, t.reporter, t.court].filter(Boolean).join(" · ") + (t.pinpoint_paragraph ? ` · para ${t.pinpoint_paragraph}` : "");
+}
+
+/** The authority line, with its IndianKanoon link whenever the backend supplied one. */
+function AuthorityLine({ t, extra }: { t: TargetCitation; extra?: string }) {
+  return (
+    <p className="mt-2 text-xs text-stone-600">
+      {cite(t)}
+      {extra ? ` · ${extra}` : ""}
+      {t.url && (
+        <a
+          href={t.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="ml-2 inline-flex items-center gap-0.5 font-medium text-ink underline underline-offset-2"
+          data-testid="authority-link"
+        >
+          View on IndianKanoon <ExternalLink size={11} aria-hidden />
+        </a>
+      )}
+    </p>
+  );
 }
 
 function Draft({ text }: { text: string }) {
@@ -49,7 +71,7 @@ export function RecommendationCard({ card }: { card: Card }) {
       </div>
       <p className="mt-2 text-stone-700">{card.framing_reason}</p>
       <p className="mt-2 font-medium text-ink">{card.advocate_style_formulation}</p>
-      <p className="mt-2 text-xs text-stone-600">{cite(card.target_citation)}{card.target_citation.bench_strength ? ` · ${card.target_citation.bench_strength}` : ""}</p>
+      <AuthorityLine t={card.target_citation} extra={card.target_citation.bench_strength} />
       <blockquote className="mt-1 border-l-2 border-amber-400 pl-3 text-stone-800">{card.operative_ratio_excerpt}</blockquote>
       {card.actions.can_copy && <Draft text={card.ready_to_insert_draft_text} />}
       {card.disclaimer && <p className="mt-2 text-[11px] text-stone-500">{card.disclaimer}</p>}
@@ -58,7 +80,7 @@ export function RecommendationCard({ card }: { card: Card }) {
           <summary className="cursor-pointer text-xs font-medium text-stone-600">Another authority ({card.alternates.length})</summary>
           {card.alternates.map((a) => (
             <div key={a.target_citation.case_name + a.target_citation.reporter} className="mt-2">
-              <p className="text-xs text-stone-600">{cite(a.target_citation)}</p>
+              <AuthorityLine t={a.target_citation} />
               <blockquote className="mt-1 border-l-2 border-stone-300 pl-3 text-stone-800">{a.operative_ratio_excerpt}</blockquote>
               <Draft text={a.ready_to_insert_draft_text} />
             </div>

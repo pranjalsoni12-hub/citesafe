@@ -144,6 +144,7 @@ def _verdict_dict(citation: RawCitation, result: VerificationResult, location=No
         "diff_ops": result.get("diff_ops"),
         "quote_ratio": result.get("quote_ratio"),
         "judgment_holding_snippet": result.get("judgment_holding_snippet"),
+        "audit": result.get("audit"),
         "quote_checks": [{k: v for k, v in c.items() if k != "passage"} for c in result.get("quote_checks") or []] or None,
         "evidence": evidence_block(_CLASS[result["status"]], basis=result.get("match_basis"), cited_court=citation["court"],
                                    hit_forum=result.get("court"), source=result.get("canonical_url"),

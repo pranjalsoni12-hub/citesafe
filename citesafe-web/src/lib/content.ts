@@ -203,6 +203,8 @@ export const GLOSSARY: Record<string, string> = {
   Paraphrased: "Counsel's own words, and the judgment supports the substance.",
   Altered: "The quoted words differ from the judgment (under 95% similar); the redline shows exactly where.",
   Distorted: "The quotation or holding misstates the rule the court actually laid down.",
+  "Verification Audit":
+    "Why this citation passed or failed: whether any paragraph of the judgment (ratio or obiter) adopts the claimed principle, or whether it appears only as counsel's submission, was rejected or distinguished, or is absent.",
   "Ratio Decidendi": "The legal principle the court actually decided, the part of a judgment that binds later courts.",
   "Quotation Accuracy": "How closely the words in the brief match the judgment: Verbatim, Paraphrased, Altered or Distorted.",
 };

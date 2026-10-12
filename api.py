@@ -152,6 +152,7 @@ class Verdict(BaseModel):
     diff_html: Optional[str] = None
     diff_ops: Optional[List[Dict[str, str]]] = None
     judgment_holding_snippet: Optional[str] = None
+    audit: Optional[Dict[str, Any]] = None   # Verification Audit: why the citation passed or failed, with the paragraph and passage
     case_assist_status: Optional[str] = None   # pending | found | none (only for Ratio Unconfirmed / Principle Not Found cards)
     case_assist_notice: Optional[str] = None
     case_assist: List[Dict[str, Any]] = []   # Scenario A / B RecommendationCards (empty unless the proposition was not found)

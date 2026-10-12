@@ -144,6 +144,9 @@ def upgrade_legacy(state: Optional[dict]) -> Optional[dict]:
                 v["verdict"] = "UNVERIFIED_REFERENCE"
                 moved += 1
             v.setdefault("case_assist", [])   # saved before Case Assist existed
+            if not v.get("audit"):   # saved before the Verification Audit existed: derived from the stored fields
+                from src.taxonomy import audit_for
+                v["audit"] = audit_for(v)
             if v.get("case_assist_status") is None and v.get("verdict") != "FABRICATED_PRECEDENT":
                 from src.case_assist import NO_AUTHORITY_NOTICE, triggered
                 if triggered(v):   # an unconfirmed card always carries its resolution: the stored cards, or the uniform notice

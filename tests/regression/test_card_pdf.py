@@ -48,9 +48,10 @@ def test_if_the_follow_up_fails_the_card_falls_back_to_the_models_finding_not_a_
     assert not v["actual_holding"] and v["discrepancy_notes"] == "Contradicts the claim."   # the UI shows `reason`
 
 
-def test_prompts_demand_a_ratio_even_when_the_point_is_not_addressed():
+def test_prompts_ask_for_the_principle_test_not_a_macro_summary():
     for prompt in (_PROMPT, _PROMPT_QUOTE):
-        assert "Never leave this empty" in prompt and "actual_holding" in prompt
+        assert "ANY paragraph" in prompt and "ratio decidendi or an obiter dictum" in prompt   # the principle test, in every paragraph
+        assert "Never a summary of the judgment" in prompt and "Never leave this empty" not in prompt   # no macro summary of the case
 
 
 def _run(verdicts):

@@ -10,9 +10,9 @@ from typing import List, Optional, Tuple
 
 from pydantic import BaseModel
 
-from src.diff_engine import anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
+from src.diff_engine import anchor_label, anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
 from src.excerpts import focused_excerpt, select_excerpt
-from src.retrieval import build_context, closest_passage, corroborated, is_disposition
+from src.retrieval import attribution, build_context, closest_passage, corroborated, is_disposition, principle_evidence
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import APIUnavailable, retry_call
@@ -247,7 +247,7 @@ class _Judgement(BaseModel):
     supporting_quote: str = ""
     actual_holding: str = ""
     quotation_accuracy: str = ""        # quote mode only: "verbatim" | "paraphrased" | "distorted"
-    finding: str = ""                   # supports | paraphrase | not_addressed | inverted | alien_subject
+    finding: str = ""                   # supports | paraphrase | counsel_only | rejected | not_addressed | inverted | alien_subject
     contradicting_quote: str = ""       # inverted only: the passage of the judgment that states the opposite, copied verbatim
 
 
@@ -269,7 +269,11 @@ _RUBRIC = """CLASSIFY with `finding`, exactly one of:
 - "paraphrase": counsel synthesizes, condenses or applies a recognizable legal principle, holding, doctrine or ratio that is rooted in the
   judgment's discussion, reasoning or disposition. Standard doctrinal shorthand counts (for example necessitas non habet legem preserving
   a claim, or a cause of action accruing on completion and denial of the final claim).
-- "not_addressed": the judgment is about the same area but you cannot find the exact point. This is NOT an accusation.
+- "counsel_only": the proposition's words appear, but ONLY as a submission of counsel or a party ("Mr. X argued", "the appellant contends", "it
+  was submitted") and the bench did not adopt, accept or apply it anywhere in the text. Copy that passage into `supporting_quote`.
+- "rejected": the bench noted the proposition and expressly rejected it, held it inapplicable, or distinguished it for the case before it, without
+  laying down the exact opposite rule. Copy that passage into `supporting_quote`.
+- "not_addressed": the specific principle or test is absent from the text (the judgment may be about the same area). This is NOT an accusation.
 - "inverted": DIRECT INVERSION only: the court held the exact opposite of what counsel claims (for example counsel says no penalty can be
   levied, the court held it must be levied). You MUST copy into `contradicting_quote` the passage of the retrieved text that states the opposite.
 - "alien_subject": FALSE ATTRIBUTION only: counsel attributes a statutory or factual holding that is completely alien to the case (for
@@ -277,23 +281,15 @@ _RUBRIC = """CLASSIFY with `finding`, exactly one of:
 Nuance, legal synthesis, broader or narrower framing, a different emphasis, a missing section number or a differently worded rule is NEVER
 "inverted" or "alien_subject": it is "paraphrase" or "not_addressed". When in doubt choose "paraphrase"."""
 
-_RATIO_GUIDE = """HOW TO FIND THE COURT'S RULE (ratio decidendi). The rule is whatever the bench itself formulates, affirms or applies, in ANY wording. The
-following are categories of signals, examples and not an exhaustive list of phrases:
-1. The bench states a definitive view as 'we' or 'in our view' (it is of the considered opinion, it has no hesitation in holding, it holds and
-   declares, the conclusion is inescapable) and lays down an interpretation of a statute or a contractual doctrine.
-2. The bench states established or emerging jurisprudence (the position is settled, no longer res integra, the legal position that emerges, a
-   survey or conspectus of the precedents, the principles governing the doctrine are).
-3. The bench frames a rule or a multi-part test: numbered guidelines, categories, or the questions for consideration with its answers.
-4. The bench adopts or rejects a party's legal contention (it cannot accept the submission, the High Court fell into error by holding).
-5. The bench defines the scope of a statutory provision or the boundary between a statute and a contract.
-A passage that fits several of these categories is NOT automatically the bench's own holding: a generic historical survey of what earlier courts
-or authors said, a recital of counsel's or the lower court's view, and an observation made in passing (obiter dictum) are weaker evidence than
-an OPERATIVE holding, where the bench lays the rule down as its own interpretation or adopts it as the basis of its decision. Give operative
-holdings full weight; treat a survey or obiter remark as support only when the bench goes on to adopt the rule, and say in `notes` which kind of
-passage you relied on.
-Skip the recital of the facts and the lower-court record, and the one-line decree at the end (appeal dismissed, ordered accordingly). Read the
-analytical discussion. If the court endorses the rule counsel asserts, the point is supported EVEN IF the appeal was dismissed or the
-litigant lost on other, factual grounds. Choose "not_addressed" only when no such passage in the text you were given formulates or applies it."""
+_PRINCIPLE_TEST = """THE TEST. Ask one question: does ANY paragraph of the text, whether it is the ratio decidendi or an obiter dictum, endorse, define or apply the specific legal
+principle, test or rule the brief claims? Advocates cite judgments for subsidiary propositions and tests far more often than for the overall outcome,
+so the rule does not have to be the judgment's headline holding or its final disposition. A paragraph where the bench states the law, defines a term,
+lays down or applies a test, or reasons from the rule to its conclusion supports the point, even in passing. Skip only the recital of the facts and
+the one-line decree. The final order (appeal dismissed, petition rejected) is never evidence for or against the proposition.
+A citation fails ONLY on one of three objective grounds: (A) the words appear only as a submission of counsel or a party that the bench did not adopt
+("counsel_only"); (B) the court noted the proposition and rejected, distinguished or reversed it ("rejected", or "inverted" when it laid down the exact
+opposite rule); (C) the principle is entirely absent from the text ("not_addressed"). If the court adopts or applies the rule anywhere, the answer is
+"supports" or "paraphrase". Say in `notes`, in one sentence, WHY you chose that finding and what the passage you relied on says."""
 
 _DISPOSITION_RULE = """OPERATIVE RATIO VS. DISPOSITION. Keep two things apart: (a) the operative legal doctrine, statutory interpretation or multi-factor test the court
 affirms or lays down in its reasoning, and (b) the formal disposition of the dispute (appeal dismissed, petition rejected, rule discharged, no ground to
@@ -314,7 +310,7 @@ whether the judgment states, applies or affirms that rule. Which party won on th
 remanded or upheld, is irrelevant unless the brief itself claims an outcome. A rule that the judgment expressly rejects (for example
 that either condition alone suffices) is "inverted".
 
-""" + _RATIO_GUIDE + """
+""" + _PRINCIPLE_TEST + """
 
 """ + _DISPOSITION_RULE + """
 
@@ -326,8 +322,8 @@ Answer:
 - holding_supported: false only for "inverted" or "alien_subject", else true.
 - confidence: 0.0-1.0, your confidence given how much of the judgment the excerpts actually show.
 - notes: one or two sentences saying what the judgment itself says on that subject.
-- actual_holding: one or two sentences stating the judgment's ratio decidendi on this point. Never leave this empty.
-- supporting_quote: a short excerpt copied VERBATIM from the retrieved text that drove your answer, or an empty string.
+- actual_holding: ONLY for "inverted": one sentence stating the opposite rule the court laid down; otherwise an empty string. Never a summary of the judgment.
+- supporting_quote: a short excerpt copied VERBATIM from the retrieved text that drove your answer (the paragraph that adopts the rule, or the counsel / rejection passage), or an empty string.
 
 CASE: <<<{case}>>>
 BRIEF'S STATEMENT: <<<{claim}>>>
@@ -351,6 +347,8 @@ false attribution, see below).
 LEGAL TESTS AND PRINCIPLES: when the quoted words state a legal test or statutory condition, judge ONLY whether the judgment states,
 applies or affirms that rule; which party won on the facts is irrelevant.
 
+""" + _PRINCIPLE_TEST + """
+
 """ + _DISPOSITION_RULE + """
 
 Answer:
@@ -359,7 +357,7 @@ Answer:
 - holding_supported: false only for "inverted" or "alien_subject", else true.
 - confidence: 0.0-1.0.
 - notes: one or two sentences saying what the judgment itself holds on the point.
-- actual_holding: one or two sentences stating the judgment's ratio decidendi on this point. Never leave this empty.
+- actual_holding: ONLY for "inverted": one sentence stating the opposite rule the court laid down; otherwise an empty string. Never a summary of the judgment.
 - supporting_quote: the closest passage copied VERBATIM from the retrieved text, or an empty string.
 
 CASE: <<<{case}>>>
@@ -469,7 +467,7 @@ def rubric_verdict(j: _Judgement, claim: str, full_text: str) -> Tuple[bool, str
         if len(terms) >= MIN_ALIEN_TERMS and best_window_coverage(terms, full_text) < ALIEN_OVERLAP:
             return True, "alien_subject"
         return False, "not_addressed"
-    if finding in ("supports", "paraphrase", "not_addressed"):
+    if finding in ("supports", "paraphrase", "not_addressed", "counsel_only", "rejected"):
         return False, finding
     return False, "not_addressed" if not j.holding_supported else "paraphrase"
 
@@ -574,6 +572,76 @@ def ratio_of(citation: RawCitation, retrieval: RetrievalResult, client=None, exc
         return ""
 
 
+AUDIT_TITLES = {"VERIFIED": "Principle Verified in Judicial Reasoning", "UNCONFIRMED": "Principle Not Verified", "CONTRARY": "Contrary Ruling"}
+
+
+def make_audit(outcome: str, reason: str, anchor: Optional[dict] = None, passage: Optional[str] = None, notes: str = "") -> dict:
+    """The Verification Audit block of a card: WHY the citation passed or failed, in one sentence, with the paragraph and the passage it rests on.
+    outcome VERIFIED | UNCONFIRMED | CONTRARY; reason ADOPTED | COUNSEL_SUBMISSION | REJECTED_OR_DISTINGUISHED | ABSENT | OPPOSITE_RULE.
+    Deterministic text; the only model words are `notes` (what the judgment says on the subject), used for the ABSENT sentence."""
+    where = anchor_label(anchor) if anchor else ""
+    at = f"in {where}" if where else "in the judgment"
+    notes = " ".join((notes or "").split()).rstrip(".")
+    text = {
+        "ADOPTED": "The Court states, defines or applies this principle in its reasoning.",
+        "COUNSEL_SUBMISSION": f"This statement appears {at} as a submission by counsel, but was not adopted as a finding by the Court.",
+        "REJECTED_OR_DISTINGUISHED": f"The Court noted this proposition {at} but rejected or distinguished it.",
+        "ABSENT": (f"{notes}. " if notes else "") + "The judgment does not state or apply the specific principle asserted in the brief.",
+        "OPPOSITE_RULE": f"The Court laid down the opposite rule {at}.",
+    }[reason]
+    return {"outcome": outcome, "reason": reason, "title": AUDIT_TITLES[outcome], "explanation": text,
+            "paragraph": where or None, "passage": passage or None}
+
+
+def _quote_paragraph_kind(quote: str, full: str) -> Optional[str]:
+    """Attribution of the paragraph a model-quoted passage sits in (None when the quote is not in the judgment)."""
+    quote = (quote or "").strip()
+    if len(_norm_words(quote).split()) < MIN_QUOTE_WORDS or not quote_in_text(quote, full):
+        return None
+    m = best_match(quote, full)
+    if not m or m.ratio < 0.9:
+        return None
+    from src.retrieval import paragraphs
+    paras = paragraphs(full)
+    for i, p_ in enumerate(paras):
+        if p_.start <= m.start < p_.end:
+            return attribution(p_.text, [q.text for q in paras[i + 1:i + 4]])
+    return None
+
+
+def _not_the_courts_words(spans: List[str], full: str, claim: str) -> bool:
+    """The words are in the judgment, but every place they stand is a submission of counsel (A) or a point the bench rejected (B), and no passage
+    anywhere adopts the claimed rule: a verbatim match is then NOT proof that the Court said it."""
+    if not spans or any(_quote_paragraph_kind(sp, full) not in ("COUNSEL", "REJECTED") for sp in spans):
+        return False
+    return principle_evidence(full, claim)["ADOPTED"] is None
+
+
+def decide_principle(j: "_Judgement", claim: str, full: str, ev: dict) -> Tuple[str, Optional[dict]]:
+    """The three objective disqualifiers, decided by the pipeline from the whole judgment (`ev` = retrieval.principle_evidence).
+    Returns (reason, passage): ADOPTED (verified; passage = where the bench adopts the rule, or None for an anchor-only corroboration),
+    COUNSEL_SUBMISSION (A), REJECTED_OR_DISTINGUISHED (B) or ABSENT (C). A model finding is never trusted alone for a disqualifier."""
+    raw = (j.finding or "").strip().lower()
+    quote_kind = _quote_paragraph_kind(j.supporting_quote, full) if raw in ("supports", "paraphrase", "counsel_only", "rejected") else None
+    if ev["ADOPTED"]:
+        return "ADOPTED", ev["ADOPTED"]
+    if raw in ("supports", "paraphrase"):
+        if quote_kind == "COUNSEL" and ev["COUNSEL"]:   # the model's 'support' is a party's submission and no passage anywhere adopts it
+            return "COUNSEL_SUBMISSION", ev["COUNSEL"]
+        return "ADOPTED", None
+    if ev["COUNSEL"] and raw in ("counsel_only", "not_addressed"):
+        return "COUNSEL_SUBMISSION", ev["COUNSEL"]
+    if ev["REJECTED"] and raw in ("rejected", "not_addressed"):
+        return "REJECTED_OR_DISTINGUISHED", ev["REJECTED"]
+    if raw == "rejected" and quote_kind == "REJECTED":
+        m = best_match(j.supporting_quote, full)
+        return "REJECTED_OR_DISTINGUISHED", ({"snippet": extract_passage(full, m.start, m.end), "anchor": anchor_of(full, m.start)} if m else None)
+    if raw == "counsel_only" and quote_kind == "COUNSEL":
+        m = best_match(j.supporting_quote, full)
+        return "COUNSEL_SUBMISSION", ({"snippet": extract_passage(full, m.start, m.end), "anchor": anchor_of(full, m.start)} if m else None)
+    return "ABSENT", None
+
+
 def verify_citation(
     citation: RawCitation,
     retrieval: RetrievalResult,
@@ -599,7 +667,7 @@ def verify_citation(
     ctx = build_context(retrieval["snippet"] or "", citation["claimed_holding"], threshold=CHAR_THRESHOLD)
     excerpt = ctx.text or select_excerpt(retrieval["snippet"] or "", citation["claimed_holding"])
 
-    def result(status, confidence, notes, quote=None, holding=None, accuracy=None, ground=None) -> VerificationResult:
+    def result(status, confidence, notes, quote=None, holding=None, accuracy=None, ground=None, audit=None) -> VerificationResult:
         ground = ground or {}
         if status == "MISQUOTED_JUDGMENT" and not (holding or "").strip():   # the card must show what the court held
             holding = ratio_of(citation, retrieval, client, excerpt)
@@ -627,6 +695,7 @@ def verify_citation(
             is_direct_quote=ground.get("is_direct_quote", False),
             quote_ratio=ground.get("quote_ratio"),
             quote_checks=ground.get("quote_checks"),
+            audit=audit,
         )
 
     court = retrieval.get("docsource")
@@ -640,9 +709,12 @@ def verify_citation(
         if len(full) >= MIN_FULL_TEXT:
             checks = quote_checks(spans, full, court)
             missing = [c["quote"] for c in checks if c["status"] != "verbatim"]
-            if not missing:
+            if not missing and not _not_the_courts_words(spans, full, citation["claimed_holding"]):
+                g = _grounding(checks)
                 return result("VERIFIED_GOOD_LAW", 0.95, "The quoted words appear in the judgment.", spans[0], None,
-                              accuracy="verbatim", ground=_grounding(checks))
+                              accuracy="verbatim", ground=g, audit=make_audit("VERIFIED", "ADOPTED", g.get("source_anchor"), checks[0].get("passage") or spans[0]))
+            if not missing:   # the words are there, but as a submission of counsel: the pipeline weighs who is speaking
+                checks = []
         else:  # only a search snippet: absence proves nothing, ask the model about all of the quoted words
             missing = spans
         qctx = build_context(retrieval["snippet"] or "", citation["claimed_holding"], missing, threshold=CHAR_THRESHOLD)
@@ -651,10 +723,12 @@ def verify_citation(
     if not spans:   # no quotation marks: the asserted proposition itself is the target text
         target = proposition_target(citation)
         full = retrieval["snippet"] or ""
-        if len(target.split()) >= MIN_VERBATIM_WORDS and len(full) >= MIN_FULL_TEXT and quote_in_text(target, full):
+        if len(target.split()) >= MIN_VERBATIM_WORDS and len(full) >= MIN_FULL_TEXT and quote_in_text(target, full) \
+                and not _not_the_courts_words([target], full, citation["claimed_holding"]):
             m = best_match(target, full)
             anchor = {"source_anchor": anchor_of(full, m.start, court)} if m else {}
-            return result("VERIFIED_GOOD_LAW", 0.95, "The asserted text appears in the judgment.", target, None, "verbatim", ground=anchor)
+            return result("VERIFIED_GOOD_LAW", 0.95, "The asserted text appears in the judgment.", target, None, "verbatim", ground=anchor,
+                          audit=make_audit("VERIFIED", "ADOPTED", anchor.get("source_anchor"), extract_passage(full, m.start, m.end)) if m else None)
     j = judge(citation, retrieval, client, excerpt, missing_quotes=missing or None)  # may raise APIUnavailable: no verdict, retry later
     full_text = retrieval["snippet"] or ""
     misquoted, finding = rubric_verdict(j, citation["claimed_holding"], full_text)
@@ -664,14 +738,29 @@ def verify_citation(
     full_ok = len(full_text) >= MIN_FULL_TEXT
     if misquoted:   # a direct inversion or a false attribution, with evidence the pipeline checked itself
         ground = _grounding(checks) if checks else (_passage_ground(j.contradicting_quote or j.supporting_quote, full_text, court) if full_ok else {})
-        return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.contradicting_quote or j.supporting_quote, j.actual_holding, "distorted", ground=ground)
+        return result("MISQUOTED_JUDGMENT", j.confidence, j.notes, j.contradicting_quote or j.supporting_quote, j.actual_holding, "distorted", ground=ground,
+                      audit=make_audit("CONTRARY", "OPPOSITE_RULE", ground.get("source_anchor"), ground.get("judgment_holding_snippet")))
     full_ok_early = len(full_text) >= MIN_FULL_TEXT
-    said_not_addressed = (j.finding or "").strip().lower() == "not_addressed"   # the model's own finding; a rejected accusation or a missing finding is not it
-    if said_not_addressed and finding == "not_addressed" and not checks \
-            and not corroborated(full_text, citation["claimed_holding"], CHAR_THRESHOLD):   # the authority is real, the asserted rule was not located in it: half credit, never green
-        near = closest_passage(full_text, citation["claimed_holding"]) if full_ok_early else None   # the nearest text, shown as such, never as the rule
-        ground = {"source_anchor": near["anchor"], "judgment_holding_snippet": near["snippet"]} if near else {}
-        return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, j.actual_holding, "unconfirmed", ground=ground)
+    raw_finding = (j.finding or "").strip().lower()
+    audit = None
+    adopted_found = None
+    if full_ok_early and not checks and raw_finding in ("supports", "paraphrase", "not_addressed", "counsel_only", "rejected") and finding == raw_finding:
+        # The whole judgment is searched for the principle, in ANY paragraph (ratio or obiter); the pipeline, not the model, applies the three
+        # objective disqualifiers: (A) only a submission of counsel, (B) rejected or distinguished, (C) absent.
+        ev = principle_evidence(full_text, citation["claimed_holding"])
+        reason, found = decide_principle(j, citation["claimed_holding"], full_text, ev)
+        if reason == "ABSENT" and corroborated(full_text, citation["claimed_holding"], CHAR_THRESHOLD):
+            reason, found = "ADOPTED", None   # not located paragraph by paragraph, but the judgment's headnote or conclusion carries the claim: verified, as before
+        if reason != "ADOPTED":
+            near = found or closest_passage(full_text, citation["claimed_holding"])
+            ground = {"source_anchor": near["anchor"], "judgment_holding_snippet": near["snippet"]} if near else {}
+            audit = make_audit("UNCONFIRMED", reason, near["anchor"] if near else None, near["snippet"] if near else None, j.notes)
+            return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, None, "unconfirmed", ground=ground, audit=audit)
+        adopted_found = found
+    elif not full_ok_early and raw_finding == "not_addressed" and finding == "not_addressed" and not checks \
+            and not corroborated(full_text, citation["claimed_holding"], CHAR_THRESHOLD):   # only a snippet was read: half credit, never green
+        audit = make_audit("UNCONFIRMED", "ABSENT", None, None, j.notes)
+        return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, None, "unconfirmed", ground={}, audit=audit)
     if not missing:   # a proposition: in the advocate's own words, rooted in the judgment
         ground = {}
         if full_ok:   # the judgment's own passage, shown beside the summary; never a redline
@@ -680,7 +769,11 @@ def verify_citation(
             found = holding_snippet(full_text, terms, hint)
             if found:
                 ground = {"source_anchor": anchor_of(full_text, found["start"], court), "judgment_holding_snippet": found["snippet"]}
-        return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, "paraphrased", ground=ground)
+            if adopted_found:   # the passage where the bench adopts the rule, found by the pipeline over the whole judgment
+                ground = {"source_anchor": adopted_found["anchor"], "judgment_holding_snippet": adopted_found["snippet"]}
+        if audit is None and ground.get("judgment_holding_snippet"):
+            audit = make_audit("VERIFIED", "ADOPTED", ground.get("source_anchor"), ground.get("judgment_holding_snippet"))
+        return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {caution}".strip(), j.supporting_quote, None, "paraphrased", ground=ground, audit=audit)
     if checks:   # a quotation that is not Misquoted: its status is the measured similarity, shown as a redline
         worst = min(checks, key=lambda c: c["ratio"])["status"]
         worst = "altered" if worst == "distorted" else worst   # 'distorted' is reserved for a card the rubric proved Misquoted: a green card never says it

@@ -60,6 +60,15 @@ def triggered(v: Dict) -> bool:
     return v.get("verdict") in TRIGGER or sub == "PRINCIPLE_NOT_FOUND"
 
 
+_DOC_ID = re.compile(r"indiankanoon\.org/doc/(\d+)", re.I)
+
+
+def canonical_doc_url(href: Optional[str]) -> Optional[str]:
+    """'https://indiankanoon.org/doc/{id}/' from any IndianKanoon document link (docfragment, with a query, http); None when it carries no numeric id."""
+    m = _DOC_ID.search(href or "")
+    return f"https://indiankanoon.org/doc/{m.group(1)}/" if m else None
+
+
 def _case_name(title: str) -> str:
     return re.sub(r"\s+vs\.?\s+", " v. ", _TITLE_DATE.sub("", title or "").strip(), flags=re.I)
 
@@ -287,6 +296,8 @@ def _card(kind: str, v: Dict, framing: str, target: Dict, excerpt: str, claim: s
 def _scenario_a(v: Dict, claim: str, text: str, best: Dict, draft_fn) -> Dict:
     target = {"case_name": v.get("case_name") or "", "reporter": v.get("reporter") or v.get("citation") or "", "court": v.get("court") or "",
               "bench_strength": bench_strength(text), "pinpoint_paragraph": _pin(best.get("anchor"))}
+    if canonical_doc_url(v.get("url")):
+        target["url"] = canonical_doc_url(v.get("url"))
     target = {k: x for k, x in target.items() if x is not None}
     return _card("SCENARIO_A_PINPOINT", v, "Closest operative passage in the cited judgment. Check it against the pinpoint in the brief before relying on it.",
                  target, str(best["snippet"]), claim, draft_fn)
@@ -299,8 +310,8 @@ def _usable(best: Optional[Dict], claim: str) -> bool:
 
 
 def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optional[Dict]:
-    url = hit.get("href")
-    if not url or url == cited_url:
+    url = canonical_doc_url(hit.get("href"))   # a hit without a numeric document id can be neither fetched nor linked: never suggested
+    if not url or url == canonical_doc_url(cited_url):
         return None
     text = doc_fn(url)
     if not text or not corroborated(text, claim):
@@ -310,7 +321,7 @@ def _candidate(hit: Dict, claim: str, doc_fn, cited_url: Optional[str]) -> Optio
         return None
     bench = bench_strength(text)
     target = {"case_name": _case_name(hit.get("title") or ""), "reporter": _reporter(text, hit.get("title") or ""),
-              "court": hit.get("docsource") or ""}
+              "court": hit.get("docsource") or "", "url": url}
     if bench:
         target["bench_strength"] = bench
     if _pin(best.get("anchor")):
