@@ -10,8 +10,8 @@ from src.retriever import default_search, fetch_doc_text   # noqa: E402
 
 # (case to search, proposition that case carries)
 POSITIVE = [
-    ("Ambica Construction vs Union Of India", "In a running account the limitation period for a claim begins only when the account is closed and the final bill is settled."),
-    ("Inder Singh Rekhi vs Delhi Development Authority", "A claim for a running account contract accrues limitation from the date of final settlement and payment of the account."),
+    ("Ambica Construction vs Union Of India", "A no-claim certificate clause does not operate as an absolute bar to a contractor pursuing genuine claims where the undertaking or discharge voucher is shown to have been obtained under coercion or economic duress."),
+    ("Inder Singh Rekhi vs Delhi Development Authority", "In a running-account construction contract, the period of limitation does not begin to run until the final bill is prepared or unequivocally denied by the employer, as a dispute only arises upon a clear assertion and denial."),
     ("Maneka Gandhi vs Union Of India", "The procedure established by law under Article 21 must be fair, just and reasonable and not arbitrary."),
     ("Vishaka vs State Of Rajasthan", "In the absence of legislation, the guidelines laid down by the Court on sexual harassment at the workplace hold the field."),
     ("Lalita Kumari vs Government Of Uttar Pradesh", "Registration of an FIR is mandatory under Section 154 CrPC when the information discloses a cognizable offence."),
@@ -27,12 +27,11 @@ def main():
     docs = {n: fetch(n) for n, _ in POSITIVE}
     pos, neg = [], []
     for i, (n, claim) in enumerate(POSITIVE):
-        other = docs[POSITIVE[(i + 1) % len(POSITIVE)][0]]
-        for label, text, bucket in (("own", docs[n], pos), ("other", other, neg)):
-            b = retrieval.best_paragraph(text or "", claim)
+        for j, (m, _) in enumerate(POSITIVE):
+            b = retrieval.best_paragraph(docs[m] or "", claim)
             s = b["similarity"] if b else 0.0
-            bucket.append(s)
-            print(f"{label:6} {s:.3f}  {n}")
+            (pos if i == j else neg).append(s)
+            print(f"{'own' if i == j else 'cross':6} {s:.3f}  claim[{n.split(' vs')[0]}] vs judgment[{m.split(' vs')[0]}]")
     print(f"\npositives min {min(pos):.3f}  negatives max {max(neg):.3f}  current threshold {case_assist.SCENARIO_A_THRESHOLD}")
     print(f"midpoint {(min(pos) + max(neg)) / 2:.3f}")
 
