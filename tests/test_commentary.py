@@ -215,3 +215,48 @@ def test_add_commentary_forwards_the_cards_reporter_to_the_search():
     v = _card(case_name=INST, reporter=INST_CITE, citation=INST_CITE)
     add_commentary(v, lambda q: seen.append(q) or [])
     assert seen == [f"State of Rajasthan v. Union of India 3 SCC 592 ({QUERY_SITES})"]
+
+
+# ---------- generality: party-name formats from any bench ----------
+
+from src.commentary import clean_party  # noqa: E402
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("M/s. Anand Traders (P) Ltd.", "Anand Traders"),
+    ("Smt. Kamla Devi", "Kamla Devi"),
+    ("Dr. R.K. Sharma & Others", "R.K. Sharma"),
+    ("Hindustan Zinc Limited (In Liquidation)", "Hindustan Zinc"),
+    ("XYZ & Co.", "XYZ"),
+    ("Pandey Brothers and Sons", "Pandey Brothers and Sons"),                 # a name's own 'and' stays
+    ("K. Krishna Reddy (Retd.) through LRs", "K. Krishna Reddy"),
+    ("Messrs. Ramesh Chand and Anr.", "Ramesh Chand"),
+    ("The Karnataka Bank Ltd.", "Karnataka Bank"),
+    ("Boghara Polyfab Pvt. Ltd.", "Boghara Polyfab"),
+])
+def test_clean_party_strips_honorifics_suffixes_and_procedural_brackets_only(raw, clean):
+    assert clean_party(raw) == clean
+
+
+@pytest.mark.parametrize("case,quoted", [
+    ("M/s. Anand Traders (P) Ltd. v. The State of Punjab", '"Anand Traders"'),
+    ("Smt. Kamla Devi v. Commissioner of Income-tax, Delhi", '"Kamla Devi"'),
+    ("Dr. R.K. Sharma & Others v. Union of India through Secretary", '"R.K. Sharma"'),
+    ("Hindustan Zinc Limited (In Liquidation) v. State (NCT of Delhi)", '"Hindustan Zinc"'),
+    ("XYZ & Co. v. Registrar of Companies", '"XYZ"'),                         # a short private name is still a name, not an institution
+    ("TVS Motor Co. Ltd. v. Competition Commission of India", '"TVS Motor"'),
+    ("K. Krishna Reddy v. M/s Ramanamma and Anr.", '"K. Krishna Reddy"'),
+])
+def test_the_distinctive_party_is_quoted_whatever_the_format(case, quoted):
+    assert build_query(case, "(2015) 3 SCC 49").startswith(quoted + " (site:")
+
+
+@pytest.mark.parametrize("case", [
+    "State of Karnataka v. State of Tamil Nadu",
+    "A.B. Constructions v. Municipal Corporation of Greater Mumbai",          # initials and a business noun alone name nothing
+    "Re: Suo Motu Writ Petition (C) No. 3 of 2020",
+    "Commissioner of Income-tax v. Union of India",
+])
+def test_cases_with_no_distinctive_party_use_the_unquoted_title_and_the_citation(case):
+    q = build_query(case, "(2015) 3 SCC 49")
+    assert '"' not in q and "3 SCC 49" in q

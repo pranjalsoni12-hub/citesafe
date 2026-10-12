@@ -172,7 +172,8 @@ _FAMILIES: Dict[str, List["re.Pattern[str]"]] = {
     "statutory": [   # the scope of a provision, or the boundary between statute and contract
         re.compile(r"\b(?:section|sections|article|rule|clause)\s*\d+[a-z]?(?:\(\w+\))*[^.]{0,140}\b(?:mandate[sd]?|operates?|bars?|barred|does\s+not\s+(?:apply|bar|preclude)|"
                    r"scope|ambit|interpret\w*|constru\w+|attracted|applicable)\b", _I),
-        re.compile(r"\bindian\s+contract\s+act\b|\barbitration\s+and\s+conciliation\s+act\b|\boperates?\s+as\s+(?:an?\s+)?(?:absolute\s+)?bar\b", _I),
+        re.compile(r"\b(?:scope|ambit|purview|meaning|interpretation|construction|applicability)\s+of\s+(?:section|sections|article|rule|clause)s?\s*\d+|"
+                   r"\bact,?\s+(?:of\s+)?(?:1[89]|20)\d{2}\b|\boperates?\s+as\s+(?:an?\s+)?(?:absolute\s+)?bar\b|\bstatut(?:e|ory)\s+(?:bar|mandate|scheme|provision)\b", _I),
     ],
 }
 _DECREE = re.compile(r"^\W*(?:the\s+)?(?:(?:civil\s+|writ\s+|criminal\s+)?(?:appeals?|petitions?|applications?|suits?)\b[^.]{0,40}\b(?:dismissed|allowed|disposed)|"

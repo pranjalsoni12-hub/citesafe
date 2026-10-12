@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 import re
 
+from src.acronyms import ACRONYMS
 from src.fallback import PUBLISHERS, short_citation
 from src.retriever import is_authority, split_parties, strip_corporate
 from src.verifier import _norm_words, title_matches
@@ -16,13 +17,24 @@ _NAMES = {**PUBLISHERS, "mondaq.com": "Mondaq", "indiacorplaw.in": "IndiaCorpLaw
 _LABEL = {"DEDICATED_CASE_ANALYSIS": "Case Analysis", "DOCTRINAL_COMMENTARY": "Doctrinal Analysis", "GENERAL_SURVEY": "Practice Note"}
 
 
-_SUFFIX = {"pvt", "ltd", "private", "limited", "corp", "corporation", "co", "inc", "llp", "ors", "anr", "others", "another", "and", "&", "p"}
+_SUFFIX = {"pvt", "ltd", "private", "limited", "corp", "corporation", "co", "inc", "llp", "ors", "anr", "others", "another"}
+_HONORIFIC = {"m/s", "messrs", "smt", "shri", "sri", "shree", "sh", "mr", "mrs", "ms", "dr", "prof", "the", "late", "kumari", "km", "hon'ble"}
+_BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]")                       # (P), (Retd.), (In Liquidation), (Deceased), (HUF), (through LRs) ...
+_REPRESENTED = re.compile(r"\b(?:through|thr\.?|thru|represented\s+by|rep\.?\s+by|by\s+its)\b.*$", re.I)
 
 
 def clean_party(side: str) -> str:
-    """'Boghara Polyfab Pvt. Ltd.' -> 'Boghara Polyfab': corporate and procedural suffix words are dropped wherever they stand, with their dots."""
-    words = [w for w in re.sub(r"\(P\)", " ", side or "", flags=re.I).replace(",", " ").split()]
-    kept = [w for w in words if w.strip(".&").lower() not in _SUFFIX]
+    """The name a portal would print: procedural brackets, 'through ...' clauses, honorifics (M/s, Smt., Dr., The) and corporate suffixes (Pvt, Ltd,
+    Co, Inc, Ors ...) are removed wherever they stand; the rest, including a name's own 'and', is kept."""
+    text = _REPRESENTED.sub("", _BRACKETS.sub(" ", side or "")).replace(",", " ")
+    words = text.split()
+    while words and words[0].strip(".,").lower() in _HONORIFIC:
+        words.pop(0)
+    kept = [w for w in words if w.strip(".,&").lower() not in _SUFFIX and w not in {"&", "and"} or (w == "and" and 0 < words.index(w) < len(words) - 1)]
+    while kept and kept[-1].lower() in ("&", "and"):
+        kept.pop()
+    while kept and kept[0].lower() in ("&", "and"):
+        kept.pop(0)
     return " ".join(kept).strip(" ,;")
 
 
@@ -55,7 +67,8 @@ def _publisher(url: str) -> str:
 
 
 def _words(text: str) -> List[str]:
-    return [w for w in _norm_words(text).split() if len(w) >= 4]
+    """Significant words: alphabetic, three letters or more (a short private name such as TVS or GVK is still a name); numbers and initials are not."""
+    return [w for w in _norm_words(text).split() if len(w) >= 3 and w.isalpha()]
 
 
 _STATES = {"andhra", "pradesh", "arunachal", "assam", "bihar", "chhattisgarh", "goa", "gujarat", "haryana", "himachal", "jharkhand", "karnataka", "kerala",
@@ -64,23 +77,27 @@ _STATES = {"andhra", "pradesh", "arunachal", "assam", "bihar", "chhattisgarh", "
 _COMMON = {"national", "insurance", "state", "union", "india", "indian", "bank", "company", "corporation", "commissioner", "board", "authority",
            "government", "income", "general", "public", "limited", "revenue", "central", "municipal", "development", "commissioner", "secretary",
            "tax", "excise", "customs", "tribunal", "court", "police", "railway", "railways", "ministry", "department", "district", "collector"} | _STATES
+# generic business nouns and procedural words: they describe a kind of party or proceeding, they do not identify one
+_COMMON |= {"constructions", "construction", "traders", "trading", "enterprises", "enterprise", "industries", "industry", "brothers", "sons", "builders",
+            "associates", "developers", "infrastructure", "projects", "engineers", "engineering", "contractors", "services", "solutions", "systems", "works",
+            "agencies", "exports", "imports", "products", "foods", "motors", "motor", "steel", "steels", "textiles", "pharma", "chemicals", "and", "the", "for",
+            "petition", "writ", "suo", "motu", "reference", "matter", "application", "appeal", "suit", "case", "civil", "criminal", "the", "ors"}
 
 
 def _sides(case_name: str) -> List[List[str]]:
-    """Each side's significant words, authority sides ('Union of India') left out: those name no particular case."""
-    sides = [strip_corporate(x) for x in split_parties(case_name)] or [case_name]
-    out = []
-    for x in sides:
-        words = _words(x)
-        if not words or is_authority(x) or all(w in _COMMON for w in words):   # 'Union of India', 'State of UP', 'CIT': institutions name no particular case
-            continue
-        out.append(words)
-    return out
+    """Each distinctive side's significant words. Authority sides ('Union of India') and sides made only of common legal-company or business
+    vocabulary name no particular case and are left out."""
+    return [_words(clean_party(x)) for x in split_parties(case_name) if _distinctive_side(x)]
+
+
+def _known_acronym(side: str) -> bool:
+    """An institution written as a known acronym (CIT, PCIT, UOI ...), from the engine's own acronym table, not a private party that happens to be short."""
+    return re.sub(r"[^a-z ]", "", clean_party(side).lower()).strip() in ACRONYMS
 
 
 def _distinctive_side(side: str) -> bool:
-    words = _words(strip_corporate(side))
-    return bool(words) and not is_authority(side) and not all(w in _COMMON for w in words)
+    words = _words(clean_party(side))
+    return bool(words) and not _known_acronym(side) and not is_authority(clean_party(side) or side) and not all(w in _COMMON for w in words)
 
 
 def _named(side: List[str], words: set) -> bool:
@@ -142,7 +159,8 @@ def find_commentary(case_name: str, web_search: Callable[[str], List[Dict]], rep
     """[{rank, source_name, title, url, relevance_type, badge_label}] from one search call. What is sent is loose (see build_query); what is
     kept is strict: the distinctive party must be named, or, for two institutional parties, the report citation AND both names."""
     sides = _sides(case_name)
-    sides_all = [w for w in (_words(clean_party(x)) for x in split_parties(case_name)) if w]
+    # an institution written as an acronym (CIT, NHAI) is printed in full or in short by different portals, so it cannot be required to appear
+    sides_all = [w for w in (_words(clean_party(x)) for x in split_parties(case_name) if not _known_acronym(x)) if w]
     core = _cite_core(reporter)
     institutional = not sides
     out: List[Dict] = []
