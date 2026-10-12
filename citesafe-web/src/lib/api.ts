@@ -1,4 +1,4 @@
-import type { Insights, RecheckResponse, RecheckValues, Run, User, VerifyEvent } from "./types";
+import type { Insights, RecheckResponse, RecheckValues, Run, RunSource, User, VerifyEvent } from "./types";
 
 /** The first http(s) URL in the setting: survives a Markdown link like "[https://x](https://x)" pasted into env. */
 export function cleanBaseUrl(raw: string | undefined, production = process.env.NODE_ENV === "production"): string {
@@ -237,6 +237,8 @@ export function verifyCitation(
 
 export const listHistory = (token: string) => request<{ runs: Run[] }>("/api/history", {}, token);
 export const getRun = (token: string, id: string) => request<Run>(`/api/history/${encodeURIComponent(id)}`, {}, token);
+export const getSource = (token: string, id: string) =>
+  request<RunSource>(`/api/history/${encodeURIComponent(id)}/source`, {}, token);
 export const deleteRun = (token: string, id: string) =>
   request<{ status: string }>(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" }, token);
 export const getInsights = (token: string) => request<Insights>("/api/me/insights", {}, token);

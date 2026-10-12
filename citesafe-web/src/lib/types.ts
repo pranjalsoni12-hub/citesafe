@@ -364,3 +364,20 @@ export interface Corroboration {
   line: number | null;
   quote: string | null;
 }
+
+/** The text a run was submitted with, numbered like the audit's "Mentioned in brief: Page / Para / Line" references. */
+export interface RunSource {
+  kind: "brief" | "document";
+  /** Saved before page-by-page storage: numbering may not match older Page references. */
+  legacy: boolean;
+  text: string;
+  pages: { page: number | null; paragraphs: { para: number | null; lines: string[] }[] }[];
+}
+
+/** A place in the source text, parsed from a card's "Mentioned in brief" reference. `nonce` re-triggers a jump to the same place. */
+export interface SourceTarget {
+  page?: number;
+  para?: number;
+  line?: number;
+  nonce: number;
+}

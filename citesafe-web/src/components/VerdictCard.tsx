@@ -1,5 +1,6 @@
 "use client";
 
+import { parseLocation, useOpenSource } from "@/components/SourcePanel";
 import { RecommendationCard } from "@/components/RecommendationCard";
 import { useState } from "react";
 import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
@@ -93,6 +94,28 @@ function AlsoFoundIn({ sources }: { sources: ExternalSource[] }) {
   );
 }
 
+/** One "Mentioned in brief" reference: a button that opens the original brief at that place when the page provides one, else plain text. */
+function LocationRef({ text }: { text: string }) {
+  const openSource = useOpenSource();
+  const place = parseLocation(text);
+  const shown = text.replace(/^Mentioned in(?: brief)?:\s*/, "");
+  if (!openSource || !place) return <>{text}</>;
+  const prefix = text.startsWith("Mentioned in brief:") ? "Mentioned in brief: " : "";
+  return (
+    <>
+      {prefix}
+      <button
+        type="button"
+        onClick={() => openSource(place)}
+        title="Show this place in the original brief"
+        className="font-mono underline decoration-dotted underline-offset-2 hover:text-ink"
+      >
+        {shown}
+      </button>
+    </>
+  );
+}
+
 function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_locations"> }) {
   const [open, setOpen] = useState(false);
   const all = Array.from(new Set((v.brief_locations?.length ? v.brief_locations : v.brief_location ? [v.brief_location] : []).map(cleanLocation).filter(Boolean)));
@@ -101,7 +124,7 @@ function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_location
   return (
     <div className="mt-4 font-mono text-[11px] tracking-wide text-stone-500">
       <p>
-        {all[0]}
+        <LocationRef text={all[0]} />
         {rest.length > 0 && (
           <button
             type="button"
@@ -117,7 +140,9 @@ function Locations({ v }: { v: Pick<CardData, "brief_location" | "brief_location
       {open && (
         <ul className="mt-1.5 space-y-1 border-l border-stone-200 pl-3">
           {rest.map((r) => (
-            <li key={r}>{r.replace(/^Mentioned in(?: brief)?:\s*/, "")}</li>
+            <li key={r}>
+              <LocationRef text={r.replace(/^Mentioned in(?: brief)?:\s*/, "")} />
+            </li>
           ))}
         </ul>
       )}

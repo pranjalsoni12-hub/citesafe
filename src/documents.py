@@ -122,6 +122,13 @@ def _pdf_pages(data: bytes) -> List[Page]:
         raise DocumentError(f"Could not read this PDF ({type(e).__name__}). Is the file corrupt?") from e
 
 
+def source_payload(doc: "Document", kind: str) -> str:
+    """The text a run was submitted with, page by page, as the JSON stored (encrypted) for the 'original brief' view.
+    kind: 'brief' (the pleading the audit locations point into) or 'document' (the submitted document itself)."""
+    import json
+    return json.dumps({"v": 1, "kind": kind, "pages": [{"number": p.number, "text": p.text} for p in doc.pages]}, ensure_ascii=False)
+
+
 def pages_from_text(text: str) -> Document:
     """Pasted/plain text as pages: form feeds (\\f) mark page breaks, otherwise it is one page."""
     parts = [p for p in text.replace("\x00", "").split("\f")] or [""]

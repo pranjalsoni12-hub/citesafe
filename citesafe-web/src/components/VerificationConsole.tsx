@@ -21,6 +21,7 @@ import type {
   RecheckValues,
   Run,
   RunMode,
+  SourceTarget,
   UnresolvedCitation,
   Verdict,
   VerifyEvent,
@@ -29,6 +30,7 @@ import { held, loadCache, SIGNED_OUT_EVENT, loadPointer, saveCache, savePointer,
 import { ReportsTable } from "./ReportsTable";
 import { SignInModal } from "./SignInModal";
 import { QuotaModal, type QuotaInfo } from "./QuotaModal";
+import { SourceNavContext, SourcePanel } from "./SourcePanel";
 import { VerificationResults } from "./VerificationResults";
 
 const ALLOWED = [".pdf", ".docx", ".txt"];
@@ -90,6 +92,8 @@ export function VerificationConsole() {
   const [runId, setRunId] = useState<string | null>(null);
   const [authorities, setAuthorities] = useState<Authorities | null>(null);
   const [hygiene, setHygiene] = useState<HygieneFinding[]>([]);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceTarget, setSourceTarget] = useState<SourceTarget | null>(null);
   const [runMode, setRunMode] = useState<RunMode>("full");
   const [hitl, setHitl] = useState<Hitl | null>(null);
   const [briefFile, setBriefFile] = useState<File | null>(null);
@@ -744,7 +748,16 @@ export function VerificationConsole() {
       ) : null}
 
       {view === "report" && (hasResults || finished) ? (
-        <VerificationResults
+        <SourceNavContext.Provider
+          value={(t) => {
+            setSourceTarget({ ...t, nonce: Date.now() });
+            setSourceOpen(true);
+          }}
+        >
+          {runId && tok && (
+            <SourcePanel runId={runId} token={tok} open={sourceOpen} onToggle={() => setSourceOpen((o) => !o)} target={sourceTarget} />
+          )}
+          <VerificationResults
           verdicts={verdicts}
           unresolved={unresolved}
           finished={finished}
@@ -757,6 +770,7 @@ export function VerificationConsole() {
           hygiene={hygiene}
           mode={runMode}
         />
+        </SourceNavContext.Provider>
       ) : null}
 
       {signInOpen && !token && <SignInModal onClose={closeSignIn} />}

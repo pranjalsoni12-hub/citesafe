@@ -452,6 +452,15 @@ async def history_item(run_id: str, user: User = Depends(current_user), deps: di
     return await _owned_run(run_id, user, deps)
 
 
+@app.get("/api/history/{run_id}/source")
+async def history_source(run_id: str, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
+    """The text the run was submitted with (the pleading when a brief came with it), numbered like the 'Mentioned in brief' references."""
+    got = await run_in_threadpool(userdb.get_source, run_id, user.email, deps.get("db_path"))
+    if got is None:
+        raise HTTPException(404, "Run not found.")
+    return got
+
+
 @app.get("/api/history/{run_id}/authorities")
 async def history_authorities(run_id: str, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
     """The parsed structure of the brief in the documented schema: primary authorities with their embedded

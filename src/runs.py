@@ -9,7 +9,7 @@ from src import hygiene, db, doctype, memory, userdb
 from src.auth import User
 from src.analysis import HITL_MESSAGE, build_analysis
 from src.compilation import merge_with_brief, parse_compilation
-from src.documents import Document, pages_from_text
+from src.documents import Document, pages_from_text, source_payload
 from src.compilation import format_locations
 from src.extractor import sanitize_case_name
 from src.graph import Deps, SCORE_WEIGHTS
@@ -144,7 +144,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
         state.update({"authorities": parsed.authorities, "hierarchy": parsed.hierarchy, "notes": parsed.notes,
                       "analysis": build_analysis(parsed, category)})
         run_id = await asyncio.to_thread(
-            userdb.create_run, user.email, text, make_title(text, n), n, charged, domain, db_path,
+            userdb.create_run, user.email,
+            source_payload(brief if brief is not None else doc, "brief" if brief is not None else "document"), make_title(text, n), n, charged, domain, db_path,
             {k: state[k] for k in ("authorities", "hierarchy", "notes", "analysis", "mode")})
         left = None if user.is_admin else await asyncio.to_thread(userdb.units_available, user.email, db_path)
         await channel.emit({"type": "run_started", "run_id": run_id, "total": n, "units_charged": charged,

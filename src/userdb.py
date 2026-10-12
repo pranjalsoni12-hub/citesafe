@@ -197,6 +197,27 @@ def get_brief(run_id: str, user_email: str, db_path=None) -> Optional[str]:
     return crypto.decrypt(row["brief_enc"], _aad(user_email, run_id)) if row else None
 
 
+def get_source(run_id: str, user_email: str, db_path=None) -> Optional[Dict[str, Any]]:
+    """The submitted text of a run, numbered the way the audit's 'Mentioned in brief' references are: {kind, legacy, text, pages}.
+    A run saved before page-by-page storage returns its flat text as one page with legacy=True. None for a missing or foreign run."""
+    import json
+    from src.compilation import numbered_source
+    raw = get_brief(run_id, user_email, db_path)
+    if raw is None:
+        return None
+    pages, kind, legacy = None, "document", True
+    try:
+        data = json.loads(raw)
+        if isinstance(data, dict) and data.get("v") == 1 and isinstance(data.get("pages"), list):
+            pages = [(int(p["number"]), str(p["text"])) for p in data["pages"]]
+            kind, legacy = ("brief" if data.get("kind") == "brief" else "document"), False
+    except (ValueError, KeyError, TypeError):
+        pass
+    if pages is None:
+        pages = [(1, raw)]
+    return {"kind": kind, "legacy": legacy, "text": "\n\n".join(t for _, t in pages).replace("\r", ""), "pages": numbered_source(pages)}
+
+
 def list_runs(user_email: str, limit: int = 50, db_path=None) -> List[Dict[str, Any]]:
     user_email = user_email.strip().lower()
     conn = db.get_connection(db_path)

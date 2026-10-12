@@ -399,7 +399,7 @@ def test_stored_briefs_and_results_are_encrypted_at_rest(env, tmp_path):
     for secret in (b"Dhanraj", b"police may refuse", b"travel abroad", b"Registration under Section 154",
                    b"Contradicts the claim"):
         assert secret not in blob
-    assert userdb.get_brief(run_id, ALICE, state["db_path"]) == BRIEF       # but the owner can read it
+    assert userdb.get_source(run_id, ALICE, state["db_path"])["text"] == BRIEF       # but the owner can read it
 
 
 def test_ciphertext_is_bound_to_its_owner_and_run(env):
@@ -925,3 +925,30 @@ def test_vet_returns_grounded_items_alongside_the_verdicts(env, monkeypatch):
                              "judgment_holding_snippet", "finding_summary"}
         if item["primary_verdict"] == "Fabricated Precedent":
             assert item["diff_html"] is None and item["source_anchor"] is None and item["quotation_accuracy"] == "Fabricated Quote"
+
+
+# ---------- the original brief stays available ----------
+
+def test_the_submitted_brief_is_returned_numbered_after_the_run_and_stays_private(env):
+    c, state = env
+    h = login(c, ALICE)
+    ev, _ = stream(c, login(c, ADMIN), BRIEF)
+    run_id = ev[0]["run_id"]
+    admin = login(c, ADMIN)
+    r = c.get(f"/api/history/{run_id}/source", headers=admin)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["kind"] == "document" and body["legacy"] is False and body["text"] == BRIEF
+    assert body["pages"][0]["page"] is None and body["pages"][0]["paragraphs"][0]["lines"][0].startswith("The police may refuse")
+    assert c.get(f"/api/history/{run_id}/source", headers=h).status_code == 404
+    assert c.get("/api/history/nope/source", headers=admin).status_code == 404
+
+
+def test_a_brief_uploaded_with_a_compilation_is_what_is_stored(env):
+    c, state = env
+    admin = login(c, ADMIN)
+    brief = "Counsel submits that the FIR is mandatory.\n\nSecond para.\fPage two text."
+    ev, _ = sse(c.post("/api/vet-stream", json={"text": BRIEF, "brief_text": brief}, headers=admin))
+    run_id = next(e["run_id"] for e in ev if e.get("run_id"))
+    got = c.get(f"/api/history/{run_id}/source", headers=admin).json()
+    assert got["kind"] == "brief" and [p["page"] for p in got["pages"]] == [1, 2] and "Counsel submits" in got["text"] and "Lalita" not in got["text"]

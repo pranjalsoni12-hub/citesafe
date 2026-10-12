@@ -333,6 +333,25 @@ def _location(text: str, spans: List[Tuple[int, int, int]], offset: int, numbere
     return {"page": page if len(spans) > 1 else None, "para": para, "line": line}
 
 
+def numbered_source(pages: List[Tuple[int, str]]) -> List[Dict[str, Any]]:
+    """A document as the audit numbers it: [{page, paragraphs: [{para, lines}]}]. The SAME rule as `_location`: Page is None for a single page,
+    Para is the nth blank-line-separated paragraph on the page (None when the page is one block), Line is the line inside that paragraph (inside
+    the page when it has no paragraphs). 'Mentioned in brief: Page 4, Para 2, Line 7' therefore points at exactly one line here."""
+    out: List[Dict[str, Any]] = []
+    for number, page_text in pages:
+        seps = list(_BLANK.finditer(page_text))
+        seps = [m for i, m in enumerate(seps) if page_text[(seps[i - 1].end() if i else 0):m.start()].strip()]
+        if not seps:
+            blocks: List[Tuple[Optional[int], str]] = [(None, page_text)]
+        else:
+            starts = [0] + [m.end() for m in seps]
+            ends = [m.start() for m in seps] + [len(page_text)]
+            blocks = [(i + 1, page_text[a:b]) for i, (a, b) in enumerate(zip(starts, ends))]
+        out.append({"page": number if len(pages) > 1 else None,
+                    "paragraphs": [{"para": n, "lines": [ln.rstrip("\r") for ln in body.split("\n")]} for n, body in blocks]})
+    return out
+
+
 def location_body(loc: Optional[Dict[str, Optional[int]]]) -> Optional[str]:
     """'Page 4, Para 2, Line 7' (parts that are unknown are left out)."""
     if not loc:
