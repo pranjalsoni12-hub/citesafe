@@ -43,6 +43,7 @@ class Deps:
     db_path: object = None
     doc_fn: Optional[Callable] = None  # url -> full judgment text (default: IndianKanoon doc API)
     web_search_fn: Optional[Callable] = None  # raw web search for the fallback (default: DuckDuckGo in production)
+    citedby_fn: Optional[Callable] = None  # IndianKanoon search with publish dates, for the Authority Auditor (default: the live API)
 
 
 def compute_audit_score(verified: List[VerificationResult]) -> float:

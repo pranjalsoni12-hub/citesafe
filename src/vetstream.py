@@ -51,6 +51,50 @@ def case_assist_for(v: Dict, deps: Deps) -> Dict:
     return resolve_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client), terms_fn=make_terms_fn(deps.client))
 
 
+AUDIT_TIMEOUT_S = 120
+
+
+def audit_qualifies(v: Dict, deps: Deps) -> bool:
+    """A card the Authority Auditor reads later judgments for: its judgment was read and has an IndianKanoon id, and a cited-by source exists."""
+    from src import authority_auditor, retriever
+    return authority_auditor.auditable(v) and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token())))
+
+
+def authority_audit_for(v: Dict, deps: Deps) -> Optional[Dict]:
+    """The CitationAuditBlock for a card (later treatment of the user's proposition, with a nested alternative). Runs in a worker thread."""
+    from src import authority_auditor, retriever
+    from src.case_assist import find_supporting
+    doc_fn = deps.doc_fn or retriever.fetch_doc_text
+    search_fn = deps.search_fn or retriever.default_search
+    terms_fn = make_terms_fn(deps.client)
+    return authority_auditor.audit(
+        v, doc_fn=doc_fn, search_fn=deps.citedby_fn or retriever.ik_search_with_dates, judge_fn=authority_auditor.make_judge_fn(deps.client),
+        support_fn=lambda claim, name, exclude: find_supporting(claim, name, exclude, doc_fn=doc_fn, search_fn=search_fn, terms_fn=terms_fn))
+
+
+FORTIFIER_TIMEOUT_S = 180
+
+
+def fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
+    """The Premium Fortifier over the whole draft: one missing ground, an audited Supreme Court authority, a block in the draft's format."""
+    from src import authority_auditor, premium_fortifier, retriever
+    from src.case_assist import find_supporting
+    doc_fn = deps.doc_fn or retriever.fetch_doc_text
+    search_fn = deps.search_fn or retriever.default_search
+    judge_fn = authority_auditor.make_judge_fn(deps.client)
+    citedby = deps.citedby_fn or (retriever.ik_search_with_dates if deps.search_fn is None else None)
+
+    def audit_fn(v: Dict) -> Optional[Dict]:
+        if citedby is None:
+            return None   # no cited-by source: the authority is shown without a treatment check (the block says it was not audited)
+        return authority_auditor.audit(v, doc_fn=doc_fn, search_fn=citedby, judge_fn=judge_fn, recurse=False)
+    return premium_fortifier.fortify(
+        text, verdicts, ground_fn=premium_fortifier.make_ground_fn(deps.client), draft_fn=premium_fortifier.make_draft_fn(deps.client),
+        support_fn=lambda prop, name, exclude, terms: find_supporting(prop, name, exclude, doc_fn=doc_fn, search_fn=search_fn,
+                                                                     terms_fn=(lambda c: terms) if terms else None),
+        audit_fn=audit_fn)
+
+
 def clean_claim(claim: str, case_name: str) -> str:
     """The extractor's claim sentence ends with the case name and citation punctuation ('..., Foo v. Bar,.'):
     show the proposition only."""
@@ -240,6 +284,16 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             v["case_assist_notice"] = notice
         await emit({"type": "case_assist", "id": v["id"], "status": status, "cards": cards, "notice": v.get("case_assist_notice")})
 
+    async def finish_audit(v: Dict) -> None:
+        """Later treatment of one card, on a copy; delivered by event. A failure or timeout leaves no block (never a guess)."""
+        work = copy.deepcopy(v)
+        try:
+            block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), AUDIT_TIMEOUT_S)
+        except Exception:
+            block = None
+        v["authority_audit"], v["authority_audit_status"] = block, ("done" if block else "unavailable")
+        await emit({"type": "authority_audit", "id": v["id"], "status": v["authority_audit_status"], "block": block})
+
     async def one(c: RawCitation) -> None:
         nonlocal started
         async with sem:
@@ -264,12 +318,17 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                     pass
             v.setdefault("case_assist", [])
             qualifies = mode != "existence_only" and assist_qualifies(v, deps)
+            audit_ok = mode != "existence_only" and audit_qualifies(v, deps)
+            if audit_ok:
+                v["authority_audit_status"] = "pending"   # later treatment follows as an `authority_audit` event
             if qualifies:
                 v["case_assist_status"] = "pending"   # the cards follow as a `case_assist` event; the browser shows a skeleton meanwhile
             verdicts.append(v)
             await emit({"type": "citation_resolved", "data": v})
             if qualifies:
                 assists.append(asyncio.create_task(finish_assist(v)))
+            if audit_ok:
+                assists.append(asyncio.create_task(finish_audit(v)))
         else:
             u = unresolved_dict(c, payload, (locations or {}).get(c["id"]), (variants or {}).get(c["id"]))
             unresolved.append(u)

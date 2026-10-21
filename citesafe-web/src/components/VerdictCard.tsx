@@ -1,13 +1,14 @@
 "use client";
 
 import { parseLocation, useOpenSource } from "@/components/SourcePanel";
+import { AuthorityAuditBlock } from "@/components/AuthorityAuditBlock";
 import { CaseAssistBlock } from "@/components/RecommendationCard";
 import { useState } from "react";
 import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
-import type { Analysis, AuditData, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Analysis, AuditData, CitationAuditBlock as CitationAuditBlockData, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
@@ -334,6 +335,8 @@ export function QuotationBadge({ accuracy }: { accuracy?: string | null }) {
 export interface CardData {
   analysis?: Analysis | null;
   audit?: AuditData | null;
+  authority_audit?: CitationAuditBlockData | null;
+  authority_audit_status?: string | null;
   case_assist?: RecommendationCardData[];
   case_assist_status?: string | null;
   case_assist_notice?: string | null;
@@ -725,6 +728,8 @@ export function VerdictCard({
       )}
 
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
+
+      <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />
 
       {isUnconfirmed(v) && <CaseAssistBlock status={v.case_assist_status} cards={v.case_assist} notice={v.case_assist_notice} />}
 

@@ -15,7 +15,8 @@ from src.extractor import sanitize_case_name
 from src.graph import Deps, SCORE_WEIGHTS
 from src.types import RawCitation
 from src.resilience import APIUnavailable
-from src.vetstream import PING_S, is_pending, vet_all
+from src.premium_fortifier import fortify_enabled
+from src.vetstream import FORTIFIER_TIMEOUT_S, PING_S, fortifier_for, is_pending, vet_all
 
 _tasks: Set[asyncio.Task] = set()  # strong references so background runs are not garbage collected
 
@@ -169,6 +170,12 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
                             if event.get("notice"):
                                 v["case_assist_notice"] = event["notice"]
                     await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
+            elif event["type"] == "authority_audit":
+                async with lock:
+                    for v in state["verdicts"]:
+                        if v["id"] == event["id"]:
+                            v["authority_audit"], v["authority_audit_status"] = event.get("block"), event.get("status")
+                    await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
             elif event["type"] == "citation_unresolved":
                 async with lock:
                     state["unresolved"].append({k: v for k, v in event.items() if k != "type"})
@@ -191,6 +198,13 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             state["hygiene"] = await asyncio.to_thread(hygiene.scan, (brief.text if brief is not None else text))
         except Exception:
             state["hygiene"] = []
+        if fortify_enabled(user) and mode != "existence_only":   # premium: one missing ground, last in the report
+            try:
+                state["fortifier"] = await asyncio.wait_for(asyncio.to_thread(fortifier_for, brief.text if brief is not None else text,
+                                                                              state["verdicts"], d), FORTIFIER_TIMEOUT_S)
+            except Exception:
+                state["fortifier"] = {"status": "none", "note": "The Fortifier could not complete for this draft."}
+            await channel.emit({"type": "fortifier", **state["fortifier"]})
         found = {v["id"] for v in state["verdicts"] if v["verdict"] != "FABRICATED_PRECEDENT"}
         state["analysis"] = build_analysis(parsed, category, {c["id"]: ("exists" if c["id"] in found else "suspect")
                                                                for c in citations})
@@ -227,7 +241,7 @@ async def _abort(run_id: Optional[str], user: User, charged: int, db_path, statu
             run = await asyncio.to_thread(userdb.get_run, run_id, user.email, db_path)
             if run:
                 state = {k: run.get(k) for k in ("verdicts", "unresolved", "summary", "authorities", "hierarchy", "notes",
-                                                 "analysis", "mode", "hygiene")}
+                                                 "analysis", "mode", "hygiene", "fortifier")}
                 await asyncio.to_thread(userdb.save_state, run_id, user.email, state, status=status, db_path=db_path)
     except Exception:
         pass
@@ -252,4 +266,4 @@ def apply_recheck(run: Dict[str, Any], citation_id: str, verdict: Optional[Dict[
     verdicts.sort(key=lambda v: order.get(v["id"], 10_000))
     return {"verdicts": verdicts, "unresolved": unresolved, "summary": summarize(verdicts, run.get("mode") or "full"),
             "authorities": run.get("authorities"), "hierarchy": run.get("hierarchy"), "notes": run.get("notes") or [],
-            "analysis": run.get("analysis"), "mode": run.get("mode") or "full", "hygiene": run.get("hygiene") or []}
+            "analysis": run.get("analysis"), "mode": run.get("mode") or "full", "hygiene": run.get("hygiene") or [], "fortifier": run.get("fortifier")}

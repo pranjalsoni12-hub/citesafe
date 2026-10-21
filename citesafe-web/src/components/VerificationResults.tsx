@@ -5,8 +5,9 @@ import { FileDown, LoaderCircle, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { AMBER_TONE, VERDICT_STYLE, verdictMeta, verdictStyle } from "@/lib/content";
 import { countVerdicts, integrityScore, SEVERITY } from "@/lib/score";
+import { FortifierBlock } from "./FortifierBlock";
 import { HygienePanel } from "./HygienePanel";
-import type { Authorities, HygieneFinding, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
+import type { Authorities, FortifierResult, HygieneFinding, RecheckValues, RunMode, UnresolvedCitation, Verdict, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { RecheckPanel } from "./RecheckPanel";
 import { ScoreGauge } from "./ScoreGauge";
@@ -39,6 +40,7 @@ export function VerificationResults({
   exporting = false,
   authorities = null,
   hygiene = [],
+  fortifier = null,
   mode = "full",
 }: {
   verdicts: Verdict[];
@@ -55,6 +57,8 @@ export function VerificationResults({
   authorities?: Authorities | null;
   /** Read-only hygiene findings about the brief itself. */
   hygiene?: HygieneFinding[];
+  /** Premium Fortifier result for the whole draft (shown last). */
+  fortifier?: FortifierResult | null;
   /** "existence_only": the authorities were only checked for existence (no brief), so there is no score. */
   mode?: RunMode;
 }) {
@@ -212,6 +216,8 @@ export function VerificationResults({
       )}
 
       {finished && <HygienePanel findings={hygiene} />}
+
+      {finished && <FortifierBlock result={fortifier} />}
     </section>
   );
 }

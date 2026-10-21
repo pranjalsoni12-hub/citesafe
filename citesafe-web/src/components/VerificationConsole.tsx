@@ -17,6 +17,7 @@ import { cn } from "@/lib/cn";
 import type {
   Authorities,
   DocumentAnalysis,
+  FortifierResult,
   HygieneFinding,
   RecheckValues,
   Run,
@@ -92,6 +93,7 @@ export function VerificationConsole() {
   const [runId, setRunId] = useState<string | null>(null);
   const [authorities, setAuthorities] = useState<Authorities | null>(null);
   const [hygiene, setHygiene] = useState<HygieneFinding[]>([]);
+  const [fortifier, setFortifier] = useState<FortifierResult | null>(null);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceTarget, setSourceTarget] = useState<SourceTarget | null>(null);
   const [runMode, setRunMode] = useState<RunMode>("full");
@@ -176,6 +178,7 @@ export function VerificationConsole() {
       setUnresolved([]);
       setAuthorities(null);
       setHygiene([]);
+      setFortifier(null);
       setFinished(false);
       setRunId(null);
       runIdRef.current = null;
@@ -201,6 +204,7 @@ export function VerificationConsole() {
       setUnresolved([]);
       setAuthorities(null);
       setHygiene([]);
+      setFortifier(null);
       setFinished(false);
       setProgress(null);
       setRunId(null);
@@ -238,6 +242,7 @@ export function VerificationConsole() {
     setUnresolved(run.unresolved ?? []);
     setAuthorities(run.authorities ?? null);
     setHygiene(run.hygiene ?? []);
+    setFortifier(run.fortifier ?? null);
     setRunMode(run.mode ?? "full");
     setFinished(run.status !== "running");
     const done = (run.verdicts?.length ?? 0) + (run.unresolved?.length ?? 0);
@@ -389,6 +394,7 @@ export function VerificationConsole() {
     setUnresolved([]);
     setAuthorities(null);
     setHygiene([]);
+    setFortifier(null);
     setHitl(null);
     setRunMode(opts.mode ?? "full");
     setRunId(null);
@@ -427,6 +433,15 @@ export function VerificationConsole() {
             ),
           );
           break;
+        case "authority_audit":   // later treatment of one card arrives after its verdict
+          setVerdicts((list) => list.map((v) => (v.id === e.id ? { ...v, authority_audit: e.block, authority_audit_status: e.status } : v)));
+          break;
+        case "fortifier": {
+          const { type: _ft, ...result } = e;
+          void _ft;
+          setFortifier(result);
+          break;
+        }
         case "citation_unresolved": {
           const { type: _t, ...u } = e;
           void _t;
@@ -775,6 +790,7 @@ export function VerificationConsole() {
           exporting={exporting}
           authorities={authorities}
           hygiene={hygiene}
+          fortifier={fortifier}
           mode={runMode}
         />
         </SourceNavContext.Provider>
@@ -800,6 +816,7 @@ export function VerificationConsole() {
             setUnresolved([]);
             setAuthorities(null);
             setHygiene([]);
+            setFortifier(null);
             setFinished(false);
             saveCache(null);
             setView("start");

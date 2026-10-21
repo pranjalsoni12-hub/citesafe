@@ -253,6 +253,26 @@ def _ik_api_search(query: str, token: str) -> List[Dict]:
     return out
 
 
+def ik_search_with_dates(query: str) -> List[Dict]:
+    """IndianKanoon API search that also returns each hit's `publishdate` (cited-by queries need the date of the citing judgment).
+    IndianKanoon only (no fallback engine: a web hit cannot be a citing judgment); [] when no token is configured."""
+    token = get_ik_token()
+    if not token or time.monotonic() < _ik_disabled_until:
+        return []
+    url = IK_API_URL + "?" + urllib.parse.urlencode({"formInput": query, "pagenum": 0})
+    data = retry_call(lambda: _ik_get_json(url, token), "IndianKanoon")
+    docs = data.get("docs") if isinstance(data, dict) else None
+    out = []
+    for d in docs if isinstance(docs, list) else []:
+        tid = d.get("tid") if isinstance(d, dict) else None
+        if tid is None or not str(tid).isdigit():
+            continue
+        out.append({"href": f"https://indiankanoon.org/doc/{tid}/", "title": html.unescape(_TAG_RE.sub("", d.get("title") or "")).strip(),
+                    "body": html.unescape(_TAG_RE.sub("", d.get("headline") or "")).strip(), "docsource": d.get("docsource"),
+                    "publishdate": d.get("publishdate")})
+    return out
+
+
 def _searx_search(query: str) -> List[Dict]:
     """Optional last-resort backend: a SearXNG instance (SEARXNG_URL) with the JSON format enabled."""
     base = os.environ.get("SEARXNG_URL", "").strip().rstrip("/")

@@ -171,6 +171,9 @@ export interface HygieneFinding {
 
 export interface Verdict {
   id: string;
+  /** Later treatment of this citation for the user's proposition, with a nested alternative when it is weakened or dead. */
+  authority_audit?: CitationAuditBlock | null;
+  authority_audit_status?: "pending" | "done" | "unavailable" | null;
   /** Verification Audit: why this card passed or failed. */
   audit?: AuditData | null;
   /** Case Assist suggestions for a proposition the judgment does not carry. */
@@ -286,6 +289,8 @@ export type VerifyEvent =
   | { type: "progress"; current: number; total: number; citation: string; message: string }
   | { type: "citation_resolved"; data: Verdict }
   | { type: "case_assist"; id: string; status: CaseAssistStatus; cards: RecommendationCard[]; notice?: string | null }
+  | { type: "authority_audit"; id: string; status: "done" | "unavailable"; block: CitationAuditBlock | null }
+  | ({ type: "fortifier" } & FortifierResult)
   | ({ type: "citation_unresolved" } & UnresolvedCitation)
   | {
       type: "completed";
@@ -350,6 +355,7 @@ export interface Run {
   hierarchy?: "toa" | "flat" | null;
   notes?: string[];
   hygiene?: HygieneFinding[];
+  fortifier?: FortifierResult | null;
 }
 
 export interface User {
@@ -401,4 +407,59 @@ export interface SourceTarget {
   para?: number;
   line?: number;
   nonce: number;
+}
+
+/** Later treatment of the proposition a draft relies on (src/authority_auditor.py). */
+export type TreatmentStatus =
+  | "NO_ADVERSE_TREATMENT_FOUND"
+  | "CAUTION_DISTINGUISHED"
+  | "NOT_BINDING"
+  | "PARTIALLY_OVERRULED"
+  | "BENCH_CONFLICT"
+  | "SUPERSEDED_BY_STATUTE"
+  | "OVERRULED"
+  | "REVERSED";
+
+export interface AlternativeCase {
+  case_name: string;
+  citation: string;
+  url: string;
+  bench_metric: string;
+  reason_to_substitute: string;
+}
+
+export interface CitationAuditBlock {
+  cited_case: string;
+  asserted_proposition: string;
+  treatment_status: TreatmentStatus;
+  treatment_label: string;
+  status_analysis: string;
+  safe_to_cite_for: string;
+  do_not_cite_for: string;
+  better_alternative: AlternativeCase | null;
+  citing_judgment?: { case_name: string; citation: string; url: string; court: string; date: string; bench_metric: string; recorded_only?: boolean } | null;
+  checked_count: number;
+  checked_on: string;
+}
+
+export interface PremiumFortifierBlock {
+  identified_missing_gap: string;
+  legal_basis?: string;
+  proposition?: string;
+  factual_anchor?: string;
+  recommended_authority_name: string;
+  recommended_authority_citation: string;
+  recommended_authority_url: string;
+  bench_metric?: string;
+  authority_excerpt?: string;
+  insertion_point_in_draft: string;
+  drafting_format?: "pleading" | "submissions";
+  mogha_drafted_block: string;
+  disclaimer?: string;
+}
+
+export interface FortifierResult {
+  status: "found" | "none";
+  block?: PremiumFortifierBlock;
+  note?: string;
 }

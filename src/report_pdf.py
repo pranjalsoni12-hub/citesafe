@@ -67,8 +67,9 @@ AUDIT_NOTE = (
     "(indiankanoon.org) at the time stated above. A citation found on no source (IndianKanoon, court portals or legal "
     "digests) is reported as a Fabricated Precedent; one whose existence is supported only by another court's order, an "
     "official portal or the web is a Semi-Verified Record (the judgment text itself was not available for a line-by-line check); where a judgment was found, an AI model compared the proposition stated in the brief "
-    "with the retrieved judgment text to decide between Verified Good Law and Misquoted Judgment. Later judicial "
-    "history (for example, whether a judgment was overruled or reversed) was not assessed. This report is a "
+    "with the retrieved judgment text to decide between Verified Good Law and Misquoted Judgment. Later treatment "
+    "(overruled, doubted, superseded, reversed) was checked in a sample of later judgments citing each authority, as stated on each card; "
+    "a clean result means no adverse treatment was found in the judgments checked, not that none exists. This report is a "
     "verification aid for the advocate on record. It is not legal advice, and it is not certified by any court or "
     "by IndianKanoon. Please read each judgment before citing it.")
 
@@ -194,7 +195,7 @@ class _NumberedCanvas(canvas.Canvas):
         _draw_seal(self, 24 * mm, 11.5 * mm, 4.6 * mm)
         self.setFillColor(MUTED)
         self.setFont("Helvetica-Bold", 6.5)
-        self.drawString(32 * mm, 17.2 * mm, "CiteSafe Verification Seal  |  Ground truth: IndianKanoon (indiankanoon.org)  |  Later judicial history is not assessed")
+        self.drawString(32 * mm, 17.2 * mm, "CiteSafe Verification Seal  |  Ground truth: IndianKanoon (indiankanoon.org)  |  Later treatment: sampled, see each card")
         self.setFont("Helvetica", 6.2)
         y = 14.0 * mm
         for line in _wrap(DISCLAIMER, "Helvetica", 6.2, w - 32 * mm - 18 * mm - 22 * mm):
@@ -414,6 +415,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
             body += _audit_block(v, passage=False)
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     body += _quote_grounding(v)
+    body += _authority_audit(v)
     body += _case_assist(v)
     body += _commentary(v)
     cor = _corroboration(v)
@@ -541,6 +543,67 @@ def _audit_block(v: Dict[str, Any], passage: bool = True) -> List[Any]:
         out += [Spacer(1, 3), Paragraph(f"<b>{label}</b>{(' | ' + _t(a['paragraph'])) if a.get('paragraph') else ''}", S["indent_cell"]),
                 Paragraph(_t(near), S["indent_narr"])]
     return out
+
+
+_TREATMENT_COLOURS = {"NO_ADVERSE_TREATMENT_FOUND": "#15803D", "CAUTION_DISTINGUISHED": "#57534E", "NOT_BINDING": "#57534E",
+                      "PARTIALLY_OVERRULED": "#B45309", "BENCH_CONFLICT": "#B45309", "SUPERSEDED_BY_STATUTE": "#BE123C", "OVERRULED": "#BE123C",
+                      "REVERSED": "#BE123C"}
+
+
+def _link(url: Optional[str], label: str = "View on IndianKanoon") -> str:
+    if isinstance(url, str) and url.startswith("https://indiankanoon.org/doc/"):
+        return f' &nbsp;<link href="{_t(url)}" color="#1D4ED8"><u>{label}</u></link>'
+    return ""
+
+
+def _authority_audit(v: Dict[str, Any]) -> List[Any]:
+    """GOOD LAW STATUS: the later treatment of the proposition the draft relies on, with the alternative nested inside the block."""
+    b = v.get("authority_audit")
+    if not isinstance(b, dict) or not b.get("treatment_status"):
+        return []
+    colour = _TREATMENT_COLOURS.get(b["treatment_status"], "#57534E")
+    rows: List[Any] = [Spacer(1, 5), Paragraph("<b>GOOD LAW STATUS</b>", S["cell"]),
+                       Paragraph(f'<font color="{colour}"><b>{_t(b.get("treatment_label") or b["treatment_status"])}</b></font>', S["cell"]),
+                       Paragraph(_t(b.get("status_analysis")), S["narr"])]
+    cj = b.get("citing_judgment")
+    if isinstance(cj, dict) and b["treatment_status"] != "NO_ADVERSE_TREATMENT_FOUND":
+        rows.append(Paragraph(f"{'Recorded in' if cj.get('recorded_only') else 'Later judgment'}: {_t(cj.get('case_name'))}{', ' + _t(cj['citation']) if cj.get('citation') else ''} "
+                              f"({_t(cj.get('bench_metric'))}){_link(cj.get('url'), 'open')}", S["small"]))
+    if b.get("safe_to_cite_for"):
+        rows.append(Paragraph(f"<b>Safe to cite for:</b> {_t(b['safe_to_cite_for'])}", S["cell"]))
+    if b.get("do_not_cite_for"):
+        rows.append(Paragraph(f"<b>Do not cite for:</b> {_t(b['do_not_cite_for'])}", S["cell"]))
+    alt = b.get("better_alternative")
+    if isinstance(alt, dict) and alt.get("case_name"):
+        dead = b["treatment_status"] in ("OVERRULED", "SUPERSEDED_BY_STATUTE", "REVERSED")
+        rows += [Spacer(1, 3), Paragraph(f"<b>{'Current law on this point' if dead else 'Better alternative'}</b>", S["indent_cell"]),
+                 Paragraph(f"{_t(alt['case_name'])}{', ' + _t(alt['citation']) if alt.get('citation') else ''} | {_t(alt.get('bench_metric'))}"
+                           f"{_link(alt.get('url'))}", S["indent_cell"]),
+                 Paragraph(_t(alt.get("reason_to_substitute")), S["indent_small"])]
+    return [KeepTogether(rows)]
+
+
+def _fortifier(result: Optional[Dict[str, Any]]) -> List[Any]:
+    """Premium Fortifier, the last section: one missing ground with its audited authority and the ready-to-insert block."""
+    if not isinstance(result, dict):
+        return []
+    out: List[Any] = [Spacer(1, 8), Paragraph("Premium Fortifier", S["h2"])]
+    b = result.get("block")
+    if result.get("status") != "found" or not isinstance(b, dict):
+        return out + [Paragraph(_t(result.get("note") or "No additional ground was identified for this draft."), S["body"])]
+    out += [Paragraph(f"<b>Missing ground:</b> {_t(b.get('identified_missing_gap'))}", S["narr"])]
+    if b.get("legal_basis"):
+        out.append(Paragraph(f"<b>Basis:</b> {_t(b['legal_basis'])}", S["cell"]))
+    if b.get("factual_anchor"):
+        out.append(Paragraph(f"<b>From your draft:</b> &ldquo;{_t(b['factual_anchor'])}&rdquo;", S["cell"]))
+    out += [Paragraph(f"<b>Authority:</b> {_t(b.get('recommended_authority_name'))}"
+                      f"{', ' + _t(b['recommended_authority_citation']) if b.get('recommended_authority_citation') else ''}"
+                      f"{' (' + _t(b['bench_metric']) + ')' if b.get('bench_metric') else ''}{_link(b.get('recommended_authority_url'))}", S["cell"]),
+            Paragraph(f"<b>Insert:</b> {_t(b.get('insertion_point_in_draft'))}", S["cell"]), Spacer(1, 3),
+            _draft_box(b.get("mogha_drafted_block") or "")]
+    if b.get("disclaimer"):
+        out.append(Paragraph(_t(b["disclaimer"]), S["small"]))
+    return [KeepTogether(out)]
 
 
 def _resolution_banner(notice: str) -> Table:
@@ -783,6 +846,7 @@ def build_pdf(run: Dict[str, Any]) -> bytes:
     story += [Paragraph("Verification Details", S["h2"])]
     story += [_detail(i, v, by_serial.get(v.get("serial_no"))) for i, v in enumerate(verdicts, 1)]
     story += _hygiene_notes(run.get("hygiene"))
+    story += _fortifier(run.get("fortifier"))
     att = Table([[[Paragraph(_t(AUDIT_NOTE_EXISTENCE if run.get("mode") == "existence_only" else AUDIT_NOTE), S["body"]),
                    Spacer(1, 4),
                    Paragraph(f"Report generated {when:%d %B %Y, %H:%M} UTC. Run reference: {_t(run.get('run_id'))}",

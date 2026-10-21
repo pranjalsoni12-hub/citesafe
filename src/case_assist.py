@@ -366,6 +366,32 @@ def _scenario_b(v: Dict, claim: str, doc_fn, search_fn, draft_fn, terms_fn=None,
     return []
 
 
+def find_supporting(claim: str, case_name: str, exclude=(), *, doc_fn: Callable, search_fn: Callable, terms_fn: Optional[Callable] = None,
+                    limit: int = 3) -> List[Dict]:
+    """Supreme Court judgments that THEMSELVES state the proposition (fetched, corroborated, a whole sentence above the threshold), largest bench
+    first, then the most recent: the candidates for a 'better alternative'. Excludes the cited case and any judgment in `exclude`."""
+    from src.authority_auditor import title_date
+    own = distill(claim, case_name)["terms"]
+    issue = " ".join(own[:3]) or claim
+    skip = {canonical_doc_url(u) for u in exclude if u}
+    hits: List[Dict] = []
+    for q in _rungs(search_terms(claim, case_name, terms_fn)):
+        hits = search_fn(f"{q} doctypes: supremecourt") or []
+        if hits:
+            break
+    found = []
+    for hit in hits[:FETCHES_PER_TIER + 1]:
+        if canonical_doc_url(hit.get("href")) in skip:
+            continue
+        c = _candidate(hit, issue, doc_fn, None)
+        if c and c["target"]["case_name"].lower() != (case_name or "").lower():
+            c["date"] = title_date(hit.get("title") or "")
+            found.append(c)
+    found.sort(key=lambda c: c["date"] or "", reverse=True)
+    found.sort(key=lambda c: _bench_rank(c["target"].get("bench_strength")))   # stable: bench first, then the most recent
+    return found[:limit]
+
+
 def build_cards(v: Dict, *, doc_fn: Callable, search_fn: Callable, draft_fn: Optional[Callable] = None, terms_fn: Optional[Callable] = None) -> List[Dict]:
     """The Case Assist cards for one verdict ([] when it does not qualify or nothing trustworthy is found)."""
     raw = (v.get("claim") or "").strip()

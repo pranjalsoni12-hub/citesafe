@@ -152,6 +152,8 @@ class Verdict(BaseModel):
     diff_html: Optional[str] = None
     diff_ops: Optional[List[Dict[str, str]]] = None
     judgment_holding_snippet: Optional[str] = None
+    authority_audit: Optional[Dict[str, Any]] = None   # CitationAuditBlock: later treatment of the user's proposition (+ nested alternative)
+    authority_audit_status: Optional[str] = None   # pending | done | unavailable
     audit: Optional[Dict[str, Any]] = None   # Verification Audit: why the citation passed or failed, with the paragraph and passage
     case_assist_status: Optional[str] = None   # pending | found | none (only for Ratio Unconfirmed / Principle Not Found cards)
     case_assist_notice: Optional[str] = None
@@ -426,6 +428,13 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
                 verdict.update({"case_assist": [], "case_assist_status": "none", "case_assist_notice": "The authority search could not be completed for this proposition. Manual primary-record review required."})
         else:
             verdict.setdefault("case_assist", [])
+        from src.vetstream import audit_qualifies, authority_audit_for
+        if audit_qualifies(verdict, d):   # a recheck re-reads the later treatment of the (possibly corrected) citation
+            try:
+                block = await asyncio.wait_for(run_in_threadpool(authority_audit_for, copy.deepcopy(verdict), d), 120)
+            except Exception:
+                block = None
+            verdict["authority_audit"], verdict["authority_audit_status"] = block, ("done" if block else "unavailable")
     if run is not None:
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
             verdict["brief_location"] = old["brief_location"]
