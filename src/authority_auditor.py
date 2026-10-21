@@ -128,10 +128,16 @@ _NEGATED = re.compile(
     r"\b(?:still|continues?\s+to\s+be)\s+(?:a\s+)?good\s+law\b|\bremains?\s+(?:a\s+)?good\s+law\b|\bno\s+occasion\s+to\s+(?:doubt|refer)\b", _I)
 
 
+# the legislature, not a court, did it: 'legislatively overruled' (N.N. Global on Boghara / Section 11(6-A)) is supersession, never an overruling
+_LEGISLATIVE = re.compile(r"\blegislatively\s+(?:overruled|superseded|nullified|overridden)\b|\bby\s+virtue\s+of\s+the\s+non[- ]?obstante\s+clause\b", _I)
+
+
 def treatment_families(text: str) -> List[str]:
     """The treatment families a passage shows, after negated phrases ('has not been overruled') are removed."""
     t = _NEGATED.sub(" ", text or "")
-    return [name for name, pats in _FAMILIES.items() if any(p.search(t) for p in pats)]
+    legislative = bool(_LEGISLATIVE.search(t))
+    out = [name for name, pats in _FAMILIES.items() if any(p.search(_LEGISLATIVE.sub(" ", t) if name == "overrule" else t) for p in pats)]
+    return out + ["supersede"] if legislative and "supersede" not in out else out
 
 
 def _norm(s: str) -> str:
@@ -234,6 +240,7 @@ your own memory of either case.
 
 The user's draft cites CITED CASE for the PROPOSITION below. The excerpt is from a LATER judgment that discusses the cited case.
 Answer one question: does this citing excerpt strike down the SPECIFIC rule the user relied on?
+{statutory}
 
 Classify `treatment` as exactly one of:
 - "OVERRULED": the later court overrules the cited case, holds it per incuriam, or says it is no longer good law.
@@ -273,8 +280,8 @@ def make_judge_fn(client) -> Optional[Callable]:
         reason: str = ""
         treated_by: str = ""
 
-    def judge(cited: str, claim: str, citing: str, excerpt: str) -> Dict[str, Any]:
-        prompt = _PROMPT.format(cited=cited, claim=claim[:1500], citing=citing, excerpt=excerpt[:6000])
+    def judge(cited: str, claim: str, citing: str, excerpt: str, statutory: str = "") -> Dict[str, Any]:
+        prompt = _PROMPT.format(cited=cited, claim=claim[:1500], citing=citing, excerpt=excerpt[:6000], statutory=statutory)
         cfg = json_config(client, _T)
 
         def call():
@@ -282,6 +289,84 @@ def make_judge_fn(client) -> Optional[Callable]:
             return _T.model_validate(json.loads(resp.text)).model_dump()
         return retry_call(call, provider_name(client), max_retry_after=LLM_MAX_RETRY_AFTER_S)
     return judge
+
+
+# ---------- statutory supersession (Static Legislative Registry, before any cited-by search) ----------
+STATUTORY_EXCERPT = "(No excerpt: this call is about the PROPOSITION only. Judge it against the amendment described in the alert.)"
+
+
+def statutory_alert(override_notice: str) -> str:
+    """The block injected into the ONE statutory call (never into a citing-window call, where it would outweigh what a later judgment says)."""
+    return ("\nCRITICAL STATUTORY OVERRIDE ALERT: " + override_notice.strip().rstrip(".") + ". Task: If the user's specific proposition relies on the "
+            "pre-amendment standard, you MUST classify it as 'SUPERSEDED_BY_STATUTE'. If the user's proposition relies on an unrelated legal issue "
+            "from the same case (e.g., contract law/liquidated damages), evaluate it normally.\n"
+            "In THIS call the question above is replaced: no later judgment is involved and there is no excerpt. Decide only whether the PROPOSITION "
+            "applies the pre-amendment standard that the amendment described in the alert removed or narrowed. If it does: treatment "
+            "'SUPERSEDED_BY_STATUTE', affects_user_proposition true, struck_down_point = the pre-amendment rule the proposition applies. If the "
+            "proposition states a rule the amendment left untouched, or states the amended rule itself: treatment 'NOT_ADVERSE', "
+            "affects_user_proposition false.\n")
+
+
+def check_statutory_volatility(cited_case: Dict[str, Any], asserted_proposition: str) -> Optional[Dict[str, Any]]:
+    """The registry's pre-flight screen for one card: None when no entry covers the cited judgment; else the strongest of trigger / note / bypass
+    across the entries that do, with the entry, the issue and the clauses that triggered and survive. Pure (no network, no model)."""
+    from src import statutory_registry as sr
+    tier, decided = court_tier(cited_case.get("court")), title_date(cited_case.get("title") or "")
+    best: Optional[Dict[str, Any]] = None
+    for entry in sr.REGISTRY:
+        if not sr.match_case(entry, cited_case, tier, decided):
+            continue
+        s = {**sr.screen(asserted_proposition, entry), "entry": entry}
+        if best is None or sr._RANK[s["verdict"]] > sr._RANK[best["verdict"]]:
+            best = s
+    return best
+
+
+def decide_statutory(answer: Dict[str, Any], screened: Dict[str, Any]) -> Optional[str]:
+    """Red only when the deterministic screen triggered AND the model agrees the user's proposition rests on the pre-amendment standard."""
+    if (screened or {}).get("verdict") != "trigger":
+        return None
+    t = str((answer or {}).get("treatment") or "").upper().strip()
+    return SUPERSEDED if t == "SUPERSEDED_BY_STATUTE" and bool(answer.get("affects_user_proposition")) else None
+
+
+def _override_of(hit: Dict[str, Any]) -> str:
+    """The change for every triggered issue (the entry's whole notice only when they have none of their own)."""
+    own = [i.override for i in hit.get("issues") or [] if i.override] or ([hit["issue"].override] if hit.get("issue") is not None and hit["issue"].override else [])
+    return " ".join(own) if own else hit["entry"].override_notice
+
+
+def _statutory_note(hit: Dict[str, Any], unconfirmed: bool = False) -> str:
+    """The neutral note (never a status). `unconfirmed`: the screen triggered but the model did not agree (or was unavailable)."""
+    issue, e = hit.get("issue"), hit["entry"]
+    if not unconfirmed and issue is not None and issue.note:
+        return issue.note
+    return (f"This judgment predates the {e.act} (in force {e.commencement_text}). Your proposition was not confirmed to rely on the pre-amendment "
+            "standard; confirm it states the amended law.")
+
+
+def _superseded_block(v: Dict[str, Any], hit: Dict[str, Any], checked_on: str) -> Dict[str, Any]:
+    e, issue = hit["entry"], hit.get("issue")
+    gov = (issue.governing if issue is not None and issue.governing else None) or e.governing
+    analysis = (f"Superseded by statute: the {e.act} ({e.act_number}), in force {e.commencement_text}, {e.sections}. {_override_of(hit)} "
+                f"{e.transition_note} Look for the post-amendment governing law before citing; for example {gov.case_name}, {gov.citation}.")
+    return {
+        "cited_case": v.get("case_name") or v.get("citation") or "",
+        "asserted_proposition": (v.get("claim") or "").strip(),
+        "treatment_status": SUPERSEDED,
+        "treatment_label": PLAIN[SUPERSEDED],
+        "status_analysis": analysis,
+        "safe_to_cite_for": "; ".join(hit["surviving"]),
+        "do_not_cite_for": "; ".join(hit["triggered"]),
+        "better_alternative": {"case_name": gov.case_name, "citation": gov.citation, "url": gov.url, "bench_metric": gov.bench_metric,
+                               "reason_to_substitute": f"Post-amendment governing law on {issue.name if issue is not None else 'this point'}. "
+                                                       "Revise the proposition to the amended standard before citing."},
+        "citing_judgment": None,
+        "checked_count": 0,
+        "checked_on": checked_on,
+        "statutory_override": {"act": e.act, "act_number": e.act_number, "commencement": e.commencement, "sections": e.sections,
+                               "recognised_in": e.recognised_in.model_dump(), "issue": issue.name if issue is not None else ""},
+    }
 
 
 # ---------- deciding one window ----------
@@ -301,6 +386,8 @@ def decide(answer: Dict[str, Any], families: Sequence[str], gate: str, same_disp
         return REVERSED if same_dispute and gate == "ELIGIBLE" else None
     if t == "SUPERSEDED_BY_STATUTE":
         return SUPERSEDED if affects else PARTIALLY
+    if not affects and gate != "ELIGIBLE":
+        return None    # a doubt, reference or disagreement about a DIFFERENT point leaves the user's proposition where it was
     if t == "BENCH_CONFLICT":
         return BENCH_CONFLICT if gate in ("ELIGIBLE", BENCH_CONFLICT, "UNKNOWN") else (NOT_BINDING if gate == "NOT_BINDING" else None)
     # OVERRULED
@@ -442,14 +529,15 @@ def find_actor(cited_id: str, name: str, cited: Dict[str, Any], keys: Tuple, sea
         actor = {"tier": court_tier(h.get("docsource")), "court": h.get("docsource") or "", "bench": bench_size(text)}
         if can_overrule(actor, cited) != "ELIGIBLE":
             continue
-        if any("overrule" in w["families"] for w in windows(text, *keys)):
+        if any("overrule" in w["families"] and _OWN.search(w["text"]) for w in windows(text, *keys)):
             return {"url": url, "title": h.get("title") or "", "court": h.get("docsource") or "", "text": text,
                     "date": _iso(h.get("publishdate")) or title_date(h.get("title") or "")}
     return None
 
 
 _REPORTED = re.compile(r"\b(?:constitution|larger|full|three[- ]judge|five[- ]judge|seven[- ]judge)\s+bench\b[^.]{0,160}\boverrul\w*|"
-                       r"\boverruled\s+(?:by|in)\b|\b(?:has|had|have)\s+(?:since\s+)?been\s+overruled\b|\bwas\s+(?:prospectively\s+)?overruled\b", re.I)
+                       r"\boverruled\s+(?:by|in)\b|\b(?:has|had|have)\s+(?:since\s+)?been\s+overruled\b|\bwas\s+(?:prospectively\s+)?overruled\b|"
+                       r"\b(?:which|that|who)\s+(?:had\s+|has\s+)?(?:prospectively\s+)?overruled\b", re.I)
 _OWN = re.compile(r"\bwe\s+(?:hereby\s+|accordingly\s+)?overrule\b|\b(?:is|are|stands?)\s+(?:hereby\s+)?overruled\b(?!\s+(?:by|in)\b)|"
                   r"\bwe\s+(?:hold|declare)\b[^.]{0,100}\b(?:no\s+longer\s+good\s+law|not\s+good\s+law|per\s+incuriam)", re.I)
 
@@ -521,6 +609,31 @@ def _audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, today):
     if not auditable(v):
         return None
     checked_on = today or date.today().isoformat()
+    note = ""
+    hit = check_statutory_volatility(v, v.get("claim") or "")
+    if hit and hit["verdict"] == "trigger":
+        ans = {}
+        if judge_fn is not None:
+            # proposition only: given the cited judgment's own paragraph the model reads its support as 'not adverse' (live check, 2026-10-21)
+            excerpt = STATUTORY_EXCERPT
+            try:
+                ans = judge_fn(v.get("case_name") or v.get("citation") or "", " ".join(hit["triggered"]), f"{hit['entry'].act} (statutory registry)",
+                               excerpt, statutory_alert(_override_of(hit))) or {}
+            except Exception:
+                ans = {}
+        if decide_statutory(ans, hit) == SUPERSEDED:
+            return _superseded_block(v, hit, checked_on)   # no cited-by search: the legislature, not a later court, settled it
+        note = _statutory_note(hit, unconfirmed=True)
+    elif hit and hit["verdict"] == "note":
+        note = _statutory_note(hit)
+    block = _treatment_audit(v, doc_fn=doc_fn, search_fn=search_fn, judge_fn=judge_fn, recurse=recurse, support_fn=support_fn, checked_on=checked_on,
+                             registry_cleared=bool(hit))
+    if note:
+        block["statutory_note"] = note
+    return block
+
+
+def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, checked_on, registry_cleared=False):
     cited_id = doc_id(v["url"])
     cited_text = doc_fn(f"https://indiankanoon.org/doc/{cited_id}/") or ""
     cited = {"tier": court_tier(v.get("court")), "court": v.get("court") or "", "bench": bench_size(cited_text)}
@@ -548,6 +661,8 @@ def _audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, today):
             ans = judge_fn(v.get("case_name") or v.get("citation") or "", claim, c["title"], w["text"]) or {}
         except Exception:
             continue
+        if registry_cleared and (str(ans.get("treatment") or "").upper() == "SUPERSEDED_BY_STATUTE" or w["families"] == ["supersede"]):
+            ans = {**ans, "affects_user_proposition": False}   # the registry scoped this amendment's reach; this proposition is outside it
         actor = c
         if (ans.get("treated_by") or "").strip():   # the excerpt REPORTS that another judgment did it: judge that judgment's authority
             found = resolve_treating(ans["treated_by"], w["text"], cited_id, search_fn, doc_fn)
@@ -557,7 +672,8 @@ def _audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, today):
                 same = bool(v.get("case_name")) and parties_match(v["case_name"], found["title"])
         about = _about_the_case(w["text"], _namer(c.get("text") or "", cites, sides, short))
         if actor is c and str(ans.get("treatment") or "").upper() == "OVERRULED" and (court_tier(c["court"]) or 0) >= (cited["tier"] or 9) \
-                and (reported_only(about) or (_LARGER.search(about) and gate != "ELIGIBLE")):
+                and (reported_only(about) or reported_only(w["text"]) or (_LARGER.search(about) and gate != "ELIGIBLE")):
+            # the actor is the judgment whose OWN words overrule; one that records it (whatever bench IndianKanoon lists) is not
             # a court of at least the same rank records that a larger bench did it: find that larger-bench judgment itself
             found = find_actor(cited_id, search_name(v.get("case_name") or ""), cited, (cites, sides, short), search_fn, doc_fn, [c["url"]])
             if found:

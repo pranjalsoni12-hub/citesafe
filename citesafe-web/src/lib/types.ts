@@ -440,6 +440,10 @@ export interface CitationAuditBlock {
   citing_judgment?: { case_name: string; citation: string; url: string; court: string; date: string; bench_metric: string; recorded_only?: boolean } | null;
   checked_count: number;
   checked_on: string;
+  /** Neutral line from the Static Legislative Registry (an amendment touches the topic, the proposition was not found to rest on the old standard). */
+  statutory_note?: string;
+  /** Present only on a registry SUPERSEDED_BY_STATUTE block: the amending Act that took the holding away. */
+  statutory_override?: { act: string; act_number: string; commencement: string; sections: string; issue: string; recognised_in: Omit<AlternativeCase, "reason_to_substitute"> };
 }
 
 export interface PremiumFortifierBlock {

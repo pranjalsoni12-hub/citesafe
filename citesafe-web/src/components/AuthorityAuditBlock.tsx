@@ -10,7 +10,7 @@ const TONE: Record<TreatmentStatus, string> = {
   NOT_BINDING: "border-stone-300 bg-stone-50 text-stone-700",
   PARTIALLY_OVERRULED: "border-amber-300 bg-amber-50 text-amber-800",
   BENCH_CONFLICT: "border-amber-300 bg-amber-50 text-amber-800",
-  SUPERSEDED_BY_STATUTE: "border-rose-300 bg-rose-50 text-rose-800",
+  SUPERSEDED_BY_STATUTE: "border-red-700 bg-red-600 text-white",
   OVERRULED: "border-rose-300 bg-rose-50 text-rose-800",
   REVERSED: "border-rose-300 bg-rose-50 text-rose-800",
 };
@@ -53,6 +53,12 @@ export function AuthorityAuditBlock({ block, status }: { block?: CitationAuditBl
             {block.treatment_label}
           </span>
           <p className="mt-2 leading-relaxed text-slate-800">{block.status_analysis}</p>
+          {block.statutory_note && (
+            <p className="mt-2 rounded-lg border border-stone-200 bg-white p-2.5 text-xs leading-relaxed text-stone-700" data-testid="statutory-note">
+              <span className="font-semibold text-stone-800">Statutory note: </span>
+              {block.statutory_note}
+            </p>
+          )}
           {block.citing_judgment && block.treatment_status !== "NO_ADVERSE_TREATMENT_FOUND" && (
             <p className="mt-1 text-xs text-stone-600">
               {block.citing_judgment.recorded_only ? "Recorded in" : "Later judgment"}: {block.citing_judgment.case_name}

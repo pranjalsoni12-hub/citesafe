@@ -106,6 +106,12 @@ def A(t, affects=True, struck="", good=""):
     (A("DISTINGUISHED"), ["distinguish"], "CANNOT", False, "CAUTION_DISTINGUISHED"),
     (A("NOT_ADVERSE"), ["overrule"], "ELIGIBLE", False, None),
     ({}, ["overrule"], "ELIGIBLE", False, None),
+    # live miss (N.N. Global on Boghara, 2026-10-21): treatment of a DIFFERENT point never unsettles the user's proposition, whatever the gate
+    (A("OVERRULED", affects=False), ["overrule"], "BENCH_CONFLICT", False, None),
+    (A("OVERRULED", affects=False), ["overrule"], "UNKNOWN", False, None),
+    (A("OVERRULED", affects=False), ["overrule"], "NOT_BINDING", False, None),
+    (A("BENCH_CONFLICT", affects=False), ["refer"], "BENCH_CONFLICT", False, None),
+    (A("BENCH_CONFLICT", affects=False), ["refer"], "NOT_BINDING", False, None),
 ])
 def test_decide(ans, families, gate, same, expected):
     assert aa.decide(ans, families, gate, same) == expected
@@ -396,3 +402,33 @@ def test_a_reporting_bench_larger_than_the_cited_one_is_still_not_the_overruling
     aa._CACHE.clear()
     b = _reporter_setup(balco_findable=False)   # the reporter has 3 judges, the cited header too; now make the cited bench smaller
     assert b["citing_judgment"]["recorded_only"] is True
+
+
+def test_a_larger_listed_bench_that_only_records_an_overruling_is_never_named_as_the_overruling_judgment():
+    """Live miss (2026-10-21): IndianKanoon lists 2 judges for Bhatia, so Hardy Exploration (3 listed) passed the gate; its text only records
+    BALCO's overruling and the model left `treated_by` empty. A judgment is the actor only when its OWN words overrule."""
+    aa._CACHE.clear()
+    cited_url = "https://indiankanoon.org/doc/110552/"
+    cited_text = f"Bhatia International vs Bulk Trading S. A. & Anr on 13 March, 2002\nEquivalent citations: {B_CITE}\nBench: A, B\n\n" + FILLER * 10
+    hardy_text = (f"Union Of India vs Hardy Exploration on 25 September, 2018\nBench: A, B, C\n\n{FILLER}\n\n"
+                  f"The view in Bhatia International v. Bulk Trading S.A., {B_CITE}, that Part I applies to arbitrations held outside India, "
+                  "no longer holds after Bharat Aluminium, which overruled it prospectively.\n\n" + FILLER)
+    hardy = {"href": "https://indiankanoon.org/doc/200/", "title": "Union Of India vs Hardy Exploration on 25 September, 2018", "docsource": SC,
+             "publishdate": "2018-09-25", "body": "overruled"}
+    docs = {cited_url: cited_text, "https://indiankanoon.org/doc/200/": hardy_text}
+    v = {"verdict": "VERIFIED_GOOD_LAW", "case_name": BHATIA, "citation": B_CITE, "reporter": B_CITE, "court": SC, "url": cited_url,
+         "title": "Bhatia International vs Bulk Trading S. A. & Anr on 13 March, 2002", "claim": "Part I applies to arbitrations held outside India."}
+    b = aa.audit(v, doc_fn=docs.get, search_fn=lambda q: [hardy], judge_fn=lambda *a: A("OVERRULED", struck="Part I applies abroad"), today="2026-10-21")
+    assert b["treatment_status"] == "OVERRULED"
+    assert b["citing_judgment"]["recorded_only"] is True and b["better_alternative"] is None
+    assert "records that a larger bench overruled" in b["status_analysis"]
+
+
+def test_a_supersession_reported_for_another_point_never_unsettles_a_proposition_the_registry_cleared():
+    """Live miss (2026-10-21): N.N. Global quotes 'Boghara Polyfab ... legislatively overruled' (Section 11(6-A)); Boghara cited for the duress /
+    discharge-voucher holding came back Bench Conflict. The registry knows that proposition is outside the superseded issue."""
+    h = citing(99, "N.N. Global Mercantile vs Indo Unique Flame on 25 April, 2023", SC, "2023-04-25", "A, B",
+               f"By virtue of the non obstante clause in Section 11(6-A), Boghara Polyfab, {CITE}, was legislatively overruled.")
+    for t in ("OVERRULED", "SUPERSEDED_BY_STATUTE", "BENCH_CONFLICT"):
+        b = run([h], judge=lambda *a, t=t: A(t, affects=True))
+        assert b["treatment_status"] in ("NO_ADVERSE_TREATMENT_FOUND", "PARTIALLY_OVERRULED"), t

@@ -562,9 +562,13 @@ def _authority_audit(v: Dict[str, Any]) -> List[Any]:
     if not isinstance(b, dict) or not b.get("treatment_status"):
         return []
     colour = _TREATMENT_COLOURS.get(b["treatment_status"], "#57534E")
-    rows: List[Any] = [Spacer(1, 5), Paragraph("<b>GOOD LAW STATUS</b>", S["cell"]),
-                       Paragraph(f'<font color="{colour}"><b>{_t(b.get("treatment_label") or b["treatment_status"])}</b></font>', S["cell"]),
+    label = _t(b.get("treatment_label") or b["treatment_status"])
+    badge = (f'<font color="#FFFFFF" backColor="#DC2626"><b>&nbsp;{label.upper()}&nbsp;</b></font>' if b["treatment_status"] == "SUPERSEDED_BY_STATUTE"
+             else f'<font color="{colour}"><b>{label}</b></font>')   # superseded by statute: a hard red badge
+    rows: List[Any] = [Spacer(1, 5), Paragraph("<b>GOOD LAW STATUS</b>", S["cell"]), Paragraph(badge, S["cell"]),
                        Paragraph(_t(b.get("status_analysis")), S["narr"])]
+    if b.get("statutory_note"):
+        rows.append(Paragraph(f"<b>Statutory note:</b> {_t(b['statutory_note'])}", S["small"]))
     cj = b.get("citing_judgment")
     if isinstance(cj, dict) and b["treatment_status"] != "NO_ADVERSE_TREATMENT_FOUND":
         rows.append(Paragraph(f"{'Recorded in' if cj.get('recorded_only') else 'Later judgment'}: {_t(cj.get('case_name'))}{', ' + _t(cj['citation']) if cj.get('citation') else ''} "
