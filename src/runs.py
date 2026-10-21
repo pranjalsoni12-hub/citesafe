@@ -78,7 +78,10 @@ def summarize(verdicts: List[Dict[str, Any]], mode: str = "full", unresolved: in
         unverified = sum(1 for v in verdicts if v["verdict"] == "UNVERIFIED_REFERENCE")
         return {"mode": mode, "score": None, "good": n - unverified, "unverified": unverified, "misquoted": 0,
                 "fabricated": 0, "confirmed": n - unverified, "pending": 0}
-    score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[v["verdict"]] for v in verdicts) / n)
+    # every judged proposition counts: an authority cited for two points is two claims the brief makes (an unjudged one is not counted)
+    judged = [v["verdict"] for v in verdicts] + [p["verdict"] for v in verdicts for p in v.get("propositions") or []
+                                                 if isinstance(p, dict) and p.get("verdict") in SCORE_WEIGHTS]
+    score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[k] for k in judged) / len(judged))
     count = lambda k: sum(1 for v in verdicts if v["verdict"] == k)  # noqa: E731
     return {"score": None if pending else score, "pending": pending, "unchecked": unresolved, "good": count("VERIFIED_GOOD_LAW"),
             "unverified": count("UNVERIFIED_REFERENCE") - pending, "ratio_unconfirmed": count("RATIO_UNCONFIRMED"),
@@ -178,7 +181,10 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
                 async with lock:
                     for v in state["verdicts"]:
                         if v["id"] == event["id"]:
-                            v["authority_audit"], v["authority_audit_status"] = event.get("block"), event.get("status")
+                            i = event.get("proposition")
+                            target = v if i is None else ((v.get("propositions") or [])[i] if i < len(v.get("propositions") or []) else None)
+                            if target is not None:
+                                target["authority_audit"], target["authority_audit_status"] = event.get("block"), event.get("status")
                     await asyncio.to_thread(userdb.save_state, run_id, user.email, state, db_path=db_path)
             elif event["type"] == "citation_unresolved":
                 async with lock:
@@ -189,7 +195,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
         locations = {c["id"]: format_locations((parsed.meta.get(c["id"]) or {}).get("locations")
                                                or [(parsed.meta.get(c["id"]) or {}).get("location")]) for c in citations}
         verdicts, unresolved = await vet_all(citations, d, emit, mode=mode, locations=locations,
-                                             variants={c["id"]: (parsed.meta.get(c["id"]) or {}).get("variants") or [] for c in citations})
+                                             variants={c["id"]: (parsed.meta.get(c["id"]) or {}).get("variants") or [] for c in citations},
+                                             propositions={c["id"]: (parsed.meta.get(c["id"]) or {}).get("propositions") or [] for c in citations})
         order = {c["id"]: i for i, c in enumerate(citations)}
         state["verdicts"].sort(key=lambda v: order.get(v["id"], 0))
         state["unresolved"].sort(key=lambda u: order.get(u["id"], 0))

@@ -169,8 +169,24 @@ export interface HygieneFinding {
   suggestion: string;
 }
 
+/** A further proposition the brief cites the same authority for: its own verdict and later treatment (one authority, one credit). */
+export interface Proposition {
+  claim: string;
+  brief_locations?: string[];
+  /** null: not compared (no judgment text was read for this authority). */
+  verdict: VerdictKind | null;
+  reason?: string | null;
+  audit?: AuditData | null;
+  source_anchor?: SourceAnchor | null;
+  judgment_holding_snippet?: string | null;
+  authority_audit?: CitationAuditBlock | null;
+  authority_audit_status?: "pending" | "done" | "unavailable" | null;
+}
+
 export interface Verdict {
   id: string;
+  /** Every OTHER distinct proposition the brief cites this authority for. */
+  propositions?: Proposition[];
   /** Later treatment of this citation for the user's proposition, with a nested alternative when it is weakened or dead. */
   authority_audit?: CitationAuditBlock | null;
   authority_audit_status?: "pending" | "done" | "unavailable" | null;
@@ -289,7 +305,7 @@ export type VerifyEvent =
   | { type: "progress"; current: number; total: number; citation: string; message: string }
   | { type: "citation_resolved"; data: Verdict }
   | { type: "case_assist"; id: string; status: CaseAssistStatus; cards: RecommendationCard[]; notice?: string | null }
-  | { type: "authority_audit"; id: string; status: "done" | "unavailable"; block: CitationAuditBlock | null }
+  | { type: "authority_audit"; id: string; status: "done" | "unavailable"; block: CitationAuditBlock | null; proposition?: number }
   | ({ type: "fortifier" } & FortifierResult)
   | ({ type: "citation_unresolved" } & UnresolvedCitation)
   | {

@@ -253,3 +253,109 @@ def test_the_models_window_always_carries_the_closest_passage():
     assert "necessarily be perverse" in near["snippet"]
     ctx = retrieval.build_context(text, AB_CLAIM)
     assert "necessarily be perverse" in ctx.text
+
+
+# ---------- one verdict per proposition (Saw Pipes cited at Para 7 for public policy and Para 8 for liquidated damages: only one was checked) ----------
+
+SAW_PP = ("A. BECAUSE an award contrary to the substantive provisions of law and the terms of the contract is patently illegal and opposed to the "
+          "public policy of India under Section 34: Oil and Natural Gas Corporation Ltd. v. Saw Pipes Ltd., (2003) 5 SCC 705.")
+SAW_LD = ("B. BECAUSE liquidated damages stipulated in the contract under Section 74 are a genuine pre-estimate and the party claiming them need "
+          "not prove actual loss: Oil and Natural Gas Corporation Ltd. v. Saw Pipes Ltd., (2003) 5 SCC 705.")
+
+
+def _saw_entity(*paras):
+    from src.compilation import parse_text
+    parsed = parse_text("GROUNDS\n\n" + "\n\n".join(paras))
+    saw = [c for c in parsed.citations if "Saw Pipes" in c["case_name"]]
+    assert len(saw) == 1                                         # still ONE authority, ONE credit
+    return saw[0], parsed.meta[saw[0]["id"]]
+
+
+def test_every_distinct_proposition_for_one_authority_is_kept_with_where_it_is_made():
+    c, meta = _saw_entity(SAW_PP, SAW_LD)
+    props = meta.get("propositions") or []
+    claims = [c["claimed_holding"]] + [p["claim"] for p in props]
+    assert len(props) == 1 and any("public policy" in x for x in claims) and any("liquidated damages" in x for x in claims)
+    assert props[0]["locations"]
+
+
+def test_the_same_proposition_cited_twice_is_one_proposition():
+    _, meta = _saw_entity(SAW_PP, SAW_PP.replace("A. BECAUSE", "C. BECAUSE"))
+    assert not meta.get("propositions")
+
+
+def _vet_props(monkeypatch, lead_status="VERIFIED_GOOD_LAW", audit_fn=None):
+    import asyncio, json
+    from src import vetstream, graph
+    from src.graph import Deps
+    from src.types import RawCitation
+    calls = []
+
+    def fake_entity(c, cites, deps, fresh=False):
+        return "verdict", _result(c, lead_status), {"snippet": "full judgment text " * 200, "query_used": "x", "canonical_title": "ONGC vs Saw Pipes",
+                                                    "canonical_url": "https://indiankanoon.org/doc/919241/", "docsource": "Supreme Court of India"}
+
+    def fake_verify(c, r, deps, test_proposition=True):
+        calls.append(c["claimed_holding"])
+        return "verdict", _result(c, "RATIO_UNCONFIRMED" if "liquidated" in c["claimed_holding"] else "VERIFIED_GOOD_LAW")
+    monkeypatch.setattr(vetstream, "vet_entity", fake_entity)
+    monkeypatch.setattr(vetstream, "_verify_one", fake_verify)
+    monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
+    monkeypatch.setattr(vetstream, "audit_qualifies", lambda v, deps: audit_fn is not None)
+    if audit_fn:
+        monkeypatch.setattr(vetstream, "authority_audit_for", audit_fn)
+    wire = []
+
+    async def emit(e):
+        wire.append(json.loads(json.dumps(e)))
+    c = RawCitation(id="c1", raw_text="(2003) 5 SCC 705", case_name="Oil and Natural Gas Corporation Ltd. v. Saw Pipes Ltd.", reporter="(2003) 5 SCC 705",
+                    year=2003, court="Supreme Court of India", claimed_holding=SAW_PP, serial_no=1)
+    props = {"c1": [{"claim": SAW_LD, "locations": [{"para": 8, "line": 1}]}]}
+    verdicts, _ = asyncio.run(vetstream.vet_all([c], Deps(web_search_fn=None), emit, propositions=props))
+    return verdicts, wire, calls
+
+
+def _result(c, status):
+    return {"citation_id": c["id"], "status": status, "confidence": 0.9, "canonical_title": "ONGC vs Saw Pipes", "canonical_url": "https://indiankanoon.org/doc/919241/",
+            "discrepancy_notes": "why", "court": "Supreme Court of India", "quotation_accuracy": "paraphrased" if status == "VERIFIED_GOOD_LAW" else "unconfirmed",
+            "source": "LIVE_SCRAPE", "citation_confirmed": True}
+
+
+def test_each_extra_proposition_gets_its_own_verdict_against_the_judgment_already_read(monkeypatch):
+    verdicts, wire, calls = _vet_props(monkeypatch)
+    assert len(verdicts) == 1 and calls == [SAW_LD]               # one more model call, no second card
+    p = verdicts[0]["propositions"][0]
+    assert p["verdict"] == "RATIO_UNCONFIRMED" and "liquidated damages" in p["claim"] and p["brief_locations"]
+    assert verdicts[0]["verdict"] == "VERIFIED_GOOD_LAW"
+
+
+def test_a_typo_card_does_not_judge_its_propositions_until_counsel_decides(monkeypatch):
+    verdicts, _, calls = _vet_props(monkeypatch, lead_status="UNVERIFIED_REFERENCE")
+    assert calls == [] and verdicts[0]["propositions"][0]["verdict"] is None
+
+
+def test_each_proposition_gets_its_own_later_treatment(monkeypatch):
+    def audit(v, deps):
+        return {"treatment_status": "SUPERSEDED_BY_STATUTE" if "public policy" in v["claim"] else "NO_ADVERSE_TREATMENT_FOUND"}
+    verdicts, wire, _ = _vet_props(monkeypatch, audit_fn=audit)
+    v = verdicts[0]
+    assert v["authority_audit"]["treatment_status"] == "SUPERSEDED_BY_STATUTE"
+    assert v["propositions"][0]["authority_audit"]["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND"
+    ev = [e for e in wire if e["type"] == "authority_audit"]
+    assert {e.get("proposition") for e in ev} == {None, 0}
+
+
+def test_the_score_counts_every_judged_proposition():
+    v = {**_good(), "propositions": [{"claim": "y", "verdict": "RATIO_UNCONFIRMED"}, {"claim": "z", "verdict": None}]}
+    assert runs.summarize([v])["score"] == 75                    # (1 + 0.5) / 2; an unjudged proposition is not counted
+
+
+def test_the_pdf_prints_each_proposition_with_its_own_verdict_and_good_law_status():
+    v = {**_good(), "claim": "public policy point", "propositions": [
+        {"claim": "liquidated damages need no proof of actual loss", "verdict": "RATIO_UNCONFIRMED", "reason": "not located",
+         "brief_locations": ["Mentioned in brief: Para 8, Line 1"],
+         "authority_audit": {"treatment_status": "NO_ADVERSE_TREATMENT_FOUND", "treatment_label": "No adverse treatment found",
+                             "status_analysis": "No adverse treatment found in 5 later judgments checked on 2026-10-21."}}]}
+    t = _pdf_text(_run([v]))
+    assert "ALSO RELIED ON FOR" in t and "liquidated damages need no proof of actual loss" in t and "Para 8" in t
+    assert "Ratio Unconfirmed" in t and "No adverse treatment found in 5 later judgments" in t

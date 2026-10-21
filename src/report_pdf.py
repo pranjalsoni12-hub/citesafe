@@ -422,6 +422,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     body += _quote_grounding(v)
     body += _authority_audit(v)
+    body += _propositions(v)
     body += _case_assist(v)
     body += _commentary(v)
     cor = _corroboration(v)
@@ -561,6 +562,21 @@ def _link(url: Optional[str], label: str = "View on IndianKanoon") -> str:
     if isinstance(url, str) and url.startswith("https://indiankanoon.org/doc/"):
         return f' &nbsp;<link href="{_t(url)}" color="#1D4ED8"><u>{label}</u></link>'
     return ""
+
+
+def _propositions(v: Dict[str, Any]) -> List[Any]:
+    """Each further proposition the brief cites this authority for, with its own verdict and good-law status (one authority, one credit)."""
+    out: List[Any] = []
+    for p in v.get("propositions") or []:
+        if not isinstance(p, dict) or not p.get("claim"):
+            continue
+        label = (VERDICT.get(p.get("verdict") or "") or ("Not compared",))[0]
+        where = " | ".join(x.replace("Mentioned in brief: ", "") for x in p.get("brief_locations") or [])
+        out += [Spacer(1, 6), Paragraph(f"<b>ALSO RELIED ON FOR</b>{(' | ' + _t(where)) if where else ''}", S["cell"]),
+                Paragraph(_t(p["claim"]), S["narr"]),
+                Paragraph(f"<b>Verdict:</b> {_t(label)}" + (f" &nbsp;|&nbsp; {_t(p.get('reason'))}" if p.get("reason") else ""), S["cell"])]
+        out += _authority_audit({**p, "authority_audit": p.get("authority_audit"), "authority_audit_status": p.get("authority_audit_status")})
+    return out
 
 
 def _authority_audit(v: Dict[str, Any]) -> List[Any]:

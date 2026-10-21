@@ -24,11 +24,13 @@ export function isPending(v: { verdict: VerdictKind; discrepancy?: Discrepancy |
   return v.verdict === "UNVERIFIED_REFERENCE" && v.discrepancy?.kind === "external";
 }
 
-/** Integrity score over the citations that have a verdict (100 when there are none). */
-export function integrityScore(verdicts: Pick<Verdict, "verdict">[]): number {
+/** Integrity score over the citations that have a verdict (100 when there are none). Every judged further proposition counts too, as on
+ * the backend (src/runs.py summarize): an authority cited for two points is two claims the brief makes. */
+export function integrityScore(verdicts: (Pick<Verdict, "verdict"> & Partial<Pick<Verdict, "propositions">>)[]): number {
   if (verdicts.length === 0) return 100;
-  const total = verdicts.reduce((sum, v) => sum + WEIGHTS[v.verdict], 0);
-  return Math.round((100 * total) / verdicts.length);
+  const judged = verdicts.flatMap((v) => [v.verdict, ...(v.propositions ?? []).flatMap((p) => (p.verdict ? [p.verdict] : []))]);
+  const total = judged.reduce((sum, k) => sum + WEIGHTS[k], 0);
+  return Math.round((100 * total) / judged.length);
 }
 
 export function countVerdicts(verdicts: Pick<Verdict, "verdict" | "discrepancy">[]) {

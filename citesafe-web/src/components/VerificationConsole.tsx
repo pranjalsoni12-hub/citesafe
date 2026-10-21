@@ -434,7 +434,16 @@ export function VerificationConsole() {
           );
           break;
         case "authority_audit":   // later treatment of one card arrives after its verdict
-          setVerdicts((list) => list.map((v) => (v.id === e.id ? { ...v, authority_audit: e.block, authority_audit_status: e.status } : v)));
+          setVerdicts((list) =>
+            list.map((v) => {
+              if (v.id !== e.id) return v;
+              if (e.proposition == null) return { ...v, authority_audit: e.block, authority_audit_status: e.status };
+              const propositions = (v.propositions ?? []).map((p, i) =>
+                i === e.proposition ? { ...p, authority_audit: e.block, authority_audit_status: e.status } : p,
+              );
+              return { ...v, propositions };
+            }),
+          );
           break;
         case "fortifier": {
           const { type: _ft, ...result } = e;

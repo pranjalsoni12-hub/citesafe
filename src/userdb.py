@@ -181,8 +181,9 @@ def _public(row, state: Optional[dict], *, brief: Optional[str] = None, title: O
         if row["status"] != "running":   # a run that ended (or was interrupted) never leaves a card waiting for its resolution
             from src.case_assist import UNAVAILABLE_NOTICE
             for v in out.get("verdicts") or []:
-                if v.get("authority_audit_status") == "pending":
-                    v["authority_audit_status"], v["authority_audit"] = "unavailable", None
+                for t in [v] + [p for p in v.get("propositions") or [] if isinstance(p, dict)]:
+                    if t.get("authority_audit_status") == "pending":
+                        t["authority_audit_status"], t["authority_audit"] = "unavailable", None
                 if v.get("case_assist_status") == "pending":
                     v["case_assist_status"], v["case_assist"], v["case_assist_notice"] = "none", [], UNAVAILABLE_NOTICE
     return out

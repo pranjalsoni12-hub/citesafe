@@ -13,7 +13,7 @@ from src.extractor import is_vendor_citation
 from src.compilation import location_body
 from src.case_assist import NO_AUTHORITY_NOTICE, UNAVAILABLE_NOTICE, make_draft_fn, make_terms_fn, resolve as resolve_assist, triggered as assist_triggered
 from src.commentary import add_commentary
-from src.graph import Deps, _web_search, check_existence, vet_entity
+from src.graph import Deps, _web_search, check_existence, vet_entity, _verify_one
 from src.retriever import citation_variants
 from src.evidence import JUDGMENT_FULL_TEXT, MENTION_ONLY, NONE, evidence_block
 from src.types import RawCitation, VerificationResult
@@ -278,7 +278,8 @@ def _exists_any(c: RawCitation, cites: List[str], deps: Deps) -> Tuple[str, obje
 
 async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                   concurrency: Optional[int] = None, mode: str = "full", locations: Optional[Dict[str, object]] = None,
-                  variants: Optional[Dict[str, List[Dict]]] = None) -> Tuple[List[Dict], List[Dict]]:
+                  variants: Optional[Dict[str, List[Dict]]] = None,
+                  propositions: Optional[Dict[str, List[Dict]]] = None) -> Tuple[List[Dict], List[Dict]]:
     """Vet every citation under a semaphore; emit progress / citation_resolved / citation_unresolved events.
     Returns (verdict dicts, unresolved dicts)."""
     total = len(citations)
@@ -320,17 +321,46 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             v["case_assist_notice"] = notice
         await emit({"type": "case_assist", "id": v["id"], "status": status, "cards": cards, "notice": v.get("case_assist_notice")})
 
-    async def finish_audit(v: Dict) -> None:
-        """Later treatment of one card, on a copy; delivered by event. A failure or timeout leaves no block (never a guess)."""
-        work = copy.deepcopy(v)
+    async def finish_audit(v: Dict, prop: Optional[int] = None) -> None:
+        """Later treatment of one card (or of one of its further propositions, `prop`), on a copy; delivered by event. A failure or timeout
+        leaves no block (never a guess)."""
+        target = v if prop is None else v["propositions"][prop]
+        work = copy.deepcopy(v) if prop is None else {**copy.deepcopy(v), "claim": target["claim"], "verdict": target["verdict"], "audit": target.get("audit")}
         try:
             async with follow_on:
                 limit = time_left(AUDIT_TIMEOUT_S)
                 block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), limit) if limit > 0 else None
         except Exception:
             block = None
-        v["authority_audit"], v["authority_audit_status"] = block, ("done" if block else "unavailable")
-        await emit({"type": "authority_audit", "id": v["id"], "status": v["authority_audit_status"], "block": block})
+        target["authority_audit"], target["authority_audit_status"] = block, ("done" if block else "unavailable")
+        event = {"type": "authority_audit", "id": v["id"], "status": target["authority_audit_status"], "block": block}
+        if prop is not None:
+            event["proposition"] = prop
+        await emit(event)
+
+    def judge_propositions(c: RawCitation, v: Dict, retrieval: Optional[Dict]) -> List[Dict]:
+        """Each further proposition the brief cites this authority for, judged against the judgment text ALREADY read (one model call each,
+        no new lookup, no extra credit). Not judged (verdict None) when no judgment was read: a typo card awaiting counsel, a Semi-Verified
+        record, or a fabricated citation."""
+        out: List[Dict] = []
+        read = v["verdict"] in ("VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED", "MISQUOTED_JUDGMENT") and bool((retrieval or {}).get("snippet"))
+        for p in (propositions or {}).get(c["id"]) or []:
+            from src.compilation import format_locations
+            where = format_locations(p.get("locations") or [])
+            entry: Dict[str, Any] = {"claim": clean_claim(p["claim"], c["case_name"]), "brief_locations": where, "verdict": None,
+                                     "reason": "Not compared: the judgment text was not read for this authority."}
+            if read:
+                cp = RawCitation(**{**c, "claimed_holding": p["claim"]})  # type: ignore[typeddict-item]
+                kind, res = _verify_one(cp, retrieval, deps)
+                if kind == "verdict":
+                    d = verdict_dict(cp, res, where)
+                    entry = {k: d.get(k) for k in ("claim", "verdict", "reason", "actual_holding", "audit", "source_anchor", "judgment_holding_snippet",
+                                                   "diff_ops", "quote_ratio", "evidence", "analysis")}
+                    entry["brief_locations"] = where
+                else:
+                    entry["reason"] = _reason_text(res)
+            out.append(entry)
+        return out
 
     async def one(c: RawCitation) -> None:
         nonlocal started
@@ -340,13 +370,15 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                         "message": f"Evaluating {citation_label(c)}..."})
             if mode == "existence_only":
                 kind, payload = await asyncio.to_thread(_exists_any, c, [v["citation"] for v in (variants or {}).get(c["id"]) or []], deps)
-                kind = "verdict" if kind == "exists" else kind
+                kind, read = ("verdict" if kind == "exists" else kind), None
             else:
                 vs = (variants or {}).get(c["id"]) or []
-                kind, payload, _ = await asyncio.to_thread(vet_entity, c, [v["citation"] for v in vs], deps)
+                kind, payload, read = await asyncio.to_thread(vet_entity, c, [v["citation"] for v in vs], deps)
         if kind == "verdict":
             loc = (locations or {}).get(c["id"])
             v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc, (variants or {}).get(c["id"]))
+            if mode != "existence_only" and (propositions or {}).get(c["id"]):
+                v["propositions"] = await asyncio.to_thread(judge_propositions, c, v, read)
             if ws is not None and v["verdict"] != "FABRICATED_PRECEDENT":
                 try:   # eager commentary links (one search for the case), embedded in the card; never allowed to delay or fail the verdict
                     work = copy.deepcopy(v)   # a worker thread that outlives the timeout must never touch a card that was already sent
@@ -359,6 +391,9 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             audit_ok = mode != "existence_only" and audit_qualifies(v, deps)
             if audit_ok:
                 v["authority_audit_status"] = "pending"   # later treatment follows as an `authority_audit` event
+                for p in v.get("propositions") or []:
+                    if p.get("verdict") in ("VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED"):
+                        p["authority_audit_status"] = "pending"   # each further proposition: its own event, with its index
             if qualifies:
                 v["case_assist_status"] = "pending"   # the cards follow as a `case_assist` event; the browser shows a skeleton meanwhile
             verdicts.append(v)
@@ -367,6 +402,9 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                 assists.append(asyncio.create_task(finish_assist(v)))
             if audit_ok:
                 assists.append(asyncio.create_task(finish_audit(v)))
+                for i, p in enumerate(v.get("propositions") or []):
+                    if p.get("authority_audit_status") == "pending":
+                        assists.append(asyncio.create_task(finish_audit(v, i)))
         else:
             u = unresolved_dict(c, payload, (locations or {}).get(c["id"]), (variants or {}).get(c["id"]))
             unresolved.append(u)

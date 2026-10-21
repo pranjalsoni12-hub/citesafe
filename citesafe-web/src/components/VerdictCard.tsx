@@ -8,7 +8,7 @@ import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAle
 import { cn } from "@/lib/cn";
 import { verdictMeta, verdictStyle } from "@/lib/content";
 import { isPending } from "@/lib/score";
-import type { Analysis, AuditData, CitationAuditBlock as CitationAuditBlockData, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
+import type { Analysis, AuditData, CitationAuditBlock as CitationAuditBlockData, RecommendationCard as RecommendationCardData, CommentaryLink, Corroboration, Discrepancy, DiffOp, ExternalSource, Proposition, SourceAnchor, RecheckValues, SecondaryCitation, VerdictKind } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 import { QuoteDiffCard } from "./QuoteDiffCard";
 import { RecheckPanel } from "./RecheckPanel";
@@ -195,6 +195,42 @@ function AuditBlock({ v, showPassage = true }: { v: CardData; showPassage?: bool
   );
 }
 
+/** Every further proposition the brief cites this authority for, each with its own verdict, audit and later treatment. */
+function Propositions({ items }: { items: Proposition[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-5 space-y-4 border-t border-stone-200 pt-4" data-testid="propositions">
+      {items.map((p, i) => (
+        <section key={i} className="rounded-lg border border-stone-200 bg-white p-4" data-testid="proposition">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <p className="text-sm font-semibold uppercase tracking-wide text-slate-900">Also relied on for</p>
+            {p.brief_locations && p.brief_locations.length > 0 && (
+              <p className="text-xs text-stone-500">{p.brief_locations.map((l) => l.replace("Mentioned in brief: ", "")).join(" · ")}</p>
+            )}
+          </div>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-800">{p.claim}</p>
+          <div className="mt-2">
+            {p.verdict ? (
+              <VerdictBadge verdict={p.verdict} />
+            ) : (
+              <span className="inline-flex rounded-full border border-stone-300 bg-stone-50 px-3 py-0.5 text-xs font-semibold text-stone-600">Not compared</span>
+            )}
+          </div>
+          {p.audit ? (
+            <p className="mt-2 text-sm leading-relaxed text-slate-800">
+              {p.audit.explanation}
+              {p.audit.paragraph && p.audit.outcome === "VERIFIED" ? ` (${p.audit.paragraph})` : ""}
+            </p>
+          ) : (
+            p.reason && <p className="mt-2 text-sm leading-relaxed text-stone-600">{p.reason}</p>
+          )}
+          <AuthorityAuditBlock block={p.authority_audit} status={p.authority_audit_status} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
 /** A card whose proposition the judgment was not found to carry: it always gets a resolution block. */
 function isUnconfirmed(v: CardData) {
   return v.verdict === "RATIO_UNCONFIRMED" || v.analysis?.substance_verification?.status === "PRINCIPLE_NOT_FOUND";
@@ -337,6 +373,7 @@ export interface CardData {
   audit?: AuditData | null;
   authority_audit?: CitationAuditBlockData | null;
   authority_audit_status?: string | null;
+  propositions?: Proposition[];
   case_assist?: RecommendationCardData[];
   case_assist_status?: string | null;
   case_assist_notice?: string | null;
@@ -730,6 +767,8 @@ export function VerdictCard({
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
 
       <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />
+
+      <Propositions items={v.propositions ?? []} />
 
       {isUnconfirmed(v) && <CaseAssistBlock status={v.case_assist_status} cards={v.case_assist} notice={v.case_assist_notice} />}
 

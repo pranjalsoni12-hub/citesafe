@@ -516,6 +516,7 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
     meta: Dict[str, Dict[str, Any]] = {}
     if triples:
         cites, pages, snippets, sources, locs, tabled = [], [], [], [], [], []
+        said: List[List[Dict[str, Any]]] = []   # every mention's own proposition and where it is made (one authority can carry several)
         by_key: Dict[str, int] = {}
         for c, s_, e_ in triples:
             source = "text"
@@ -529,6 +530,7 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
             if key in by_key:   # the same authority cited again: one card, every place listed
                 i = by_key[key]
                 locs[i].append(loc)
+                said[i].append({"claim": c["claimed_holding"], "locations": [loc]})
                 if _page_of(s_, spans) not in pages[i]:
                     pages[i].append(_page_of(s_, spans))
                 if not cites[i]["case_name"] and c["case_name"]:
@@ -545,6 +547,7 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
             snippets.append(_collapse(text[max(0, s_ - 80): e_ + 40]))
             sources.append(source)
             locs.append([loc])
+            said.append([{"claim": c["claimed_holding"], "locations": [loc]}])
     else:
         cites = gemini_extract_citations(text, client=client)  # may raise APIUnavailable, as before
         pages = [[] for _ in cites]
@@ -552,15 +555,16 @@ def _parse_flat(doc: Document, client=None) -> Parsed:
         sources = ["model" for _ in cites]
         locs = [[] for _ in cites]
         tabled = [False for _ in cites]
+        said = [[] for _ in cites]
     primaries, authorities = [], []
-    kept = [(scrub_noise(c), pg, snip, src, loc, tb) for c, pg, snip, src, loc, tb in zip(cites, pages, snippets, sources, locs, tabled)]
+    kept = [(scrub_noise(c), pg, snip, src, loc, tb, sd) for c, pg, snip, src, loc, tb, sd in zip(cites, pages, snippets, sources, locs, tabled, said)]
     kept = [k for k in kept if k[0] is not None]
-    for i, (c, pg, snip, src, loc, tb) in enumerate(kept, start=1):
+    for i, (c, pg, snip, src, loc, tb, sd) in enumerate(kept, start=1):
         c = RawCitation(**{**c, "serial_no": i})  # type: ignore[typeddict-item]
         primaries.append(c)
         meta[c["id"]] = {"serial": i, "raw_snippet": snip, "pages": pg, "appearance": "PRIMARY_AUTHORITY",
                          "name_source": src, "proposition_source": "body", "in_table": tb, "location": (loc or [None])[0],
-                         "locations": loc or []}
+                         "locations": loc or [], "mention_claims": sd}
         authorities.append({
             "entry_type": "PRIMARY", "serial_no": i, "case_name": c["case_name"] or c["raw_text"],
             "citation": c["reporter"], "court_forum": c["court"], "decision_date": None, "page_found": pg,
@@ -581,6 +585,32 @@ def _own_variants(c: RawCitation, m: Dict[str, Any]) -> List[Dict[str, Any]]:
     locs = [x for x in (m.get("locations") or [m.get("location")]) if x]
     return [{"citation": c["reporter"] or c["raw_text"], "locations": list(locs),
              "count": max(1, len(locs)), "in_table": m.get("name_source") == "table" or bool(m.get("in_table"))}]
+
+
+def _proposition_words(text: str, name: str) -> set:
+    return {w.lower() for w in content_words(text or "", name)}
+
+
+def _other_propositions(members: List[RawCitation], lead_claim: str, name: str, meta: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every OTHER distinct proposition the brief cites this authority for, with where it is made. One authority is still one entity and one
+    credit; each proposition gets its own verdict (QA 2026-10-21: Saw Pipes was cited for public policy AND liquidated damages, and only the
+    longer claim was ever checked). Near-duplicates (the same point restated) are one proposition."""
+    seen = [_proposition_words(lead_claim, name)]
+    out: List[Dict[str, Any]] = []
+    said: List[Dict[str, Any]] = []
+    for c in members:
+        m = meta.get(c["id"], {}) or {}
+        said += m.get("mention_claims") or [{"claim": c.get("claimed_holding") or "", "locations": list(m.get("locations") or [])}]
+    for item in said:
+        t = item.get("claim") or ""
+        words = _proposition_words(t, name)
+        if len(words) < 4:
+            continue
+        if any(len(words & s) / max(1, min(len(words), len(s))) >= 0.8 for s in seen if s):
+            continue
+        seen.append(words)
+        out.append({"claim": t, "locations": [l for l in item.get("locations") or [] if l]})
+    return out
 
 
 def cluster_entities(parsed: Parsed) -> Parsed:
@@ -622,7 +652,7 @@ def cluster_entities(parsed: Parsed) -> Parsed:
             locs += [l for l in (mc.get("locations") or []) if l not in locs]
             pages += [p for p in (mc.get("pages") or []) if p not in pages]
         m.update(variants=variants, locations=locs or m.get("locations") or [], pages=pages or m.get("pages") or [],
-                 mentions=sum(v["count"] for v in variants))
+                 mentions=sum(v["count"] for v in variants), propositions=_other_propositions(members, claim, name, parsed.meta))
         if locs:
             m["location"] = locs[0]
         if flat:
