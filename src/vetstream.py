@@ -8,6 +8,7 @@ import copy
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from src import propcache
 from src.taxonomy import attach
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
@@ -111,6 +112,27 @@ def fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
         support_fn=lambda prop, name, exclude, terms: find_supporting(prop, name, exclude, doc_fn=doc_fn, search_fn=search_fn,
                                                                      terms_fn=(lambda c: terms) if terms else None),
         audit_fn=audit_fn, doc_fn=doc_fn)
+
+
+def judgment_of(v: Dict, deps: Deps) -> Optional[Dict]:
+    """The judgment text behind a card whose verdict came from a cache (no text in hand): the SQLite judgment cache, else one fetch of the
+    card's own IndianKanoon document. None when neither gives text (the proposition then reads 'Not compared'). Never raises."""
+    from src import retriever
+    from src.graph import _cached_retrieval
+    try:
+        c = RawCitation(id=v["id"], raw_text=v.get("citation") or "", case_name=v.get("case_name") or "", reporter=v.get("reporter"),  # type: ignore[typeddict-item]
+                        year=None, court=None, claimed_holding="", serial_no=v.get("serial_no"))
+        r = _cached_retrieval(c, deps)
+        if r is not None and r.get("snippet") and r.get("canonical_url") == v.get("url"):
+            return r
+        text = (deps.doc_fn or retriever.fetch_doc_text)(v["url"])
+        if not text:
+            return None
+        return {"found": True, "canonical_url": v["url"], "canonical_title": v.get("title"), "snippet": text, "docsource": v.get("court"),
+                "query_used": "cache", "relaxed": False, "hit_count": 1, "match_basis": v.get("match_basis"),
+                "citation_confirmed": v.get("citation_confirmed")}
+    except Exception:
+        return None
 
 
 def clean_claim(claim: str, case_name: str) -> str:
@@ -333,10 +355,15 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         leaves no block (never a guess)."""
         target = v if prop is None else v["propositions"][prop]
         work = copy.deepcopy(v) if prop is None else {**copy.deepcopy(v), "claim": target["claim"], "verdict": target["verdict"], "audit": target.get("audit")}
+        mid = propcache.model_id(deps.client)
         try:
-            async with follow_on:
-                limit = time_left(AUDIT_TIMEOUT_S)
-                block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), limit) if limit > 0 else None
+            block = await asyncio.to_thread(propcache.get_audit, work, mid, deps.db_path)   # checked within 30 days: no queue slot, no calls
+            if block is None:
+                async with follow_on:
+                    limit = time_left(AUDIT_TIMEOUT_S)
+                    block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), limit) if limit > 0 else None
+                if block:
+                    await asyncio.to_thread(propcache.put_audit, work, block, mid, deps.db_path)
         except Exception:
             block = None
         target["authority_audit"], target["authority_audit_status"] = block, ("done" if block else "unavailable")
@@ -350,7 +377,9 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         no new lookup, no extra credit). Not judged (verdict None) when no judgment was read: a typo card awaiting counsel, a Semi-Verified
         record, or a fabricated citation."""
         out: List[Dict] = []
-        read = v["verdict"] in ("VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED", "MISQUOTED_JUDGMENT") and bool((retrieval or {}).get("snippet"))
+        read = v["verdict"] in ("VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED", "MISQUOTED_JUDGMENT") and (
+            bool((retrieval or {}).get("snippet")) or bool(v.get("url")))   # a cached lead verdict carries no text: reloaded on demand
+        mid = propcache.model_id(deps.client)
         for p in (propositions or {}).get(c["id"]) or []:
             from src.compilation import format_locations
             where = format_locations(p.get("locations") or [])
@@ -358,7 +387,18 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                                      "reason": "Not compared: the judgment text was not read for this authority."}
             if read:
                 cp = RawCitation(**{**c, "claimed_holding": p["claim"]})  # type: ignore[typeddict-item]
-                kind, res = _verify_one(cp, retrieval, deps)
+                stored = propcache.get_verdict(cp, mid, deps.db_path)
+                if stored is not None:
+                    kind, res = "verdict", {**stored, "citation_id": c["id"], "source": "CACHE"}
+                else:
+                    if not (retrieval or {}).get("snippet"):
+                        retrieval = judgment_of(v, deps)
+                    if retrieval is None:
+                        out.append(entry)
+                        continue
+                    kind, res = _verify_one(cp, retrieval, deps)
+                    if kind == "verdict":
+                        propcache.put_verdict(cp, res, mid, deps.db_path)
                 if kind == "verdict":
                     d = verdict_dict(cp, res, where)
                     entry = {k: d.get(k) for k in ("claim", "verdict", "reason", "actual_holding", "audit", "source_anchor", "judgment_holding_snippet",

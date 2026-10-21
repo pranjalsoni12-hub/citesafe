@@ -1,4 +1,4 @@
-"""SQLite storage layer: precedent cache, human overrides, eval metrics."""
+"""SQLite storage layer: precedent cache, proposition cache (src/propcache.py), human overrides, eval metrics."""
 import hashlib
 import os
 import re
@@ -96,6 +96,23 @@ CREATE TABLE IF NOT EXISTS citation_aliases (
     title TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS proposition_cache (
+    cache_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    citation_key TEXT NOT NULL,
+    kanoon_doc_id TEXT,
+    canonical_title TEXT,
+    docsource TEXT,
+    proposition_hash TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    registry_version TEXT,
+    verdict_enc TEXT NOT NULL,
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_propcache_citation ON proposition_cache(citation_key);
+CREATE INDEX IF NOT EXISTS idx_propcache_doc ON proposition_cache(kanoon_doc_id);
 
 CREATE TABLE IF NOT EXISTS inquiries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

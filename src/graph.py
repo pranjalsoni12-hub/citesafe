@@ -12,7 +12,7 @@ from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import cachecheck, db, evidence, fallback, pivot, vetcache
+from src import cachecheck, db, evidence, fallback, pivot, propcache, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
@@ -463,10 +463,15 @@ def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
     ('unresolved', reason, None). `fresh` skips the in-memory verdict cache (a human asked to re-verify).
     Never raises."""
     try:
+        tested = fresh or tests_proposition(c)
         if not fresh:
             hit = vetcache.get(verdict_key(c, deps.client))
             if hit is not None:
                 return "verdict", {**hit, "citation_id": c["id"], "source": "CACHE"}, None
+            stored = propcache.get_verdict(c, propcache.model_id(deps.client), deps.db_path, tested=tested)
+            if stored is not None:   # the same proposition for the same judgment, judged within 30 days: no lookup, no model call
+                vetcache.put(verdict_key(c, deps.client), stored)
+                return "verdict", {**stored, "citation_id": c["id"], "source": "CACHE"}, None
         retrieval = _cached_retrieval(c, deps)
         if retrieval is None:
             kind, payload, _ = _retrieve_one(c, deps)
@@ -482,7 +487,7 @@ def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
             registry = registry_citation(brief_cites, retrieval.get("snippet"))
             if registry:
                 return "typo", {"registry": registry[0], "known": registry[1], "retrieval": retrieval}, retrieval
-        kind, payload = _verify_one(c, retrieval, deps, test_proposition=fresh or tests_proposition(c))
+        kind, payload = _verify_one(c, retrieval, deps, test_proposition=tested)
         if kind == "verdict":
             if payload["status"] == "UNVERIFIED_REFERENCE":   # the gate refused the document: forget it everywhere
                 cachecheck.note_rejection(f"gate: {retrieval.get('canonical_title')!r} is not the cited judgment")
@@ -490,9 +495,11 @@ def _vet_citation(c: RawCitation, deps: Deps, *, fresh: bool = False,
                     db.delete_alias(c["reporter"], deps.db_path)
                 if c["case_name"]:
                     db.delete_precedent(db.make_cache_key(c["case_name"], c["reporter"]), deps.db_path)
+                propcache.delete_citation(c, deps.db_path)
                 _alias_put(c, "UNVERIFIED", deps, source_url=payload["canonical_url"], title=c["case_name"] or None)
             else:
                 _persist(c, payload, retrieval, deps)
+                propcache.put_verdict(c, payload, propcache.model_id(deps.client), deps.db_path, tested=tested)
             return "verdict", payload, retrieval
         return kind, payload, None
     except Exception:

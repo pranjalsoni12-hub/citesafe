@@ -40,6 +40,7 @@ def offline_no_ik_token(monkeypatch):
     monkeypatch.delenv("CITESAFE_ADMIN_KEY", raising=False)
     monkeypatch.setenv("CITESAFE_CONCURRENCY", "1")  # order-dependent fakes; parallel tests opt in
     monkeypatch.setenv("CITESAFE_VERDICT_CACHE", "0")  # cache tests opt in
+    monkeypatch.setenv("CITESAFE_PROPOSITION_CACHE", "0")  # likewise the persistent proposition cache
     monkeypatch.setenv("CITESAFE_PACING_S", "0")  # request pacing off by default; pacer tests turn it on
     monkeypatch.delenv("CITESAFE_USER_AGENT", raising=False)
     monkeypatch.delenv("SEARXNG_URL", raising=False)
