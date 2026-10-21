@@ -256,6 +256,7 @@ QUOTE_DIFFERS_NOTE = "The quoted words differ from the judgment's wording (redli
 RATIO_UNCONFIRMED_NOTE = ("Citation confirmed in official records, but the asserted legal proposition could not be verified in the court's "
                           "holding. Pinpoint verification required.")
 NOT_LOCATED_NOTE = "The judgment discusses this area, but the exact point was not located: confirm the pinpoint paragraph."
+REJECTED_INVERSION_NOTE = "A reading that the court held otherwise was not borne out by the judgment's text."
 
 _AUDITOR = """You are an impartial judicial auditor verifying whether a legal citation is tenable in law, NOT an adversarial opposing counsel trying to disqualify an argument. Legal advocates routinely synthesize case law and apply judicial maxims to their facts.
 Do not penalize counsel for standard legal paraphrase, condensation, or doctrinal emphasis.
@@ -735,7 +736,13 @@ def verify_citation(
     full_text = retrieval["snippet"] or ""
     misquoted, finding = rubric_verdict(j, citation["claimed_holding"], full_text)
     if misquoted and finding == "inverted" and not confirm_inversion(citation["claimed_holding"], j.contradicting_quote, client):
-        misquoted, finding = False, "not_addressed"   # the second reviewer reads the passage as consistent with the claim
+        # the second reviewer reads the passage as consistent with the claim (live rerun 2026-10-21: Saw Pipes s.74, a green card reading
+        # 'the plaintiff must prove the damages suffered')
+        misquoted, finding = False, "not_addressed"
+    if not misquoted and (j.finding or "").strip().lower() in ("inverted", "alien_subject") and finding == "not_addressed":
+        # the pipeline did not accept the reading (no passage backs it, or the second reviewer disagreed)
+        # it stays Verified (Paraphrased), as before; only the first reader's 'the court held the opposite' is not printed under it
+        j = j.model_copy(update={"notes": REJECTED_INVERSION_NOTE, "actual_holding": "", "contradicting_quote": ""})
     caution = NOT_LOCATED_NOTE if finding == "not_addressed" else ""
     full_ok = len(full_text) >= MIN_FULL_TEXT
     if misquoted:   # a direct inversion or a false attribution, with evidence the pipeline checked itself
@@ -778,6 +785,8 @@ def verify_citation(
                 ground = {"source_anchor": adopted_found["anchor"], "judgment_holding_snippet": adopted_found["snippet"]}
         if audit is None and ground.get("judgment_holding_snippet"):
             audit = make_audit("VERIFIED", "ADOPTED", ground.get("source_anchor"), ground.get("judgment_holding_snippet"))
+        if adopted_found:
+            caution = ""   # the pipeline located the paragraph that adopts the rule: 'the exact point was not located' would contradict the audit
         return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {caution}".strip(), j.supporting_quote, None, "paraphrased", ground=ground, audit=audit)
     if checks:   # a quotation that is not Misquoted: its status is the measured similarity, shown as a redline
         worst = min(checks, key=lambda c: c["ratio"])["status"]

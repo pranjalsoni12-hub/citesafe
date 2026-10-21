@@ -69,6 +69,13 @@ def audit_qualifies(v: Dict, deps: Deps) -> bool:
             and not resilience.daily_limited())   # a spent daily model cap: the audit would only fail after the retries
 
 
+def _audit_skipped_for_cap(v: Dict, deps: Deps) -> bool:
+    """A card that would have been audited but for the spent daily model cap (live rerun 2026-10-21: Bhatia's card then said nothing)."""
+    from src import authority_auditor, resilience, retriever
+    return (resilience.daily_limited() and authority_auditor.auditable(v)
+            and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token()))))
+
+
 def authority_audit_for(v: Dict, deps: Deps) -> Optional[Dict]:
     """The CitationAuditBlock for a card (later treatment of the user's proposition, with a nested alternative). Runs in a worker thread."""
     from src import authority_auditor, retriever
@@ -389,6 +396,8 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
             v.setdefault("case_assist", [])
             qualifies = mode != "existence_only" and assist_qualifies(v, deps)
             audit_ok = mode != "existence_only" and audit_qualifies(v, deps)
+            if not audit_ok and mode != "existence_only" and _audit_skipped_for_cap(v, deps):
+                v["authority_audit_status"] = "unavailable"   # never silent: the card says later treatment was not checked
             if audit_ok:
                 v["authority_audit_status"] = "pending"   # later treatment follows as an `authority_audit` event
                 for p in v.get("propositions") or []:

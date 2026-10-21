@@ -407,3 +407,36 @@ def test_hygiene_notes_are_a_table_and_the_legend_explains_good_law_status():
 def test_the_table_and_the_card_use_one_name_for_a_fabricated_citation():
     from src.taxonomy import derive
     assert derive({"verdict": "FABRICATED_PRECEDENT", "claim": "x"})["citation_verification"]["badge_text"] == "Fabricated Precedent"
+
+
+def test_an_audit_skipped_for_the_daily_cap_is_reported_not_checked(monkeypatch):
+    """Live rerun 2026-10-21: the cap was reached mid-run, Bhatia's audit never started and its card said nothing about later treatment."""
+    import asyncio, json
+    from src import vetstream
+    from src.graph import Deps
+    from src.types import RawCitation
+    monkeypatch.setattr(vetstream, "vet_entity", lambda c, cites, deps, fresh=False: ("verdict", {**_result(c, "VERIFIED_GOOD_LAW"), "canonical_url": "https://indiankanoon.org/doc/110552/"}, {"snippet": "x"}))
+    monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
+    resilience._DAILY_UNTIL["Groq"] = __import__("time").time() + 600
+    wire = []
+
+    async def emit(e):
+        wire.append(json.loads(json.dumps(e)))
+    c = RawCitation(id="c1", raw_text="(2002) 4 SCC 105", case_name="Bhatia International v. Bulk Trading S.A.", reporter="(2002) 4 SCC 105", year=2002,
+                    court="Supreme Court of India", claimed_holding="Part I applies to arbitrations held outside India.", serial_no=1)
+    verdicts, _ = asyncio.run(vetstream.vet_all([c], Deps(citedby_fn=lambda q: [], search_fn=lambda q: []), emit))
+    assert verdicts[0]["authority_audit_status"] == "unavailable" and verdicts[0].get("authority_audit") is None
+
+
+# ---------- a rejected inversion never prints the first reader's 'the court held the opposite' (live rerun: Saw Pipes s.74, green card) ----------
+
+def test_a_rejected_inversion_never_shows_the_opposite_reading(monkeypatch):
+    from src import verifier
+    from tests.regression import test_principle_audit as pa
+    monkeypatch.setattr(verifier, "confirm_inversion", lambda *a, **k: False)   # the second reviewer reads it as consistent
+    wrong = "The court held the opposite: a discharge voucher binds the claimant even under duress."
+    for text in (pa.judgment(pa.FACTS, pa.RULE, pa.OTHER, pa.DECREE), pa.judgment(pa.FACTS, pa.OTHER, pa.DECREE)):
+        r = pa.run(text, "inverted", notes=wrong)
+        # a rejected accusation stays Verified (Paraphrased), as the invariant says; it never prints the reading that was rejected
+        assert r["status"] == "VERIFIED_GOOD_LAW" and wrong not in (r.get("discrepancy_notes") or "") and not r.get("actual_holding")
+        assert "not borne out" in r["discrepancy_notes"]

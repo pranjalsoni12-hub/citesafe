@@ -150,7 +150,9 @@ def test_a_not_addressed_answer_is_overruled_when_the_judgment_corroborates_the_
             j = {"holding_supported": False, "confidence": 0.9, "notes": "n", "actual_holding": "x", "finding": "not_addressed", "supporting_quote": ""}
             return type("R", (), {"text": json.dumps(j)})()
     v = verify_citation(_cit(), _ret(_long()), Pedantic())
-    assert v["status"] == "VERIFIED_GOOD_LAW" and "pinpoint" in v["discrepancy_notes"]
+    assert v["status"] == "VERIFIED_GOOD_LAW"
+    # the pipeline located the adopting paragraph itself: the card cites it and never adds 'the exact point was not located' (QA 2026-10-21)
+    assert v["audit"]["reason"] in ("ADOPTED", "CORROBORATED") and ("pinpoint" in v["discrepancy_notes"]) == (v["audit"]["reason"] == "CORROBORATED")
 
 
 def test_a_short_judgment_reaches_the_model_whole():
