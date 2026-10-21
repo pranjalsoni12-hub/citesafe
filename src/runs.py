@@ -64,19 +64,23 @@ def pending_count(run: Dict[str, Any]) -> int:
     return sum(1 for v in run.get("verdicts") or [] if is_pending(v))
 
 
-def summarize(verdicts: List[Dict[str, Any]], mode: str = "full") -> Dict[str, Any]:
+def summarize(verdicts: List[Dict[str, Any]], mode: str = "full", unresolved: int = 0) -> Dict[str, Any]:
     """Score (same weights as src.graph) and counts over resolved verdicts. Existence-only runs have no score:
     they report how many authorities were confirmed to exist. While a typo card awaits counsel the score is withheld
-    (`score` None, `pending` > 0) and the PDF cannot be exported."""
+    (`score` None, `pending` > 0) and the PDF cannot be exported. `unchecked` counts citations with no verdict (a lookup or the model kept
+    failing); when NOTHING was checked there is no score at all (never 100 for a run that verified nothing)."""
     pending = sum(1 for v in verdicts if is_pending(v))
     n = len(verdicts)
+    if n == 0 and unresolved and mode != "existence_only":
+        return {"score": None, "pending": 0, "unchecked": unresolved, "good": 0, "unverified": 0, "ratio_unconfirmed": 0, "misquoted": 0,
+                "fabricated": 0}
     if mode == "existence_only":
         unverified = sum(1 for v in verdicts if v["verdict"] == "UNVERIFIED_REFERENCE")
         return {"mode": mode, "score": None, "good": n - unverified, "unverified": unverified, "misquoted": 0,
                 "fabricated": 0, "confirmed": n - unverified, "pending": 0}
     score = 100 if n == 0 else round(100.0 * sum(SCORE_WEIGHTS[v["verdict"]] for v in verdicts) / n)
     count = lambda k: sum(1 for v in verdicts if v["verdict"] == k)  # noqa: E731
-    return {"score": None if pending else score, "pending": pending, "good": count("VERIFIED_GOOD_LAW"),
+    return {"score": None if pending else score, "pending": pending, "unchecked": unresolved, "good": count("VERIFIED_GOOD_LAW"),
             "unverified": count("UNVERIFIED_REFERENCE") - pending, "ratio_unconfirmed": count("RATIO_UNCONFIRMED"),
             "misquoted": count("MISQUOTED_JUDGMENT"), "fabricated": count("FABRICATED_PRECEDENT")}
 
@@ -189,7 +193,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
         order = {c["id"]: i for i, c in enumerate(citations)}
         state["verdicts"].sort(key=lambda v: order.get(v["id"], 0))
         state["unresolved"].sort(key=lambda u: order.get(u["id"], 0))
-        summary = summarize(state["verdicts"], mode)
+        summary = summarize(state["verdicts"], mode, unresolved=len(state["unresolved"]))
         if not state["verdicts"] and charged:  # nothing could be checked: don't charge for it
             await asyncio.to_thread(userdb.refund_units, user.email, charged, db_path)
             charged = 0
@@ -264,6 +268,6 @@ def apply_recheck(run: Dict[str, Any], citation_id: str, verdict: Optional[Dict[
         verdicts.append(verdict)
     order = {v["id"]: i for i, v in enumerate(run["verdicts"] + run["unresolved"])}
     verdicts.sort(key=lambda v: order.get(v["id"], 10_000))
-    return {"verdicts": verdicts, "unresolved": unresolved, "summary": summarize(verdicts, run.get("mode") or "full"),
+    return {"verdicts": verdicts, "unresolved": unresolved, "summary": summarize(verdicts, run.get("mode") or "full", unresolved=len(unresolved)),
             "authorities": run.get("authorities"), "hierarchy": run.get("hierarchy"), "notes": run.get("notes") or [],
             "analysis": run.get("analysis"), "mode": run.get("mode") or "full", "hygiene": run.get("hygiene") or [], "fortifier": run.get("fortifier")}

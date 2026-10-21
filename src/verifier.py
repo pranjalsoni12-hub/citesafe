@@ -577,7 +577,7 @@ AUDIT_TITLES = {"VERIFIED": "Principle Verified in Judicial Reasoning", "UNCONFI
 
 def make_audit(outcome: str, reason: str, anchor: Optional[dict] = None, passage: Optional[str] = None, notes: str = "") -> dict:
     """The Verification Audit block of a card: WHY the citation passed or failed, in one sentence, with the paragraph and the passage it rests on.
-    outcome VERIFIED | UNCONFIRMED | CONTRARY; reason ADOPTED | COUNSEL_SUBMISSION | REJECTED_OR_DISTINGUISHED | ABSENT | OPPOSITE_RULE.
+    outcome VERIFIED | UNCONFIRMED | CONTRARY; reason ADOPTED | CORROBORATED | COUNSEL_SUBMISSION | REJECTED_OR_DISTINGUISHED | ABSENT | OPPOSITE_RULE.
     Deterministic text; the only model words are `notes` (what the judgment says on the subject), used for the ABSENT sentence."""
     where = anchor_label(anchor) if anchor else ""
     at = f"in {where}" if where else "in the judgment"
@@ -588,6 +588,8 @@ def make_audit(outcome: str, reason: str, anchor: Optional[dict] = None, passage
         "REJECTED_OR_DISTINGUISHED": f"The Court noted this proposition {at} but rejected or distinguished it.",
         "ABSENT": (f"{notes}. " if notes else "") + "The judgment does not state or apply the specific principle asserted in the brief.",
         "OPPOSITE_RULE": f"The Court laid down the opposite rule {at}.",
+        "CORROBORATED": ("The judgment's own text carries the terms of this proposition together (its headnote or conclusion), but the paragraph "
+                         "stating the rule was not located: confirm the pinpoint paragraph before relying on it."),
     }[reason]
     return {"outcome": outcome, "reason": reason, "title": AUDIT_TITLES[outcome], "explanation": text,
             "paragraph": where or None, "passage": passage or None}
@@ -750,7 +752,10 @@ def verify_citation(
         ev = principle_evidence(full_text, citation["claimed_holding"])
         reason, found = decide_principle(j, citation["claimed_holding"], full_text, ev)
         if reason == "ABSENT" and corroborated(full_text, citation["claimed_holding"], CHAR_THRESHOLD):
-            reason, found = "ADOPTED", None   # not located paragraph by paragraph, but the judgment's headnote or conclusion carries the claim: verified, as before
+            # not located paragraph by paragraph, but the judgment's headnote or conclusion carries the claim: verified, as before, but the card
+            # says the pinpoint is unconfirmed and shows no 'court holding' passage it did not locate (QA 2026-10-21: Kailash Nath)
+            return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {NOT_LOCATED_NOTE}".strip(), j.supporting_quote, None, "paraphrased",
+                          ground={}, audit=make_audit("VERIFIED", "CORROBORATED"))
         if reason != "ADOPTED":
             near = found or closest_passage(full_text, citation["claimed_holding"])
             ground = {"source_anchor": near["anchor"], "judgment_holding_snippet": near["snippet"]} if near else {}

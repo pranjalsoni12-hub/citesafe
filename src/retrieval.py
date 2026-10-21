@@ -431,6 +431,11 @@ def build_context(text: str, claim: str, spans: Optional[Sequence[str]] = None, 
     anchors = structural_anchors(paras)
     body = "\n[...]\n".join(t for _, t in anchors)
     cov, present = _present(body, q)
+    # the best-ranked paragraph always goes in too: it is the 'closest passage' the card shows, and the model must have read it
+    # (QA 2026-10-21: Associate Builders' rule was the closest passage, yet the headnote / conclusion window omitted it)
+    near = closest_passage(text, claim if not spans else " ".join(spans))
+    if near and near.get("snippet") and near["snippet"] not in body:
+        body = f"{near['snippet']}\n[...]\n{body}"
     return Context(body, "structural", cov, _confident(cov, present, q), [n for n, _ in anchors],
                    None)
 

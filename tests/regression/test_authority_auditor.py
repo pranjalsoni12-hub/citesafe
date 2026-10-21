@@ -182,17 +182,20 @@ def test_an_earlier_judgment_can_never_treat_a_later_one():
     assert b["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND" and b["checked_count"] == 0
 
 
-def test_no_model_means_nothing_adverse_is_claimed():
+def test_no_model_never_claims_anything_adverse_nor_a_clean_result_it_did_not_check():
+    """QA 2026-10-21: a later judgment saying '... is overruled' that no model read printed 'No adverse treatment found in 5 checked'."""
     h = citing(99, "Vidya Drolia vs Durga Trading on 14 December, 2020", SC, "2020-12-14", "A, B, C", f"{CITE} is overruled.")
-    assert run([h], judge=None)["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND"
+    assert run([h], judge=None) is None                                           # could not be checked: never a clean result
+    quiet = citing(98, "P vs Q on 1 January, 2015", SC, "2015-01-01", "A, B, C", f"{CITE} was followed.")
+    assert run([quiet], judge=None)["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND"   # no treatment wording: nothing needed a reader
 
 
-def test_a_failing_model_or_source_never_raises():
+def test_a_failing_model_or_source_never_raises_and_never_reads_as_clean():
     h = citing(99, "V vs W on 14 December, 2020", SC, "2020-12-14", "A, B, C", f"{CITE} is overruled.")
 
     def boom(*a):
         raise RuntimeError("quota")
-    assert run([h], judge=boom)["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND"
+    assert run([h], judge=boom) is None
     assert aa.audit(card(), doc_fn=lambda u: (_ for _ in ()).throw(OSError("down")), search_fn=lambda q: [], judge_fn=None) is None
 
 

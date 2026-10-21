@@ -1,6 +1,7 @@
 """Background retries for flaky network/LLM calls. Failures never turn into verdicts."""
+import re
 import time
-from typing import Callable, Optional, Set, TypeVar
+from typing import Callable, Dict, Optional, Set, TypeVar
 
 T = TypeVar("T")
 
@@ -11,11 +12,48 @@ LLM_MAX_RETRY_AFTER_S = 30  # LLM rate limits are per-minute, so a 429 deserves 
 
 
 class APIUnavailable(Exception):
-    """A dependency kept failing after all retries. Carries the last HTTP-style code, if any."""
+    """A dependency kept failing after all retries. Carries the last HTTP-style code, if any; `daily_limit` when the provider's DAILY quota
+    is spent (retrying today cannot help)."""
 
-    def __init__(self, service: str, reason: str, code: Optional[int] = None):
+    def __init__(self, service: str, reason: str, code: Optional[int] = None, daily_limit: bool = False):
         super().__init__(f"{service} unavailable ({reason})")
-        self.service, self.reason, self.code = service, reason, code
+        self.service, self.reason, self.code, self.daily_limit = service, reason, code, daily_limit
+
+
+# A provider's DAILY cap (Groq: 429 'tokens per day (TPD)' / 'requests per day (RPD)'). Retrying for 90 s cannot help, so the first such answer
+# blocks further calls to that service until the time the provider names (live QA, 2026-10-21: every remaining call burnt 3 x 30 s, then failed).
+_DAILY = re.compile(r"\b(?:tokens|requests)\s+per\s+day\b|\((?:TPD|RPD)\)", re.I)
+_WAIT = re.compile(r"try\s+again\s+in\s+((?:\d+(?:\.\d+)?[hms])+)", re.I)
+DAILY_DEFAULT_WAIT_S = 3600.0
+_DAILY_UNTIL: Dict[str, float] = {}
+
+
+def daily_limit_wait(e: BaseException) -> Optional[float]:
+    """Seconds until a daily-capped provider accepts calls again, or None when `e` is not a daily-cap answer."""
+    if error_code(e) != 429 or not _DAILY.search(str(e)):
+        return None
+    m = _WAIT.search(str(e))
+    if not m:
+        return retry_after_hint(e) or DAILY_DEFAULT_WAIT_S
+    return sum(float(n) * {"h": 3600, "m": 60, "s": 1}[u.lower()] for n, u in re.findall(r"(\d+(?:\.\d+)?)([hms])", m.group(1), re.I))
+
+
+def daily_limit_until(service: str) -> Optional[float]:
+    """Epoch time the service's daily cap lifts (None when it is not capped)."""
+    until = _DAILY_UNTIL.get(service)
+    if until is not None and until <= time.time():
+        _DAILY_UNTIL.pop(service, None)
+        return None
+    return until
+
+
+def daily_limited(service: Optional[str] = None) -> bool:
+    """Is that service (any service, when None) under a daily cap right now?"""
+    return any(daily_limit_until(s) for s in ([service] if service else list(_DAILY_UNTIL)))
+
+
+def reset_daily_limits() -> None:
+    _DAILY_UNTIL.clear()
 
 
 def _sleep(seconds: float) -> None:
@@ -79,11 +117,18 @@ def retry_call(fn: Callable[[], T], service: str, *, permanent: Set[int] = PERMA
     Every failed attempt logs one stdout line with the exception type and code only.
     """
     attempts = len(RETRY_DELAYS) + 1
+    if daily_limit_until(service):
+        raise APIUnavailable(service, "daily limit", 429, daily_limit=True)
     for attempt in range(1, attempts + 1):
         try:
             return fn()
         except Exception as e:
             label, code = describe(e), error_code(e)
+            wait = daily_limit_wait(e)
+            if wait is not None:
+                _DAILY_UNTIL[service] = time.time() + wait
+                print(f"[resilience] {service} daily limit reached: {label} - no retries for {round(wait)}s", flush=True)
+                raise APIUnavailable(service, label, code, daily_limit=True) from None
             if (code in permanent and not is_json_validate_failed(e)) or attempt == attempts:
                 print(f"[resilience] {service} call failed (attempt {attempt}/{attempts}): {label} - giving up",
                       flush=True)

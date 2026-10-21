@@ -340,8 +340,8 @@ def _verify_one(c: RawCitation, r: RetrievalResult, deps: Deps, test_proposition
     source = "CACHE" if r["query_used"] in ("cache", "alias") else "LIVE_SCRAPE"
     try:
         return "verdict", verify_citation(c, r, deps.client, source=source, test_proposition=test_proposition)
-    except APIUnavailable:  # the LLM kept failing: no verdict, offer a retry
-        return "unresolved", "llm"
+    except APIUnavailable as e:  # the LLM kept failing: no verdict, offer a retry (after the provider's daily cap lifts, when that is why)
+        return "unresolved", ("llm_quota" if getattr(e, "daily_limit", False) else "llm")
     except Exception:
         return "unresolved", "error"
 

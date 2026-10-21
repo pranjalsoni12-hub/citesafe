@@ -77,6 +77,7 @@ export function VerificationResults({
     ? [...verdicts].sort((a, b) => SEVERITY[a.verdict] - SEVERITY[b.verdict])
     : verdicts;
   const total = verdicts.length + unresolved.length;
+  const nothingChecked = verdicts.length === 0 && unresolved.length > 0;
   const embeddedBySerial = new Map(
     (authorities?.authorities ?? []).map((a) => [a.serial_no, a.secondary_citations_embedded]),
   );
@@ -119,13 +120,15 @@ export function VerificationResults({
       {finished && mode !== "existence_only" && (
         <div className="border-y border-stone-200 py-8">
           <div className="flex flex-col items-center gap-6 sm:flex-row">
-            <ScoreGauge score={pending ? null : integrityScore(verdicts)} />
+            <ScoreGauge score={pending || nothingChecked ? null : integrityScore(verdicts)} label={nothingChecked ? "Not Scored" : undefined} />
             <div className="w-full flex-1">
               <h2 className="text-xl font-semibold">Citation Integrity Score</h2>
               <p className="mt-1 text-sm text-stone-500">
                 {total === 0
                   ? "No citations were detected in this text."
-                  : pending
+                  : nothingChecked
+                    ? "No citation could be checked, so there is no score. Verify the citations listed below again."
+                    : pending
                     ? `Score pending: ${pending} citation${pending === 1 ? " needs" : "s need"} your decision (possible citation typo).`
                     : `Based on ${verdicts.length} of ${total} citation${total === 1 ? "" : "s"} checked.`}
               </p>

@@ -253,12 +253,18 @@ def _header(run: Dict[str, Any], when: datetime) -> List[Any]:
                          f" &nbsp;|&nbsp; <b>Could not confirm:</b> {unresolved_n} &nbsp;|&nbsp; "
                          "<i>propositions were not evaluated (no brief supplied)</i>", S["body"])
         return [top, Spacer(1, 8), meta, Spacer(1, 6)]
-    badge = Table([[Paragraph(f'<font size="26" color="{_score_colour(score).hexval()}"><b>{score}</b></font>'
-                              f'<font size="11" color="#5C554E">/100</font>', _style("score", fontSize=26, leading=32, alignment=TA_CENTER))],
-                   [Paragraph("Citation Integrity Score", _style("b", fontSize=7, alignment=TA_CENTER, textColor=MUTED))]],
-                  colWidths=[40 * mm])
-    badge.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1, _score_colour(score)), ("TOPPADDING", (0, 0), (-1, -1), 4),
-                               ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    if not run.get("verdicts") and run.get("unresolved"):   # nothing was checked: no number (never 0 or 100 for an unchecked brief)
+        badge = Table([[Paragraph('<font size="15" color="#5C554E"><b>Not scored</b></font>', _style("score", fontSize=15, leading=22, alignment=TA_CENTER))],
+                       [Paragraph("No citation could be checked", _style("b", fontSize=7, alignment=TA_CENTER, textColor=MUTED))]],
+                      colWidths=[40 * mm])
+        badge.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1, MUTED), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    else:
+        badge = Table([[Paragraph(f'<font size="26" color="{_score_colour(score).hexval()}"><b>{score}</b></font>'
+                                  f'<font size="11" color="#5C554E">/100</font>', _style("score", fontSize=26, leading=32, alignment=TA_CENTER))],
+                       [Paragraph("Citation Integrity Score", _style("b", fontSize=7, alignment=TA_CENTER, textColor=MUTED))]],
+                      colWidths=[40 * mm])
+        badge.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1, _score_colour(score)), ("TOPPADDING", (0, 0), (-1, -1), 4),
+                                   ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
     top = Table([[left, badge]], colWidths=[None, 44 * mm])
     top.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
 
@@ -545,6 +551,7 @@ def _audit_block(v: Dict[str, Any], passage: bool = True) -> List[Any]:
     return out
 
 
+LATER_TREATMENT_NOT_CHECKED = "Later treatment not checked for this citation (time or service limit). Check before citing."
 _TREATMENT_COLOURS = {"NO_ADVERSE_TREATMENT_FOUND": "#15803D", "CAUTION_DISTINGUISHED": "#57534E", "NOT_BINDING": "#57534E",
                       "PARTIALLY_OVERRULED": "#B45309", "BENCH_CONFLICT": "#B45309", "SUPERSEDED_BY_STATUTE": "#BE123C", "OVERRULED": "#BE123C",
                       "REVERSED": "#BE123C"}
@@ -560,6 +567,8 @@ def _authority_audit(v: Dict[str, Any]) -> List[Any]:
     """GOOD LAW STATUS: the later treatment of the proposition the draft relies on, with the alternative nested inside the block."""
     b = v.get("authority_audit")
     if not isinstance(b, dict) or not b.get("treatment_status"):
+        if v.get("authority_audit_status") in ("unavailable", "pending"):   # never silent: an unchecked card must not read as clean law
+            return [Spacer(1, 5), Paragraph("<b>GOOD LAW STATUS</b>", S["cell"]), Paragraph(_t(LATER_TREATMENT_NOT_CHECKED), S["narr"])]
         return []
     colour = _TREATMENT_COLOURS.get(b["treatment_status"], "#57534E")
     label = _t(b.get("treatment_label") or b["treatment_status"])

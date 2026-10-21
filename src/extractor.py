@@ -294,7 +294,27 @@ def _holding(text: str, masked: str, cs: int, ce: int, name: str, spans: Optiona
         pstart = bounds[-2] if len(bounds) >= 2 else 0
         if not any(pstart <= st < sstart for st, _, _ in spans):   # never borrow a sentence that holds another citation
             cleaned = f"{_collapse(text[pstart:sstart])} {cleaned}".strip()
-    return cleaned[:_MAX_HOLDING].rstrip()
+    return _tidy_claim(cleaned, name)[:_MAX_HOLDING].rstrip()
+
+
+# the proposition, not the sentence furniture around the citation (live QA, 2026-10-21: '...; but where no loss at all is caused, nothing is
+# payable, as held in Kailash Nath ...' became the claim 'but where no loss at all is caused, nothing is payable, as held in.')
+_ATTRIBUTION_TAIL = re.compile(r"[\s,;:]*(?:\bas\s+)?\b(?:held|laid\s+down|observed|explained|reiterated|recogni[sz]ed|followed)\s+(?:by|in)"
+                               r"(?:\s+the\s+Hon(?:'|’)?ble\s+[A-Z][A-Za-z ]{0,30}?)?[\s,;:.]*$", re.I)
+_LEAD_CONNECTIVE = re.compile(r"^(?:but|and|however|further|moreover|while|whereas)\b[,]?\s+", re.I)
+
+
+def _tidy_claim(claim: str, name: str) -> str:
+    out = claim or ""
+    if name:
+        out = out.replace(name, " ")
+    out = _collapse(out).strip(" ,;:.")
+    out = _ATTRIBUTION_TAIL.sub("", out).strip(" ,;:.")
+    m = _LIST_MARK.match(out)
+    if m and len(out) - m.end() >= 12:
+        out = out[m.end():]
+    out = _LEAD_CONNECTIVE.sub("", out)
+    return out if len(content_words(out, name)) >= MIN_CONTENT_WORDS else (claim or "")
 
 
 def extract_citations(text: str) -> List[RawCitation]:
@@ -376,7 +396,7 @@ def gemini_extract_citations(text: str, client=None, model: Optional[str] = None
             reporter=it.reporter or _collapse(it.raw_text),
             year=it.year,
             court=it.court,
-            claimed_holding=it.claimed_holding,
+            claimed_holding=_tidy_claim(it.claimed_holding or "", it.case_name or ""),
         ))
     return out
 

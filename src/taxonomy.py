@@ -145,6 +145,10 @@ def derive(v: Any) -> Dict[str, Any]:
     v = _d(v)
     try:
         status, badge, colour, tip = _SUBSTANCE.get(v.get("verdict") or "", _SUBSTANCE["UNVERIFIED_REFERENCE"])
+        if v.get("verdict") == "VERIFIED_GOOD_LAW" and _d(v.get("audit")).get("reason") == "CORROBORATED":
+            badge, colour = "Principle Matches · Pinpoint Not Confirmed", "amber"
+            tip = ("The judgment carries the terms of counsel's proposition together (its headnote or conclusion), but the paragraph stating the "
+                   "rule was not located. Confirm the pinpoint paragraph before relying on it.")
         anchor = _d(v.get("source_anchor"))
         held = _s(v.get("actual_holding")) or (_s(v.get("reason")) if status == "PRINCIPLE_MATCHES" and v.get("verdict") != "EXISTENCE_CONFIRMED" else "")
         return {

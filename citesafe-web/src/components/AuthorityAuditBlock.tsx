@@ -46,7 +46,11 @@ export function AuthorityAuditBlock({ block, status }: { block?: CitationAuditBl
           <p className="mt-2 text-xs text-stone-600">Reading later judgments that cite this case…</p>
         </div>
       )}
-      {!block && status === "unavailable" && <p className="mt-2 text-xs text-stone-600">Later treatment could not be checked for this citation.</p>}
+      {!block && status === "unavailable" && (
+        <p className="mt-2 text-sm text-amber-800" data-testid="audit-not-checked">
+          Later treatment not checked for this citation (time or service limit). Check before citing.
+        </p>
+      )}
       {block && (
         <>
           <span className={cn("mt-2 inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold", TONE[block.treatment_status])}>

@@ -12,7 +12,7 @@ function bandColor(score: number) {
 }
 
 /** Circular 0-100 meter. */
-export function ScoreGauge({ score }: { score: number | null }) {
+export function ScoreGauge({ score, label }: { score: number | null; label?: string }) {
   const pending = score === null;
   const s = Math.max(0, Math.min(100, score ?? 0));
   return (
@@ -23,7 +23,7 @@ export function ScoreGauge({ score }: { score: number | null }) {
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pending ? undefined : s}
-      aria-valuetext={pending ? "Score pending" : undefined}
+      aria-valuetext={pending ? (label ?? "Score pending") : undefined}
     >
       <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
         <circle cx="60" cy="60" r={R} fill="none" stroke="var(--color-line)" strokeWidth="10" />
@@ -43,7 +43,7 @@ export function ScoreGauge({ score }: { score: number | null }) {
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         {pending ? (
-          <span className="px-3 text-center font-serif text-lg leading-tight text-stone-500">Score Pending</span>
+          <span className="px-3 text-center font-serif text-lg leading-tight text-stone-500">{label ?? "Score Pending"}</span>
         ) : (
           <>
             <span className="font-serif text-4xl">{s}</span>

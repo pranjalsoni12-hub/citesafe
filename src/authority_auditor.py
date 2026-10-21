@@ -628,7 +628,7 @@ def _audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, today):
         note = _statutory_note(hit)
     block = _treatment_audit(v, doc_fn=doc_fn, search_fn=search_fn, judge_fn=judge_fn, recurse=recurse, support_fn=support_fn, checked_on=checked_on,
                              registry_cleared=bool(hit))
-    if note:
+    if note and block is not None:
         block["statutory_note"] = note
     return block
 
@@ -643,14 +643,17 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
     short = short_names(v.get("case_name") or "")
     candidates = citing_candidates(cited_id, cited_date, search_fn, doc_fn, search_name(v.get("case_name") or ""))
     findings: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
-    calls = 0
+    calls = unjudged = 0
     # candidates come ranked (treatment wording in the headline, higher court, later date)
     for c in candidates:
-        if calls >= MAX_LLM or judge_fn is None:
+        if calls >= MAX_LLM:
             break
         ws = windows(c.get("text") or "", cites, sides, short)
         if not ws:
             continue
+        if judge_fn is None:      # treatment wording nobody could read: the result is 'not checked', never a clean bill
+            unjudged += 1
+            break
         w = max(ws, key=lambda x: max((SEVERITY_FAMILY.get(f, 0) for f in x["families"]), default=0))
         citing = {"tier": court_tier(c["court"]), "court": c["court"], "bench": bench_size(c.get("text"))}
         gate = can_overrule(citing, cited)
@@ -660,6 +663,7 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
         try:
             ans = judge_fn(v.get("case_name") or v.get("citation") or "", claim, c["title"], w["text"]) or {}
         except Exception:
+            unjudged += 1
             continue
         if registry_cleared and (str(ans.get("treatment") or "").upper() == "SUPERSEDED_BY_STATUTE" or w["families"] == ["supersede"]):
             ans = {**ans, "affects_user_proposition": False}   # the registry scoped this amendment's reach; this proposition is outside it
@@ -686,6 +690,8 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
         label = decide(ans, w["families"], gate, same)
         if label:
             findings.append((label, actor, ans))
+    if not findings and unjudged:
+        return None   # QA 2026-10-21: a window saying 'overruled' that no model read must not print 'No adverse treatment found'
     label, citing, ans = NO_ADVERSE, None, {}
     if findings:
         label, citing, ans = max(findings, key=lambda f: (SEVERITY[f[0]], not f[1].get("reported"), f[1].get("date") or ""))

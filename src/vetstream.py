@@ -22,6 +22,7 @@ from src.ui_helpers import ALL_STATUS_META as STATUS_META
 CONCURRENCY = 4
 PING_S = 10.0
 UNRESOLVED_REASONS = {"lookup": "IndianKanoon lookup failed", "llm": "AI verification failed",
+                      "llm_quota": "Daily AI verification limit reached",
                       "error": "Unexpected error",
                       "not_confirmed": "Could not confirm: check this citation"}
 
@@ -43,7 +44,8 @@ def is_pending(v: Dict[str, Any]) -> bool:
 def assist_qualifies(v: Dict, deps: Deps) -> bool:
     """A card Case Assist must resolve: Ratio Unconfirmed or Principle Not Found (and a search / document source exists to ask)."""
     from src import retriever
-    return assist_triggered(v) and (deps.search_fn is not None or bool(retriever.get_ik_token()))
+    from src import resilience
+    return assist_triggered(v) and (deps.search_fn is not None or bool(retriever.get_ik_token())) and not resilience.daily_limited()
 
 
 def case_assist_for(v: Dict, deps: Deps) -> Dict:
@@ -52,12 +54,19 @@ def case_assist_for(v: Dict, deps: Deps) -> Dict:
 
 
 AUDIT_TIMEOUT_S = 120
+# Follow-on work (later-treatment audits, Case Assist) shares ONE queue per run: the IndianKanoon pacer and the model's per-minute window are
+# shared, so running every audit at once only made them time out while waiting behind each other (live QA, 2026-10-21). A card's time limit
+# runs from when its work starts; work that cannot start inside the run's budget is reported 'not checked', never guessed.
+FOLLOW_ON_CONCURRENCY = 2
+FOLLOW_ON_BUDGET_S = 600
 
 
 def audit_qualifies(v: Dict, deps: Deps) -> bool:
     """A card the Authority Auditor reads later judgments for: its judgment was read and has an IndianKanoon id, and a cited-by source exists."""
     from src import authority_auditor, retriever
-    return authority_auditor.auditable(v) and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token())))
+    from src import resilience
+    return (authority_auditor.auditable(v) and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token())))
+            and not resilience.daily_limited())   # a spent daily model cap: the audit would only fail after the retries
 
 
 def authority_audit_for(v: Dict, deps: Deps) -> Optional[Dict]:
@@ -77,8 +86,10 @@ FORTIFIER_TIMEOUT_S = 180
 
 def fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
     """The Premium Fortifier over the whole draft: one missing ground, an audited Supreme Court authority, a block in the draft's format."""
-    from src import authority_auditor, premium_fortifier, retriever
+    from src import authority_auditor, premium_fortifier, resilience, retriever
     from src.case_assist import find_supporting
+    if resilience.daily_limited():
+        return {"status": "none", "note": "The daily AI verification limit was reached, so the Fortifier did not run for this draft. Run it again later."}
     doc_fn = deps.doc_fn or retriever.fetch_doc_text
     search_fn = deps.search_fn or retriever.default_search
     judge_fn = authority_auditor.make_judge_fn(deps.client)
@@ -235,7 +246,19 @@ def unresolved_dict(citation: RawCitation, reason_code: str, location=None, vari
             "name": citation_label(citation),
             "case_name": citation["case_name"], "reporter": citation["reporter"],
             "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
-            "reason": UNRESOLVED_REASONS.get(reason_code, "Error")}
+            "reason": _reason_text(reason_code)}
+
+
+def _reason_text(reason_code: str) -> str:
+    text = UNRESOLVED_REASONS.get(reason_code, "Error")
+    if reason_code == "llm_quota":
+        from datetime import datetime, timedelta, timezone
+        from src import resilience
+        until = max((resilience.daily_limit_until(s) or 0 for s in list(resilience._DAILY_UNTIL)), default=0)
+        if until:
+            ist = datetime.fromtimestamp(until, timezone(timedelta(hours=5, minutes=30)))
+            text += f"; retry after {ist:%H:%M} IST"
+    return text
 
 
 def citation_label(c: RawCitation) -> str:
@@ -267,12 +290,25 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
     ws = _web_search(deps) if mode != "existence_only" else None   # commentary needs a search service; none configured means none shown
 
     assists: List[asyncio.Task] = []
+    follow_on = asyncio.Semaphore(max(1, FOLLOW_ON_CONCURRENCY))
+    deadline = asyncio.get_running_loop().time() + FOLLOW_ON_BUDGET_S
+
+    def time_left(limit: float) -> float:
+        """Seconds this piece of follow-on work may take: its own limit, capped by what is left of the run's budget (<= 0: do not start)."""
+        from src import resilience
+        if resilience.daily_limited():
+            return 0.0
+        return min(limit, deadline - asyncio.get_running_loop().time())
 
     async def finish_assist(v: Dict) -> None:
         """Case Assist for one card, on a copy; the result reaches the card and the browser together, by event. Never raises, always resolves."""
         work = copy.deepcopy(v)
         try:
-            await asyncio.wait_for(asyncio.to_thread(case_assist_for, work, deps), CASE_ASSIST_TIMEOUT_S)
+            async with follow_on:
+                limit = time_left(CASE_ASSIST_TIMEOUT_S)
+                if limit <= 0:
+                    raise TimeoutError("run budget spent")
+                await asyncio.wait_for(asyncio.to_thread(case_assist_for, work, deps), limit)
             cards, status, notice = work.get("case_assist") or [], work.get("case_assist_status") or "none", work.get("case_assist_notice")
         except Exception:
             cards, status, notice = [], "none", UNAVAILABLE_NOTICE
@@ -288,7 +324,9 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         """Later treatment of one card, on a copy; delivered by event. A failure or timeout leaves no block (never a guess)."""
         work = copy.deepcopy(v)
         try:
-            block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), AUDIT_TIMEOUT_S)
+            async with follow_on:
+                limit = time_left(AUDIT_TIMEOUT_S)
+                block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), limit) if limit > 0 else None
         except Exception:
             block = None
         v["authority_audit"], v["authority_audit_status"] = block, ("done" if block else "unavailable")
