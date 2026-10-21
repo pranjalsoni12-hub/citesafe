@@ -5,6 +5,7 @@ import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { Motion } from "@/components/Motion";
 import { AuthProvider } from "@/lib/auth";
+import { PostHogProvider } from "@/components/PostHogProvider";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
@@ -18,6 +19,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${inter.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
+        <PostHogProvider>
         <Motion>
           <AuthProvider>
             <div className="bg-black px-4 py-2 text-center text-xs tracking-wide text-white/80">
@@ -28,6 +30,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Footer />
           </AuthProvider>
         </Motion>
+        </PostHogProvider>
       </body>
     </html>
   );

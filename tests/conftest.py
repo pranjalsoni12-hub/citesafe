@@ -5,7 +5,7 @@ os.environ["CITESAFE_NO_DOTENV"] = "1"  # tests never read the developer's .env
 
 import pytest
 
-from src import auth, crypto, llm, memory, resilience, retriever, vetcache
+from src import auth, crypto, llm, memory, resilience, retriever, telemetry, vetcache
 
 
 class FakeMemory:
@@ -65,6 +65,9 @@ def offline_no_ik_token(monkeypatch):
     llm._WINDOW.reset()
     llm._DAY.reset()
     monkeypatch.delenv("GROQ_DAILY_TOKEN_LIMIT", raising=False)
+    monkeypatch.delenv("POSTHOG_API_KEY", raising=False)   # the suite never reaches PostHog, whatever a developer's .env holds
+    monkeypatch.delenv("POSTHOG_HOST", raising=False)
+    telemetry.reset()
     monkeypatch.delenv("GROQ_TPM", raising=False)
     resilience.reset_daily_limits()
     vetcache.clear()

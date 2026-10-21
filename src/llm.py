@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from src import config, resilience
+from src import config, resilience, telemetry
 from src.resilience import is_json_validate_failed
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
@@ -127,6 +127,18 @@ class _Models:
         return self._owner.complete(model, contents, config or {})
 
 
+def _report_usage(model: str, resp: Any) -> None:
+    """One `api_call_made` event per successful call: the model and the token counts the provider reported (an absent count is omitted).
+    Never the prompt, the reply or who asked. Never raises."""
+    usage = getattr(resp, "usage", None)
+    props = {"model": model}
+    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = getattr(usage, name, None)
+        if isinstance(value, int):
+            props[name] = value
+    telemetry.capture("api_call_made", props)
+
+
 class OpenAICompatClient:
     """Adapter giving an OpenAI-compatible endpoint (Groq) the Gemini-shaped `.models.generate_content`."""
 
@@ -180,6 +192,7 @@ class OpenAICompatClient:
         used = getattr(getattr(resp, "usage", None), "total_tokens", None)
         if isinstance(used, int):
             event[1] = day[1] = used  # the real usage replaces the estimate
+        _report_usage(model, resp)
         text = resp.choices[0].message.content or ""
         if as_list:  # callers parse a bare JSON list
             items = json.loads(text)["items"]
