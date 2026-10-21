@@ -359,3 +359,51 @@ def test_the_pdf_prints_each_proposition_with_its_own_verdict_and_good_law_statu
     t = _pdf_text(_run([v]))
     assert "ALSO RELIED ON FOR" in t and "liquidated damages need no proof of actual loss" in t and "Para 8" in t
     assert "Ratio Unconfirmed" in t and "No adverse treatment found in 5 later judgments" in t
+
+
+# ---------- report polish (the QA PDF review) ----------
+
+def test_narrow_and_non_breaking_spaces_print_as_spaces():
+    from src.report_pdf import _t
+    assert _t("Part I of the Act and pre‑amendment") == "Part I of the Act and pre-amendment"
+
+
+def test_the_redline_says_which_side_each_colour_is_and_summarises_the_changes():
+    from src.diff_engine import change_summary
+    ops = [{"op": "eq", "text": "susceptible to"}, {"op": "del", "text": "narrow or"}, {"op": "ins", "text": "a"}, {"op": "eq", "text": "wider meaning"}]
+    assert change_summary(ops) == "2 changes: 'narrow or' omitted; 'a' added"
+    v = {**_good(), "diff_ops": ops, "quote_ratio": 0.93, "evidence": {"quotation_accuracy": "altered"}}
+    t = _pdf_text(_run([v]))
+    assert "in the judgment, missing from your quote" in t and "in your quote, not in the judgment" in t and "2 changes: 'narrow or' omitted; 'a' added" in t
+    assert "omitted from the judgment" not in t
+
+
+def _superseded_card():
+    block = {"treatment_status": "SUPERSEDED_BY_STATUTE", "treatment_label": "Superseded by statute", "status_analysis": "long text",
+             "do_not_cite_for": "the award is contrary to the substantive provisions of law", "safe_to_cite_for": "",
+             "statutory_override": {"act": "Arbitration and Conciliation (Amendment) Act, 2015", "act_number": "Act 3 of 2016",
+                                    "commencement_text": "23 October 2015", "sections": "Section 34(2A)", "what_changed": "Explanations 1 and 2 ...",
+                                    "applies_to": "Section 34 applications made on or after 23 October 2015."},
+             "better_alternative": {"case_name": "Ssangyong Engineering v. NHAI", "citation": "AIR 2019 SC 5041", "url": "https://indiankanoon.org/doc/95111828/",
+                                    "bench_metric": "Supreme Court of India", "reason_to_substitute": "Post-amendment governing law."},
+             "coverage": "Source: Static Legislative Registry (curated; every entry confirmed on IndianKanoon) · 2026-10-21"}
+    return {**_good(), "claim": "the award is contrary to law", "authority_audit": block, "authority_audit_status": "done"}
+
+
+def test_a_superseded_card_leads_with_the_red_status_and_a_structured_block():
+    t = _pdf_text(_run([_superseded_card()]))
+    assert t.index("SUPERSEDED BY STATUTE") < t.index("Court Held")              # adverse status comes before what the court held
+    for k in ("Amending Act", "In force", "What changed", "Applies to", "Current law"):
+        assert k in t, k
+    assert "Source: Static Legislative Registry (curated; every entry confirmed on IndianKanoon)" in t and "long text" not in t
+
+
+def test_hygiene_notes_are_a_table_and_the_legend_explains_good_law_status():
+    hyg = [{"kind": "placeholder", "severity": "high", "text": "[insert date]", "location": "Para 1, Line 1", "suggestion": "Fill in or delete this placeholder."}]
+    t = _pdf_text(_run([_good()], hygiene=hyg))
+    assert "Type Where Text Suggestion" in t and "Part 4: Good Law Status" in t and "Superseded by statute" in t
+
+
+def test_the_table_and_the_card_use_one_name_for_a_fabricated_citation():
+    from src.taxonomy import derive
+    assert derive({"verdict": "FABRICATED_PRECEDENT", "claim": "x"})["citation_verification"]["badge_text"] == "Fabricated Precedent"

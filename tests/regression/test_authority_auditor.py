@@ -144,7 +144,7 @@ def test_no_hits_is_no_adverse_treatment_found_with_the_scope_stated():
     b = run([], judge=lambda *a: A("OVERRULED"))
     assert b["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND" and b["checked_count"] == 0
     assert "No adverse treatment found in 0 later judgments checked on 2026-10-21" in b["status_analysis"] and b["better_alternative"] is None
-    assert b["safe_to_cite_for"] == card()["claim"]
+    assert b["safe_to_cite_for"] == aa.short_proposition(card()["claim"]) == card()["claim"].rstrip(".")
 
 
 def test_a_larger_bench_overruling_the_users_point_is_overruled_and_the_alternative_is_the_overruling_judgment():
@@ -284,7 +284,7 @@ def test_pdf_prints_the_good_law_status_with_the_nested_alternative_and_the_fort
                                          "recommended_authority_citation": "(2019) 7 SCC 55", "recommended_authority_url": "https://indiankanoon.org/doc/77/",
                                          "insertion_point_in_draft": "After Para 2", "mogha_drafted_block": "THAT a.\n\nBECAUSE b.", "drafting_format": "pleading"}}
     t = _pdf_text(_run_with(v, fortifier=fort))
-    assert "GOOD LAW STATUS" in t and "Overruled on your point" in t and "Current law on this point" in t and "Vidya Drolia v. Durga Trading" in t
+    assert "GOOD LAW STATUS" in t and "OVERRULED ON YOUR POINT" in t and "CURRENT LAW ON THIS POINT" in t and "Vidya Drolia v. Durga Trading" in t
     assert "Do not cite for: the coercion test" in t
     assert t.index("Premium Fortifier") > t.index("GOOD LAW STATUS") and "Economic duress" in t and "THAT a." in t and "BECAUSE b." in t
     assert "Later treatment" in t and "Later judicial history is not assessed" not in t

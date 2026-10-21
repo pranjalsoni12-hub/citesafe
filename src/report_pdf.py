@@ -74,9 +74,13 @@ AUDIT_NOTE = (
     "by IndianKanoon. Please read each judgment before citing it.")
 
 
+_PLAIN = str.maketrans({"\u202f": " ", "\u00a0": " ", "\u2009": " ", "\u200a": " ", "\u2007": " ", "\u2011": "-", "\u2010": "-"})
+
+
 def _t(value: Any) -> str:
     """XML-escaped text restricted to what the built-in PDF fonts can draw (Latin-1 / Windows-1252)."""
     s = "" if value is None else str(value).replace("\u20b9", "Rs.")
+    s = s.translate(_PLAIN)   # narrow / non-breaking spaces and hyphens print as '?' in the built-in fonts ('Part?I')
     return escape(s.encode("cp1252", "replace").decode("cp1252"))
 
 
@@ -367,6 +371,9 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
     accuracy = ACCURACY.get(((v.get("evidence") or {}).get("quotation_accuracy") or ""))
     if accuracy:
         pills.append([_pill(accuracy[0] if v["verdict"] == "RATIO_UNCONFIRMED" else f"Quotation Accuracy: {accuracy[0]}", accuracy[1], accuracy[2], 56)])
+    if _adverse(v):   # a third, solid red badge: the law has changed on this point
+        pills.insert(0, [_pill(_t(v["authority_audit"].get("treatment_label") or "Not good law"), colors.white, colors.HexColor("#DC2626"), 56)])
+        accent = colors.HexColor("#DC2626")
     right = Table(pills, colWidths=[56 * mm])
     right.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
@@ -415,13 +422,16 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
         body.append(Paragraph(f'<b>Finding:</b> {_t(v.get("reason"))}', S["cell"]))
     else:
         body.append(Paragraph(f'<b>Claimed in brief:</b> {_t(v.get("claim"))}', S["narr"]))
+        if _adverse(v):   # dead on the user's point: the reader sees it before anything that reads as support
+            body += _authority_audit(v) + [Spacer(1, 8)]
         held = ("Note:" if (v.get("evidence") or {}).get("quotation_accuracy") == "reference_only" else "Court Held:") \
             if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
         if v["verdict"] == "VERIFIED_GOOD_LAW" and held == "Court Held:":
             body += _audit_block(v, passage=False)
         body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
     body += _quote_grounding(v)
-    body += _authority_audit(v)
+    if not (_adverse(v) and v["verdict"] not in ("MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED", "FABRICATED_PRECEDENT", "EXISTENCE_CONFIRMED")):
+        body += _authority_audit(v)
     body += _propositions(v)
     body += _case_assist(v)
     body += _commentary(v)
@@ -466,7 +476,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
 
 
 DEL_MARK = ('<font backColor="#fee2e2" color="#b91c1c"><strike>', "</strike></font>")        # same colours as .diff-del on the web
-INS_MARK = ('<font backColor="#d1fae5" color="#047857"><u><b>', "</b></u></font>")          # and .diff-ins
+INS_MARK = ('<font backColor="#d1fae5" color="#065f46"><b>', "</b></font>")          # and .diff-ins
 
 
 def _anchor_text(a: Optional[Dict[str, Any]]) -> str:
@@ -495,14 +505,17 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
     accuracy = (v.get("evidence") or {}).get("quotation_accuracy")
     ops = v.get("diff_ops") or []
     if ops:
-        legend = (f'{DEL_MARK[0]}Red strikethrough{DEL_MARK[1]} = omitted from the judgment &nbsp;|&nbsp; '
-                  f'{INS_MARK[0]}Green underline{INS_MARK[1]} = added by counsel')
+        from src.diff_engine import change_summary
+        legend = (f'{DEL_MARK[0]}Red strikethrough{DEL_MARK[1]} = in the judgment, missing from your quote &nbsp;|&nbsp; '
+                  f'{INS_MARK[0]}Green{INS_MARK[1]} = in your quote, not in the judgment')
         title = "Closest passage in the judgment" if (v.get("quote_ratio") is not None and v["quote_ratio"] < 0.40) else "Quote compared with the judgment"
-        callout = Table([[Paragraph(f"<b>{title}</b>{(' | ' + _t(where)) if where else ''}", S["cell"])],
-                         [Paragraph(_redline_markup(ops), S["airy"])],
-                         [Paragraph(legend, S["small"])]], colWidths=[174 * mm])
+        rows = [[Paragraph(f"<b>{title}</b>{(' | ' + _t(where)) if where else ''}", S["cell"])]]
+        if change_summary(ops):
+            rows.append([Paragraph(f"<b>{_t(change_summary(ops))}</b>", S["cell"])])
+        rows += [[Paragraph(_redline_markup(ops), S["airy"])], [Paragraph(legend, S["small"])]]
+        callout = Table(rows, colWidths=[174 * mm])
         callout.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")), ("BOX", (0, 0), (-1, -1), 0.6, RULE),
-                                     ("LINEBELOW", (0, 1), (-1, 1), 0.3, RULE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                     ("LINEBELOW", (0, -2), (-1, -2), 0.3, RULE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                      ("LEFTPADDING", (0, 0), (-1, -1), 12), ("RIGHTPADDING", (0, 0), (-1, -1), 12),
                                      ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         return [Spacer(1, 10), KeepTogether([callout]), Spacer(1, 6)]
@@ -579,36 +592,93 @@ def _propositions(v: Dict[str, Any]) -> List[Any]:
     return out
 
 
+DEAD_ON_POINT = ("OVERRULED", "SUPERSEDED_BY_STATUTE", "REVERSED")
+
+
+def _adverse(v: Dict[str, Any]) -> bool:
+    b = v.get("authority_audit")
+    return isinstance(b, dict) and b.get("treatment_status") in DEAD_ON_POINT
+
+
+def _section_head(text: str) -> Table:
+    """A block heading inside a card: small caps label with a hairline rule above (the same weight as VERIFICATION AUDIT)."""
+    t = Table([[Paragraph(f"<b>{text}</b>", S["label"])]], colWidths=[174 * mm])
+    t.setStyle(TableStyle([("LINEABOVE", (0, 0), (-1, 0), 0.4, RULE), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 6),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    return t
+
+
+def _status_badge(status: str, label: str) -> Table:
+    """The good-law label as a padded badge: solid red for a holding that is dead on the user's point, outlined otherwise."""
+    dead = status in DEAD_ON_POINT
+    colour = colors.HexColor("#DC2626") if dead else colors.HexColor(_TREATMENT_COLOURS.get(status, "#57534E"))
+    text = f'<font color="{"#FFFFFF" if dead else colour.hexval()}"><b>{_t(label.upper() if dead else label)}</b></font>'
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    width = stringWidth(label.upper() if dead else label, "Helvetica-Bold", 8) + 14   # the badge hugs its label
+    t = Table([[Paragraph(text, _style("badge", fontSize=8, leading=10))]], colWidths=[width], hAlign="LEFT")
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colour if dead else colors.white), ("BOX", (0, 0), (-1, -1), 0.6, colour),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("TOPPADDING", (0, 0), (-1, -1), 3),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+    return t
+
+
+def _alternative_box(alt: Dict[str, Any], dead: bool) -> Table:
+    """The nested alternative: indented, boxed, with a coloured rule on its left (red: current law; green: a better authority)."""
+    rule = colors.HexColor("#DC2626") if dead else colors.HexColor("#15803D")
+    t = Table([[Paragraph(f"<b>{'CURRENT LAW ON THIS POINT' if dead else 'BETTER ALTERNATIVE'}</b>", S["label"])],
+               [Paragraph(f"{_t(alt['case_name'])}{', ' + _t(alt['citation']) if alt.get('citation') else ''} | {_t(alt.get('bench_metric'))}"
+                          f"{_link(alt.get('url'))}", S["cell"])],
+               [Paragraph(_t(alt.get("reason_to_substitute")), S["small"])]], colWidths=[166 * mm], hAlign="RIGHT")
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, RULE), ("LINEBEFORE", (0, 0), (0, -1), 3, rule), ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9), ("TOPPADDING", (0, 0), (-1, -1), 3),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+    return t
+
+
+def _override_table(o: Dict[str, Any], alt: Optional[Dict[str, Any]]) -> Table:
+    """A statutory supersession as a two-column record instead of one long paragraph."""
+    rows = [("Amending Act", f"{o.get('act') or ''}{' (' + o['act_number'] + ')' if o.get('act_number') else ''}"),
+            ("In force", o.get("commencement_text") or o.get("commencement") or ""), ("Provisions", o.get("sections") or ""),
+            ("What changed", o.get("what_changed") or ""), ("Applies to", o.get("applies_to") or "")]
+    data = [[Paragraph(f"<b>{k}</b>", S["small"]), Paragraph(_t(v), S["cell"])] for k, v in rows if v]
+    if isinstance(alt, dict) and alt.get("case_name"):
+        data.append([Paragraph("<b>Current law</b>", S["small"]),
+                     Paragraph(f"{_t(alt['case_name'])}{', ' + _t(alt['citation']) if alt.get('citation') else ''}{_link(alt.get('url'))}", S["cell"])])
+    t = Table(data, colWidths=[30 * mm, 144 * mm])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -2), 0.3, RULE), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+    return t
+
+
 def _authority_audit(v: Dict[str, Any]) -> List[Any]:
     """GOOD LAW STATUS: the later treatment of the proposition the draft relies on, with the alternative nested inside the block."""
     b = v.get("authority_audit")
     if not isinstance(b, dict) or not b.get("treatment_status"):
         if v.get("authority_audit_status") in ("unavailable", "pending"):   # never silent: an unchecked card must not read as clean law
-            return [Spacer(1, 5), Paragraph("<b>GOOD LAW STATUS</b>", S["cell"]), Paragraph(_t(LATER_TREATMENT_NOT_CHECKED), S["narr"])]
+            return [Spacer(1, 5), _section_head("GOOD LAW STATUS"), Paragraph(_t(LATER_TREATMENT_NOT_CHECKED), S["narr"])]
         return []
-    colour = _TREATMENT_COLOURS.get(b["treatment_status"], "#57534E")
-    label = _t(b.get("treatment_label") or b["treatment_status"])
-    badge = (f'<font color="#FFFFFF" backColor="#DC2626"><b>&nbsp;{label.upper()}&nbsp;</b></font>' if b["treatment_status"] == "SUPERSEDED_BY_STATUTE"
-             else f'<font color="{colour}"><b>{label}</b></font>')   # superseded by statute: a hard red badge
-    rows: List[Any] = [Spacer(1, 5), Paragraph("<b>GOOD LAW STATUS</b>", S["cell"]), Paragraph(badge, S["cell"]),
-                       Paragraph(_t(b.get("status_analysis")), S["narr"])]
+    status = b["treatment_status"]
+    rows: List[Any] = [Spacer(1, 5), _section_head("GOOD LAW STATUS"), _status_badge(status, b.get("treatment_label") or status), Spacer(1, 4)]
+    o = b.get("statutory_override")
+    alt = b.get("better_alternative")
+    if isinstance(o, dict) and o.get("act"):
+        rows.append(_override_table(o, alt))
+    else:
+        rows.append(Paragraph(_t(b.get("status_analysis")), S["narr"]))
     if b.get("statutory_note"):
         rows.append(Paragraph(f"<b>Statutory note:</b> {_t(b['statutory_note'])}", S["small"]))
     cj = b.get("citing_judgment")
-    if isinstance(cj, dict) and b["treatment_status"] != "NO_ADVERSE_TREATMENT_FOUND":
+    if isinstance(cj, dict) and status != "NO_ADVERSE_TREATMENT_FOUND":
         rows.append(Paragraph(f"{'Recorded in' if cj.get('recorded_only') else 'Later judgment'}: {_t(cj.get('case_name'))}{', ' + _t(cj['citation']) if cj.get('citation') else ''} "
                               f"({_t(cj.get('bench_metric'))}){_link(cj.get('url'), 'open')}", S["small"]))
     if b.get("safe_to_cite_for"):
         rows.append(Paragraph(f"<b>Safe to cite for:</b> {_t(b['safe_to_cite_for'])}", S["cell"]))
     if b.get("do_not_cite_for"):
         rows.append(Paragraph(f"<b>Do not cite for:</b> {_t(b['do_not_cite_for'])}", S["cell"]))
-    alt = b.get("better_alternative")
-    if isinstance(alt, dict) and alt.get("case_name"):
-        dead = b["treatment_status"] in ("OVERRULED", "SUPERSEDED_BY_STATUTE", "REVERSED")
-        rows += [Spacer(1, 3), Paragraph(f"<b>{'Current law on this point' if dead else 'Better alternative'}</b>", S["indent_cell"]),
-                 Paragraph(f"{_t(alt['case_name'])}{', ' + _t(alt['citation']) if alt.get('citation') else ''} | {_t(alt.get('bench_metric'))}"
-                           f"{_link(alt.get('url'))}", S["indent_cell"]),
-                 Paragraph(_t(alt.get("reason_to_substitute")), S["indent_small"])]
+    if isinstance(alt, dict) and alt.get("case_name") and not (isinstance(o, dict) and o.get("act")):
+        rows += [Spacer(1, 4), _alternative_box(alt, status in DEAD_ON_POINT)]
+    if b.get("coverage"):
+        rows += [Spacer(1, 3), Paragraph(_t(b["coverage"]), S["small"])]
     return [KeepTogether(rows)]
 
 
@@ -623,6 +693,11 @@ def _fortifier(result: Optional[Dict[str, Any]]) -> List[Any]:
     out += [Paragraph(f"<b>Missing ground:</b> {_t(b.get('identified_missing_gap'))}", S["narr"])]
     if b.get("legal_basis"):
         out.append(Paragraph(f"<b>Basis:</b> {_t(b['legal_basis'])}", S["cell"]))
+    if b.get("forum") or b.get("statutory_prerequisite"):
+        out.append(Paragraph(f"<b>Forum:</b> {_t(b.get('forum') or 'not stated')}"
+                             + (f" &nbsp;|&nbsp; <b>Prerequisite:</b> {_t(b['statutory_prerequisite'])}" if b.get("statutory_prerequisite") else ""), S["cell"]))
+    if b.get("legal_basis_note"):
+        out.append(Paragraph(f'<font color="#92400E">{_t(b["legal_basis_note"])}</font>', S["small"]))
     if b.get("factual_anchor"):
         out.append(Paragraph(f"<b>From your draft:</b> &ldquo;{_t(b['factual_anchor'])}&rdquo;", S["cell"]))
     out += [Paragraph(f"<b>Authority:</b> {_t(b.get('recommended_authority_name'))}"
@@ -750,11 +825,25 @@ LEGEND_VERDICTS = [
 LEGEND_BADGES = [
     ("Citation Verified", "The citation exists in court records with matching parties and reporter details."),
     ("Citation Corrected", "The brief's citation had a clerical or reporter typo; it resolves to a court record, and the correction is logged."),
-    ("Unindexed / Unknown Citation", "No record of the citation was found; it may be a mistake or a hallucination."),
+    ("Fabricated Precedent", "No record of the citation was found; it may be a mistake or a hallucination."),
     ("Legal Principle Matches", "The court's reasoning supports the legal point counsel asserted."),
+    ("Principle Matches \u00b7 Pinpoint Not Confirmed", "The judgment carries the terms of the proposition together, but the paragraph stating the "
+                                                       "rule was not located. Confirm the pinpoint before relying on it."),
     ("Principle Not Found in Judgment", "The judgment is genuine, but the specific rule claimed was not laid down in the text checked."),
     ("Contrary Ruling by Court", "The court held the opposite of what counsel asserted."),
     ("Not Assessed", "The judgment text was not read, so the point was not compared."),
+]
+LEGEND_TREATMENT = [
+    ("No adverse treatment found", "No later judgment read, and no amendment in the Static Legislative Registry, struck down the proposition. It "
+                                   "states how many later judgments were checked and when; it is a sample, not proof that none exists."),
+    ("Distinguished / confined to facts", "A later court distinguished the case or confined it to its facts. The proposition stands; check your facts."),
+    ("Disagreed with (not binding)", "A different High Court disagreed. That view is persuasive only."),
+    ("Partially overruled", "A larger bench disapproved the case on a different point; the proposition relied on is not affected."),
+    ("Doubted / referred to a larger bench", "A coordinate bench doubted the case or referred the question; the point is unsettled."),
+    ("Superseded by statute", "An amending Act took away the basis of the holding for this proposition (Static Legislative Registry: Arbitration "
+                              "Amendment 2015, Specific Relief Amendment 2018). Cite the post-amendment governing law."),
+    ("Overruled on your point", "A court competent to do so overruled the case on the proposition relied on. Cite the overruling judgment."),
+    ("Reversed in appeal", "The judgment was set aside in appeal or review of the same dispute. It cannot be cited."),
 ]
 LEGEND_ACCURACY = [
     ("Verbatim", "Quoted words match the official reported judgment text (word-level similarity of 95% or more)."),
@@ -772,8 +861,16 @@ LEGEND_PILLS = {  # border, fill, text
     "Misquoted Judgment": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
     "Citation Verified": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
     "Citation Corrected": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
-    "Unindexed / Unknown Citation": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
     "Legal Principle Matches": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
+    "Principle Matches \u00b7 Pinpoint Not Confirmed": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
+    "No adverse treatment found": (_H("#10b981"), _H("#ecfdf5"), _H("#065f46")),
+    "Distinguished / confined to facts": (_H("#94a3b8"), _H("#f1f5f9"), _H("#475569")),
+    "Disagreed with (not binding)": (_H("#94a3b8"), _H("#f1f5f9"), _H("#475569")),
+    "Partially overruled": (_H("#d97706"), _H("#fffbeb"), _H("#92400e")),
+    "Doubted / referred to a larger bench": (_H("#d97706"), _H("#fffbeb"), _H("#92400e")),
+    "Superseded by statute": (_H("#dc2626"), _H("#dc2626"), _H("#ffffff")),
+    "Overruled on your point": (_H("#dc2626"), _H("#dc2626"), _H("#ffffff")),
+    "Reversed in appeal": (_H("#dc2626"), _H("#dc2626"), _H("#ffffff")),
     "Principle Not Found in Judgment": (_H("#d97706"), _H("#fffbeb"), _H("#d97706")),
     "Contrary Ruling by Court": (_H("#f43f5e"), _H("#fff1f2"), _H("#9f1239")),
     "Not Assessed": (_H("#94a3b8"), _H("#f1f5f9"), _H("#475569")),
@@ -818,11 +915,14 @@ def _hygiene_notes(findings: Optional[List[Dict[str, Any]]]) -> List[Any]:
         return []
     out: List[Any] = [Spacer(1, 8), Paragraph("Hygiene notes", S["h2"]),
                       Paragraph("Suggestions about the brief itself. Your brief is never changed by CiteSafe.", S["small"]), Spacer(1, 3)]
-    for f in rows:
-        where = f" | {_t(f['location'])}" if f.get("location") else ""
-        out.append(KeepTogether([Paragraph(f"<b>{_t(_KIND_LABEL.get(f.get('kind'), 'Note'))}</b>{where}", S["cell"]),
-                                 Paragraph(_t(f["text"]), S["narr"]), Paragraph(_t(f.get("suggestion")), S["small"]), Spacer(1, 3)]))
-    return out
+    data = [[Paragraph(h, S["legendb"]) for h in ("Type", "Where", "Text", "Suggestion")]]
+    data += [[Paragraph(_t(_KIND_LABEL.get(f.get("kind"), "Note")), S["cell"]), Paragraph(_t(f.get("location") or ""), S["small"]),
+              Paragraph(_t(f["text"]), S["cell"]), Paragraph(_t(f.get("suggestion")), S["small"])] for f in rows]
+    t = Table(data, colWidths=[32 * mm, 26 * mm, 62 * mm, 54 * mm], repeatRows=1)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, _LEGEND_BORDER), ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F8FAFC")),
+                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6)]))
+    return out + [t]
 
 
 def _legend() -> KeepTogether:
@@ -830,7 +930,8 @@ def _legend() -> KeepTogether:
     return KeepTogether([Paragraph("Auditing Taxonomy &amp; Legend", S["h2"]),
                          Paragraph("Part 1: Primary Verdicts", S["h3"]), _legend_table("Status", LEGEND_VERDICTS), Spacer(1, 12),
                          Paragraph("Part 2: Quotation Accuracy Scale", S["h3"]), _legend_table("Marker", LEGEND_ACCURACY), Spacer(1, 12),
-                         Paragraph("Part 3: The Two Badges on Each Card", S["h3"]), _legend_table("Badge", LEGEND_BADGES)])
+                         Paragraph("Part 3: The Two Badges on Each Card", S["h3"]), _legend_table("Badge", LEGEND_BADGES), Spacer(1, 12),
+                         Paragraph("Part 4: Good Law Status", S["h3"]), _legend_table("Status", LEGEND_TREATMENT)])
 
 
 def build_pdf(run: Dict[str, Any]) -> bytes:

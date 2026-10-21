@@ -29,12 +29,27 @@ const join = (ops: DiffOp[], drop: DiffOp["op"]) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** "2 changes: 'narrow or' omitted; 'a' added" (same wording as the PDF: src/diff_engine.py change_summary). */
+export function changeSummary(ops: DiffOp[], limit = 4): string {
+  const changes = ops.filter((o) => (o.op === "del" || o.op === "ins") && o.text.trim()).map((o) => [o.op, o.text.replace(/\s+/g, " ").trim()] as const);
+  if (changes.length === 0) return "";
+  const parts = changes.slice(0, limit).map(([op, t]) => `'${t}' ${op === "del" ? "omitted" : "added"}`);
+  const more = changes.length > limit ? `; and ${changes.length - limit} more` : "";
+  return `${changes.length} change${changes.length === 1 ? "" : "s"}: ${parts.join("; ")}${more}`;
+}
+
+/** Words that differ between the quote and the judgment. */
+const changedWords = (ops: DiffOp[]) =>
+  ops.filter((o) => o.op !== "equal").reduce((n, o) => n + o.text.split(/\s+/).filter(Boolean).length, 0);
+
 /**
- * Altered / Distorted quote, progressively disclosed: a plain side-by-side reading first (what counsel quoted, what the court held, why
- * they differ), and the word-by-word redline only on request. The redline is rendered from structured ops as React text, never as HTML.
+ * Altered / Distorted quote: what counsel quoted, what the court held, and a one-line change summary; the word-by-word redline is open at once
+ * when only a few words changed (a busy reader sees it without a click) and on request otherwise. Rendered from structured ops as React text,
+ * never as HTML.
  */
 function RedlineDisclosure({ v, ops, where }: { v: QuoteGrounding; ops: DiffOp[]; where: string }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(changedWords(ops) <= 8);
+  const summary = changeSummary(ops);
   const closest = v.quote_ratio != null && v.quote_ratio < 0.4;
   const quoted = join(ops, "del"); // words as counsel wrote them: shared + added
   const held = v.judgment_holding_snippet || join(ops, "ins"); // the court's words: shared + omitted
@@ -49,6 +64,11 @@ function RedlineDisclosure({ v, ops, where }: { v: QuoteGrounding; ops: DiffOp[]
       <p className="mt-2 leading-relaxed">
         <span className="font-semibold">Court Actually Held{where ? ` (${where})` : ""}:</span> &ldquo;{held}&rdquo;
       </p>
+      {summary && !closest && (
+        <p className="mt-2 text-sm font-semibold text-slate-900" data-testid="redline-summary">
+          {summary}
+        </p>
+      )}
       <p className="mt-2 text-xs text-stone-600">
         {closest
           ? "No passage in the judgment closely matches these words; this is the nearest one. Check the quotation before relying on it."
@@ -70,8 +90,8 @@ function RedlineDisclosure({ v, ops, where }: { v: QuoteGrounding; ops: DiffOp[]
               <span
                 key={i}
                 className={cn(
-                  o.op === "del" && "diff-del rounded bg-red-100 px-1 text-red-700 line-through",
-                  o.op === "ins" && "diff-ins rounded bg-emerald-100 px-1 font-medium text-emerald-800 underline",
+                  o.op === "del" && "diff-del rounded bg-red-50 px-1 text-red-800 line-through decoration-red-600 decoration-2",
+                  o.op === "ins" && "diff-ins rounded bg-emerald-50 px-1 font-semibold text-emerald-900",
                 )}
               >
                 {o.text}{" "}
@@ -79,8 +99,9 @@ function RedlineDisclosure({ v, ops, where }: { v: QuoteGrounding; ops: DiffOp[]
             ))}
           </p>
           <p className="mt-2 text-[11px] text-stone-500">
-            <span className="diff-del rounded bg-red-100 px-1 text-red-700 line-through">Red strikethrough</span> = omitted from the judgment ·{" "}
-            <span className="diff-ins rounded bg-emerald-100 px-1 font-medium text-emerald-800 underline">Green underline</span> = added by counsel
+            <span className="diff-del rounded bg-red-50 px-1 text-red-800 line-through decoration-red-600 decoration-2">Red strikethrough</span> = in
+            the judgment, missing from your quote ·{" "}
+            <span className="diff-ins rounded bg-emerald-50 px-1 font-semibold text-emerald-900">Green</span> = in your quote, not in the judgment
           </p>
         </div>
       )}

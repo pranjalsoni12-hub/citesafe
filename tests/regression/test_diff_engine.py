@@ -189,7 +189,7 @@ def test_the_pdf_shows_the_redline_the_side_by_side_and_the_verbatim_pill():
     ops = [{"op": "equal", "text": "The procedure must be"}, {"op": "del", "text": "fair, just"}, {"op": "ins", "text": "plainly <b>fair</b>"}]
     red = _pdf_text([_card(evidence={"quotation_accuracy": "altered"}, diff_ops=ops, source_anchor={"para": 3, "line": 1})])
     assert "Quote compared with the judgment | Para 3, Line 1" in red and "plainly <b>fair</b>" in red     # markup in the data is text, not layout
-    assert "Red strikethrough = omitted from the judgment" in red and "Green underline = added by counsel" in red
+    assert "Red strikethrough = in the judgment, missing from your quote" in red and "Green = in your quote, not in the judgment" in red
     side = _pdf_text([_card(evidence={"quotation_accuracy": "paraphrased"}, judgment_holding_snippet="The Court said the procedure must be fair.",
                             source_anchor={"para": 3, "line": 2})])
     assert "COUNSEL'S SUMMARY" in side and "COURT HOLDING AT PARA 3, LINE 2" in side and "The Court said the procedure must be fair." in side

@@ -51,6 +51,7 @@ class StatutoryIssue(BaseModel):
 
 class StatutoryOverride(BaseModel):
     key: str
+    label: str                   # short name for the coverage line ('Arbitration Amendment 2015')
     act: str
     act_number: str
     commencement: str            # ISO
@@ -80,7 +81,7 @@ _S11 = [r"section\s*11\b", r"\bs\.\s*11\b", r"\b11\s*\(\s*6\s*\)", r"chief\s+jus
 _DECIDES = r"\b(?:may|can|could|must|shall|should|is\s+bound\s+to|is\s+entitled\s+to|has\s+to)\s+(?:also\s+)?(?:decide|examine|go\s+into|determine|adjudicate|consider)"
 
 ARBITRATION_2015 = StatutoryOverride(
-    key="arbitration-2015",
+    key="arbitration-2015", label="Arbitration Amendment 2015",
     act="Arbitration and Conciliation (Amendment) Act, 2015", act_number="Act 3 of 2016", commencement="2015-10-23", commencement_text="23 October 2015",
     sections="Explanations 1 and 2 to Section 34(2)(b), Section 34(2A) and Section 11(6A) of the Arbitration and Conciliation Act, 1996",
     override_notice=("The 2015 Amendment confined 'public policy of India' under Section 34 to fraud or corruption, the fundamental policy of Indian law "
@@ -151,7 +152,7 @@ ARBITRATION_2015 = StatutoryOverride(
     recognised_in=SSANGYONG, governing=SSANGYONG)
 
 SPECIFIC_RELIEF_2018 = StatutoryOverride(
-    key="specific-relief-2018",
+    key="specific-relief-2018", label="Specific Relief Amendment 2018",
     act="Specific Relief (Amendment) Act, 2018", act_number="Act 18 of 2018", commencement="2018-10-01", commencement_text="1 October 2018",
     sections="Sections 10 and 20 of the Specific Relief Act, 1963 (substituted)",
     override_notice=("The 2018 Amendment substituted Section 10 of the Specific Relief Act, 1963: specific performance of a contract shall be "
@@ -180,6 +181,11 @@ SPECIFIC_RELIEF_2018 = StatutoryOverride(
 REGISTRY: List[StatutoryOverride] = [ARBITRATION_2015, SPECIFIC_RELIEF_2018]
 
 _RANK = {"bypass": 0, "note": 1, "trigger": 2}
+
+
+def coverage_labels() -> List[str]:
+    """What the registry covers, for the coverage line on every Good Law Status block."""
+    return [e.label for e in REGISTRY if e.active]
 
 
 def _norm(s: str) -> str:

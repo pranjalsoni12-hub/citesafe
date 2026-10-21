@@ -345,6 +345,31 @@ def _statutory_note(hit: Dict[str, Any], unconfirmed: bool = False) -> str:
             "standard; confirm it states the amended law.")
 
 
+REGISTRY_SOURCE = "Source: Static Legislative Registry (curated; every entry confirmed on IndianKanoon)"
+
+
+def coverage(n: int, checked_on: str) -> str:
+    """What a Good Law Status block rests on: the registry's amendments and the sample of later judgments read."""
+    from src.statutory_registry import coverage_labels
+    return (f"Checked: Static Legislative Registry ({', '.join(coverage_labels())}) · {n} later judgment{'s' if n != 1 else ''} on IndianKanoon"
+            f" · {checked_on}")
+
+
+_QUOTED_SPAN = re.compile(r"\"[^\"]*\"|“[^”]*”")
+_PLEADING_LEAD = re.compile(r"^\s*(?:\(?[A-Za-z0-9]{1,3}[.)]\s+)?(?:BECAUSE|THAT)\s+", re.I)
+_SENTENCE_END = re.compile(r"(?<!\bPvt\.)(?<!\bLtd\.)(?<!\bCo\.)(?<!\bNo\.)(?<!\bSec\.)(?<!\bArt\.)(?<!\bvs\.)(?<=[a-z0-9)]{2}\.)\s+(?=[A-Z])")
+
+
+def short_proposition(text: str, limit: int = 240) -> str:
+    """The proposition alone, for 'Safe to cite for' / 'Do not cite for': no 'BECAUSE' / 'THAT', no quotation, no citation sentence, at most
+    `limit` characters (QA 2026-10-21: the whole brief paragraph, quote and citation included, was repeated there)."""
+    t = _PLEADING_LEAD.sub("", _QUOTED_SPAN.sub("", text or "")).strip()
+    t = _SENTENCE_END.split(t)[0].strip().rstrip(".;:, ")
+    if len(t) > limit:
+        t = t[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "…"
+    return t
+
+
 def _superseded_block(v: Dict[str, Any], hit: Dict[str, Any], checked_on: str) -> Dict[str, Any]:
     e, issue = hit["entry"], hit.get("issue")
     gov = (issue.governing if issue is not None and issue.governing else None) or e.governing
@@ -356,16 +381,18 @@ def _superseded_block(v: Dict[str, Any], hit: Dict[str, Any], checked_on: str) -
         "treatment_status": SUPERSEDED,
         "treatment_label": PLAIN[SUPERSEDED],
         "status_analysis": analysis,
-        "safe_to_cite_for": "; ".join(hit["surviving"]),
-        "do_not_cite_for": "; ".join(hit["triggered"]),
+        "safe_to_cite_for": "; ".join(short_proposition(c) for c in hit["surviving"] if short_proposition(c)),
+        "do_not_cite_for": "; ".join(short_proposition(c) for c in hit["triggered"] if short_proposition(c)),
         "better_alternative": {"case_name": gov.case_name, "citation": gov.citation, "url": gov.url, "bench_metric": gov.bench_metric,
                                "reason_to_substitute": f"Post-amendment governing law on {issue.name if issue is not None else 'this point'}. "
                                                        "Revise the proposition to the amended standard before citing."},
         "citing_judgment": None,
         "checked_count": 0,
         "checked_on": checked_on,
-        "statutory_override": {"act": e.act, "act_number": e.act_number, "commencement": e.commencement, "sections": e.sections,
+        "statutory_override": {"act": e.act, "act_number": e.act_number, "commencement": e.commencement, "commencement_text": e.commencement_text,
+                               "sections": e.sections, "what_changed": _override_of(hit), "applies_to": e.transition_note,
                                "recognised_in": e.recognised_in.model_dump(), "issue": issue.name if issue is not None else ""},
+        "coverage": f"{REGISTRY_SOURCE} · {checked_on}",
     }
 
 
@@ -708,9 +735,10 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
                              "date": citing.get("date") or "", "bench_metric": _bench_metric(citing.get("text", ""), citing["court"])} if citing else None),
         "checked_count": len(candidates),
         "checked_on": checked_on,
+        "coverage": coverage(len(candidates), checked_on),
     }
     if label == NO_ADVERSE:
-        block["safe_to_cite_for"] = claim
+        block["safe_to_cite_for"] = short_proposition(claim) or claim
     if label == REVERSED:
         block["do_not_cite_for"] = "any proposition"
     if citing and citing.get("reported"):

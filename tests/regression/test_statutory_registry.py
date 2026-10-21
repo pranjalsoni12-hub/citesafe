@@ -176,7 +176,7 @@ def test_pdf_prints_the_superseded_badge_the_act_and_the_post_amendment_law():
     from tests.regression.test_authority_auditor import _pdf_text, _run_with
     b, _, _ = run(SAW, BROAD_PUBLIC_POLICY, lambda *a: SUP())
     t = _pdf_text(_run_with({**card(SAW, BROAD_PUBLIC_POLICY), "serial_no": 1, "reason": "ok", "evidence": {}, "authority_audit": b}))
-    assert "SUPERSEDED BY STATUTE" in t and "Arbitration and Conciliation (Amendment) Act, 2015" in t and "Current law on this point" in t
+    assert "SUPERSEDED BY STATUTE" in t and "Arbitration and Conciliation (Amendment) Act, 2015" in t and "Current law" in t and "Amending Act" in t
     assert "Ssangyong Engineering" in t
 
 
@@ -186,3 +186,26 @@ def test_pdf_prints_the_statutory_note():
     b, _, _ = run(SAW, claim, lambda *a: SUP())
     t = _pdf_text(_run_with({**card(SAW, claim), "serial_no": 1, "reason": "ok", "evidence": {}, "authority_audit": b}))
     assert "Statutory note:" in t and "34(2A)" in t and "No adverse treatment found" in t
+
+
+# ---------- what the block tells the reader (QA 2026-10-21: coverage unstated; 'Do not cite for' repeated the whole brief paragraph) ----------
+
+PLEADED = ("BECAUSE the award is contrary to the substantive provisions of law and the terms of the contract, and is therefore patently illegal and "
+           "opposed to the public policy of India under Sec. 34. In Oil and Natural Gas Corporation Ltd. v. Saw Pipes Ltd., (2003) 5 SCC 705, the "
+           "Hon'ble Supreme Court held that \"the concept 'public policy' is considered to be vague, susceptible to a wider meaning\".")
+
+
+def test_a_registry_hit_states_its_source_and_carries_the_structured_change():
+    b, _, _ = run(SAW, PLEADED, lambda *a: SUP())
+    assert b["coverage"].startswith("Source: Static Legislative Registry (curated; every entry confirmed on IndianKanoon)")
+    o = b["statutory_override"]
+    assert o["commencement_text"] == "23 October 2015" and o["what_changed"].startswith("Explanations 1 and 2") and "23 October 2015" in o["applies_to"]
+    d = b["do_not_cite_for"]
+    assert not d.startswith("BECAUSE") and "Saw Pipes" not in d and "SCC" not in d and '"' not in d and len(d) <= 240
+    assert d.startswith("the award is contrary to the substantive provisions of law")
+
+
+def test_every_other_block_states_what_was_checked():
+    b, _, _ = run(SAW, LIQUIDATED, lambda *a: SUP())
+    assert b["coverage"] == ("Checked: Static Legislative Registry (Arbitration Amendment 2015, Specific Relief Amendment 2018) · "
+                             "0 later judgments on IndianKanoon · 2026-10-21")

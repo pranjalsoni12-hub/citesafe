@@ -96,6 +96,6 @@ def test_misquoted_card_is_linear_claim_then_ratio_then_redline_callout_with_leg
     ops = [{"op": "equal", "text": "tribunals possess"}, {"op": "del", "text": "limited"}, {"op": "ins", "text": "unfettered"}, {"op": "equal", "text": "power"}]
     v = {**verdict(1, "MISQUOTED_JUDGMENT", "distorted"), "diff_ops": ops, "quote_ratio": 0.6, "source_anchor": {"para": 12, "line": 3}}
     text = pdf_text(_run([v]))
-    claim, ratio, callout, legend = (text.index(x) for x in ("CLAIMED IN BRIEF", "COURT RATIO / HOLDING", "Quote compared with the judgment", "= omitted from the judgment"))
+    claim, ratio, callout, legend = (text.index(x) for x in ("CLAIMED IN BRIEF", "COURT RATIO / HOLDING", "Quote compared with the judgment", "= in the judgment, missing from your quote"))
     assert claim < ratio < callout < legend
     assert "COURT RATIO / HOLDING (PARA 12, LINE 3)" in text

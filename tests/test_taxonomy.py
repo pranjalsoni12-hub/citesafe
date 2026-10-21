@@ -33,7 +33,7 @@ def test_a_plain_citation_is_verified_and_a_fabricated_one_is_unindexed():
     c = derive(v("VERIFIED_GOOD_LAW"))["citation_verification"]
     assert (c["status"], c["badge_text"], c["badge_color"], c["typo_details"]["has_typo"]) == ("VERIFIED", "Citation Verified", "emerald", False)
     f = derive(v("FABRICATED_PRECEDENT"))["citation_verification"]
-    assert (f["status"], f["badge_text"], f["badge_color"]) == ("FABRICATED_OR_UNINDEXED", "Unindexed / Unknown Citation", "rose")
+    assert (f["status"], f["badge_text"], f["badge_color"]) == ("FABRICATED_OR_UNINDEXED", "Fabricated Precedent", "rose")
 
 
 def test_a_corrected_citation_logs_the_correction():

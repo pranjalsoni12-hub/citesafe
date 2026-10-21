@@ -339,3 +339,14 @@ def extract_passage(text: str, start: int, end: int, limit: int = MAX_SNIPPET_CH
 def _result(text: str, start: int, end: int, at: int, coverage: float) -> Dict[str, object]:
     """`at` is where the matched words begin: the anchor is read there (the sentence start may be the paragraph marker itself)."""
     return {"snippet": extract_passage(text, start, end), "start": at, "end": end, "coverage": coverage}
+
+
+def change_summary(ops: List[Dict[str, str]], limit: int = 4) -> str:
+    """One line a reader takes in at a glance: "2 changes: 'narrow or' omitted; 'a' added" (omitted = in the judgment, missing from the quote;
+    added = in the quote, not in the judgment). '' when nothing differs."""
+    changes = [(o.get("op"), " ".join((o.get("text") or "").split())) for o in ops or [] if o.get("op") in ("del", "ins") and (o.get("text") or "").strip()]
+    if not changes:
+        return ""
+    parts = [f"'{t}' {'omitted' if op == 'del' else 'added'}" for op, t in changes[:limit]]
+    more = f"; and {len(changes) - limit} more" if len(changes) > limit else ""
+    return f"{len(changes)} change{'s' if len(changes) != 1 else ''}: " + "; ".join(parts) + more

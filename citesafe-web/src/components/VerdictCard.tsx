@@ -1,7 +1,7 @@
 "use client";
 
 import { parseLocation, useOpenSource } from "@/components/SourcePanel";
-import { AuthorityAuditBlock } from "@/components/AuthorityAuditBlock";
+import { AuthorityAuditBlock, DEAD_ON_POINT, TreatmentBadge } from "@/components/AuthorityAuditBlock";
 import { CaseAssistBlock } from "@/components/RecommendationCard";
 import { useState } from "react";
 import { Check, ChevronDown, CircleHelp, ExternalLink, OctagonAlert, TriangleAlert } from "lucide-react";
@@ -650,11 +650,13 @@ export function VerdictCard({
   const squash = (t: string | null | undefined) => (t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
   const pending = isPending(v);
   const showMatched = !!v.title && v.verdict !== "FABRICATED_PRECEDENT" && squash(v.title) !== squash(caseName);
+  // the law changed on this point: say so first (red bar, red badge, Good Law Status right under the claim)
+  const adverse = !pending && !!v.authority_audit && DEAD_ON_POINT.includes(v.authority_audit.treatment_status);
   return (
     <article
       className={cn(
         "rounded-xl border border-stone-200 border-l-4 bg-white p-5 shadow-sm transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-md",
-        pending ? "border-l-amber-500" : verdictStyle(v.verdict).bar,
+        pending ? "border-l-amber-500" : adverse ? "border-l-red-600" : verdictStyle(v.verdict).bar,
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -666,6 +668,7 @@ export function VerdictCard({
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
+          {adverse && v.authority_audit && <TreatmentBadge status={v.authority_audit.treatment_status} label={v.authority_audit.treatment_label} />}
           {pending || !v.analysis ? <VerdictBadge verdict={v.verdict} pending={pending} /> : <DualBadges analysis={v.analysis} />}
           <QuotationBadge accuracy={v.evidence?.quotation_accuracy} />
         </div>
@@ -713,6 +716,7 @@ export function VerdictCard({
       {v.verdict === "VERIFIED_GOOD_LAW" && (
         <>
           <ClaimBlock v={v} />
+          {adverse && <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />}
           <AuditBlock v={v} showPassage={false} />
         </>
       )}
@@ -766,7 +770,7 @@ export function VerdictCard({
 
       {v.verdict === "UNVERIFIED_REFERENCE" && !pending && <AlsoFoundIn sources={v.sources ?? []} />}
 
-      <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />
+      {!(adverse && v.verdict === "VERIFIED_GOOD_LAW") && <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />}
 
       <Propositions items={v.propositions ?? []} />
 

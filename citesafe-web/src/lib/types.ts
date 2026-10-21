@@ -459,12 +459,29 @@ export interface CitationAuditBlock {
   /** Neutral line from the Static Legislative Registry (an amendment touches the topic, the proposition was not found to rest on the old standard). */
   statutory_note?: string;
   /** Present only on a registry SUPERSEDED_BY_STATUTE block: the amending Act that took the holding away. */
-  statutory_override?: { act: string; act_number: string; commencement: string; sections: string; issue: string; recognised_in: Omit<AlternativeCase, "reason_to_substitute"> };
+  statutory_override?: {
+    act: string;
+    act_number: string;
+    commencement: string;
+    commencement_text?: string;
+    sections: string;
+    what_changed?: string;
+    applies_to?: string;
+    issue: string;
+    recognised_in: Omit<AlternativeCase, "reason_to_substitute">;
+  };
+  /** What this status rests on: the registry's amendments and the sample of later judgments read (or the registry, for a hit). */
+  coverage?: string;
 }
 
 export interface PremiumFortifierBlock {
   identified_missing_gap: string;
   legal_basis?: string;
+  /** Set when a section number the model named was not found in the authority's judgment or the draft (it was dropped). */
+  legal_basis_note?: string;
+  /** The forum read from the draft's heading, and the statutory prerequisite the ground answers. */
+  forum?: string;
+  statutory_prerequisite?: string;
   proposition?: string;
   factual_anchor?: string;
   recommended_authority_name: string;

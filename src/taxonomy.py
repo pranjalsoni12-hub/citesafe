@@ -46,7 +46,7 @@ def _citation(v: Dict[str, Any]) -> Dict[str, Any]:
     kind = d.get("kind")
     details = {"has_typo": False, "original_citation": _s(v.get("original_citation")) or cited, "corrected_citation": cited, "note": ""}
     if v.get("verdict") == "FABRICATED_PRECEDENT":
-        return {"status": "FABRICATED_OR_UNINDEXED", "badge_text": "Unindexed / Unknown Citation", "badge_color": "rose",
+        return {"status": "FABRICATED_OR_UNINDEXED", "badge_text": "Fabricated Precedent", "badge_color": "rose",
                 "tooltip_explanation": "This citation could not be located in judicial repositories, so it may be a mistake or a hallucination. Check it against the official report.",
                 "typo_details": {**details, "original_citation": cited, "corrected_citation": None}}
     original = corrected = None

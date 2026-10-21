@@ -18,6 +18,12 @@ export function FortifierBlock({ result }: { result?: FortifierResult | null }) 
         <>
           <p className="mt-2 text-base font-semibold text-ink">{b.identified_missing_gap}</p>
           {b.legal_basis && <p className="text-xs text-stone-600">{b.legal_basis}</p>}
+          {(b.forum || b.statutory_prerequisite) && (
+            <p className="text-xs text-stone-600">
+              {[b.forum, b.statutory_prerequisite && `Prerequisite: ${b.statutory_prerequisite}`].filter(Boolean).join(" · ")}
+            </p>
+          )}
+          {b.legal_basis_note && <p className="mt-1 text-xs font-medium text-amber-800">{b.legal_basis_note}</p>}
           {b.factual_anchor && (
             <p className="mt-2 text-stone-700">
               <span className="font-medium">From your draft:</span> “{b.factual_anchor}”

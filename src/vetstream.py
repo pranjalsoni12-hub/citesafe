@@ -103,7 +103,7 @@ def fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
         text, verdicts, ground_fn=premium_fortifier.make_ground_fn(deps.client), draft_fn=premium_fortifier.make_draft_fn(deps.client),
         support_fn=lambda prop, name, exclude, terms: find_supporting(prop, name, exclude, doc_fn=doc_fn, search_fn=search_fn,
                                                                      terms_fn=(lambda c: terms) if terms else None),
-        audit_fn=audit_fn)
+        audit_fn=audit_fn, doc_fn=doc_fn)
 
 
 def clean_claim(claim: str, case_name: str) -> str:

@@ -20,7 +20,7 @@ AUTH = {"target": {"case_name": "Alpha Infra Ltd. v. Beta Corp", "reporter": "(2
 
 def run(text=PETITION, ground=GROUND, draft=None, support=None, audit=None):
     return pf.fortify(text, [{"case_name": "X v. Y", "claim": "z", "verdict": "VERIFIED_GOOD_LAW", "url": "https://indiankanoon.org/doc/1/"}],
-                      ground_fn=lambda d, p: dict(ground), draft_fn=draft, support_fn=support or (lambda *a: [AUTH]), audit_fn=audit)
+                      ground_fn=lambda d, p, *f: dict(ground), draft_fn=draft, support_fn=support or (lambda *a: [AUTH]), audit_fn=audit)
 
 
 @pytest.mark.parametrize("text,fmt", [(PETITION, "pleading"), (SUBMISSIONS, "submissions"), ("SPECIAL LEAVE PETITION (CIVIL)\nThe humble petition", "pleading"),
@@ -107,3 +107,72 @@ def test_the_fortifier_is_admin_only_unless_switched_on(monkeypatch):
     assert pf.fortify_enabled(U()) is False
     monkeypatch.setenv("CITESAFE_FORTIFY_ALL", "1")
     assert pf.fortify_enabled(U()) is True
+
+
+# ---------- generalisation and gates (QA 2026-10-21: 'Breach of Contract' proposed for a suit for breach; section numbers from model memory) ----------
+
+IBC = ("BEFORE THE NATIONAL COMPANY LAW TRIBUNAL, NEW DELHI BENCH\nWRITTEN SUBMISSIONS ON BEHALF OF THE FINANCIAL CREDITOR IN THE APPLICATION "
+       "UNDER SECTION 7 OF THE INSOLVENCY AND BANKRUPTCY CODE, 2016\n\n1. The Corporate Debtor defaulted on the instalment due on 30 June 2021.\n\n"
+       "2. The Corporate Debtor acknowledged the debt in its audited balance sheet for the financial year 2022-23, signed by its directors on 28 August 2023.\n\n"
+       "3. The Application was filed on 12 February 2025.\n")
+PLAINT = ("IN THE HIGH COURT OF DELHI (ORIGINAL SIDE)\nCS (COMM) NO. 1 OF 2026\nPLAINT UNDER SECTION 10 OF THE SPECIFIC RELIEF ACT, 1963 READ WITH THE "
+          "COMMERCIAL COURTS ACT, 2015\nMOST RESPECTFULLY SHOWETH:\n\n1. THAT the Defendant agreed to sell the premises to the Plaintiff for Rs. 18 crores.\n\n"
+          "2. THAT the Plaintiff tendered the balance consideration by demand draft on 3 June 2016, which the Defendant refused.\n\nPRAYER\n"
+          "It is prayed that a decree of specific performance be passed.\n")
+LIMITATION = {"missing_ground": "Limitation saved by acknowledgement of debt", "legal_basis": "Section 18, Limitation Act, 1963",
+              "proposition": "An acknowledgement of debt in a balance sheet signed before the period expires gives a fresh period of limitation.",
+              "factual_anchor": "acknowledged the debt in its audited balance sheet for the financial year 2022-23",
+              "insertion_after": "The Application was filed on 12 February 2025.", "search_terms": ["acknowledgement", "balance sheet"]}
+LIM_EXCERPT = "an entry made in the balance sheet of a corporate debtor would amount to an acknowledgement of liability under Section 18 of the Limitation Act"
+LIM_AUTH = {"target": {"case_name": "Asset Reconstruction Co. v. Bishal Jaiswal", "reporter": "(2021) 6 SCC 366", "court": "Supreme Court of India",
+                       "url": "https://indiankanoon.org/doc/88/"}, "excerpt": LIM_EXCERPT}
+
+
+@pytest.mark.parametrize("text,forum", [(IBC, "NCLT (Insolvency and Bankruptcy Code, 2016)"), (PETITION, "Writ court (Article 226)"),
+                                        (PLAINT, "Commercial Court (Commercial Courts Act, 2015)"),
+                                        ("PETITION UNDER SECTION 34 OF THE ARBITRATION AND CONCILIATION ACT, 1996", "Section 34 court (Arbitration and Conciliation Act, 1996)"),
+                                        ("Some note", "")])
+def test_the_forum_is_read_from_the_document(text, forum):
+    assert pf.detect_forum(text) == forum
+
+
+def test_the_model_is_told_the_forum_and_walks_forum_prerequisite_gap_hook():
+    seen = []
+    pf.fortify(IBC, [], ground_fn=lambda d, p, f="": seen.append(f) or dict(LIMITATION), draft_fn=None, support_fn=lambda *a: [LIM_AUTH])
+    assert seen == ["NCLT (Insolvency and Bankruptcy Code, 2016)"]
+    for k in ("FORUM", "statutory_prerequisite", "factual_anchor"):
+        assert k in pf._GROUND_PROMPT
+
+
+def test_an_ibc_ground_backed_by_its_authority_keeps_its_section_and_uses_numbered_submissions():
+    r = pf.fortify(IBC, [], ground_fn=lambda *a: dict(LIMITATION), draft_fn=None, support_fn=lambda *a: [LIM_AUTH])
+    b = r["block"]
+    assert r["status"] == "found" and b["legal_basis"] == "Section 18, Limitation Act, 1963" and not b.get("legal_basis_note")
+    assert b["drafting_format"] == "submissions" and b["forum"] == "NCLT (Insolvency and Bankruptcy Code, 2016)"
+
+
+def test_a_section_number_nobody_states_is_dropped_and_flagged():
+    unsure = {**LIMITATION, "legal_basis": "Section 19, Limitation Act, 1963"}
+    b = pf.fortify(IBC, [], ground_fn=lambda *a: dict(unsure), draft_fn=None, support_fn=lambda *a: [LIM_AUTH])["block"]
+    assert b["legal_basis"] == "Limitation Act, 1963" and "Section 19" in b["legal_basis_note"]
+
+
+def test_a_section_stated_in_the_full_judgment_is_kept():
+    unsure = {**LIMITATION, "legal_basis": "Section 19, Limitation Act, 1963"}
+    b = pf.fortify(IBC, [], ground_fn=lambda *a: dict(unsure), draft_fn=None, support_fn=lambda *a: [LIM_AUTH],
+                   doc_fn=lambda u: "... payment made before the expiry under Section 19 of the Limitation Act gives a fresh period ...")["block"]
+    assert b["legal_basis"] == "Section 19, Limitation Act, 1963" and not b.get("legal_basis_note")
+
+
+@pytest.mark.parametrize("title", ["Breach of Contract", "Specific performance of the agreement"])
+def test_a_ground_that_is_the_cause_of_action_or_the_relief_is_never_suggested(title):
+    g = {**GROUND, "missing_ground": title, "factual_anchor": "tendered the balance consideration by demand draft on 3 June 2016",
+         "insertion_after": "PRAYER"}
+    r = pf.fortify(PLAINT, [], ground_fn=lambda *a: dict(g), draft_fn=None, support_fn=lambda *a: [AUTH])
+    assert r["status"] == "none" and "already" in r["note"]
+
+
+def test_a_ground_already_pleaded_is_never_suggested():
+    g = {**GROUND, "missing_ground": "The Respondent acted arbitrarily"}
+    r = run(ground=g)
+    assert r["status"] == "none" and "already" in r["note"]

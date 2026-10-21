@@ -206,6 +206,8 @@ export const GLOSSARY: Record<string, string> = {
   "Verification Audit":
     "Why this citation passed or failed: whether any paragraph of the judgment (ratio or obiter) adopts the claimed principle, or whether it appears only as counsel's submission, was rejected or distinguished, or is absent.",
   "Ratio Decidendi": "The legal principle the court actually decided, the part of a judgment that binds later courts.",
+  "Good Law Status":
+    "Whether the proposition is still the law: checked against the Static Legislative Registry (Arbitration Amendment 2015, Specific Relief Amendment 2018) and a sample of later judgments on IndianKanoon. A clean result covers only what was checked.",
   "Quotation Accuracy": "How closely the words in the brief match the judgment: Verbatim, Paraphrased, Altered or Distorted.",
 };
 
