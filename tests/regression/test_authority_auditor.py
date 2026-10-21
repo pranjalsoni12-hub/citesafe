@@ -231,7 +231,7 @@ def test_the_audit_arrives_as_an_event_after_the_card_and_before_completed(monke
     db.init_db(d / "c.db")
     deps = Deps(search_fn=search, client=Client(), db_path=d / "c.db", web_search_fn=lambda q: [])
     monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
-    monkeypatch.setattr(vetstream, "audit_qualifies", lambda v, deps: True)
+    monkeypatch.setattr(vetstream, "audit_eligible", lambda v, deps: True)
     monkeypatch.setattr(vetstream, "authority_audit_for", lambda v, deps: {"treatment_status": "OVERRULED", "better_alternative": None})
     wire = []
 

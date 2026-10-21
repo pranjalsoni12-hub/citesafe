@@ -3,10 +3,49 @@ import hashlib
 import os
 import re
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 from src.types import EvalRunReport
+
+# Portable SQL: every query below is plain parameterized SQL (no SQLite-only functions: dates are computed in Python, never with
+# julianday or datetime; no implicit row ids; ON CONFLICT ... DO UPDATE upserts, which SQLite and PostgreSQL both accept) and goes through `execute`,
+# the one place that speaks the driver's placeholder style. Moving to PostgreSQL (psycopg: 'pyformat') changes PARAMSTYLE and
+# get_connection, nothing else. The DDL (SCHEMA), the PRAGMAs and executescript are per-backend by nature and live only in
+# get_connection / init_db.
+PARAMSTYLE = sqlite3.paramstyle
+STAMP = "%Y-%m-%d %H:%M:%S"  # the text SQLite's CURRENT_TIMESTAMP writes (UTC), so old and new rows compare
+
+
+def sql(query: str) -> str:
+    """The query in the driver's placeholder style ('?' for sqlite3, '%s' for format / pyformat drivers such as psycopg)."""
+    return query.replace("?", "%s") if PARAMSTYLE in ("format", "pyformat") else query
+
+
+def execute(conn, query: str, params: Sequence[Any] = ()):
+    return conn.execute(sql(query), tuple(params))
+
+
+def utc_stamp(*, days_ago: float = 0, micro: bool = False) -> str:
+    """A UTC timestamp parameter (optionally `days_ago` in the past), in the CURRENT_TIMESTAMP text form."""
+    t = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return t.strftime(STAMP + (".%f" if micro else ""))
+
+
+def age_days(value: Any) -> float:
+    """Days since a stored timestamp: TEXT from SQLite, a datetime from PostgreSQL. Unknown = very old."""
+    if value is None:
+        return float("inf")
+    if isinstance(value, datetime):
+        t = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    else:
+        try:
+            t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return float("inf")
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - t).total_seconds() / 86400.0
 
 def _default_db_path() -> Path:
     """/data/citesafe.db on a mounted persistent volume (Railway), else ./citesafe.db."""
@@ -25,7 +64,7 @@ CREATE TABLE IF NOT EXISTS precedent_cache (
     canonical_title TEXT,
     canonical_url TEXT,
     holding_summary TEXT,
-    is_good_law BOOLEAN DEFAULT 1,
+    is_good_law BOOLEAN DEFAULT TRUE,
     hit_count INTEGER DEFAULT 1,
     last_verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -197,7 +236,7 @@ def insert_precedent(
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute(
+            execute(conn,
                 """
                 INSERT INTO precedent_cache
                     (cache_key, case_name, reporter, canonical_title, canonical_url,
@@ -209,11 +248,11 @@ def insert_precedent(
                     holding_summary = excluded.holding_summary,
                     is_good_law = excluded.is_good_law,
                     docsource = excluded.docsource,
-                    hit_count = hit_count + 1,
+                    hit_count = precedent_cache.hit_count + 1,
                     last_verified_at = CURRENT_TIMESTAMP
                 """,
                 (key, case_name, reporter, canonical_title, canonical_url,
-                 holding_summary, int(is_good_law), docsource),
+                 holding_summary, bool(is_good_law), docsource),
             )
     finally:
         conn.close()
@@ -225,7 +264,7 @@ def get_precedent(cache_key: str, db_path=None) -> Optional[dict]:
     conn = get_connection(db_path)
     try:
         with conn:
-            cur = conn.execute(
+            cur = execute(conn,
                 """
                 UPDATE precedent_cache
                 SET hit_count = hit_count + 1, last_verified_at = CURRENT_TIMESTAMP
@@ -235,7 +274,7 @@ def get_precedent(cache_key: str, db_path=None) -> Optional[dict]:
             )
             if cur.rowcount == 0:
                 return None
-            row = conn.execute(
+            row = execute(conn,
                 "SELECT * FROM precedent_cache WHERE cache_key = ?", (cache_key,)
             ).fetchone()
         return dict(row)
@@ -255,7 +294,7 @@ def insert_human_override(
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute(
+            execute(conn,
                 """
                 INSERT INTO human_overrides
                     (id, cache_key, original_status, overridden_status,
@@ -273,21 +312,21 @@ def insert_eval_report(report: EvalRunReport, db_path=None) -> None:
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute(
+            execute(conn,
                 """
                 INSERT INTO eval_metrics
                     (run_id, total_samples, retrieval_recall_at_1, query_relaxation_rate,
                      hallucination_precision, hallucination_recall,
                      critical_false_negative_rate, faithfulness_score,
-                     ratio_misalignment_f1, cache_hit_ratio, avg_latency_ms)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ratio_misalignment_f1, cache_hit_ratio, avg_latency_ms, executed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (report["run_id"], report["total_samples"],
                  report["retrieval_recall_at_1"], report["query_relaxation_rate"],
                  report["hallucination_precision"], report["hallucination_recall"],
                  report["critical_false_negative_rate"], report["faithfulness_score"],
                  report["ratio_misalignment_f1"], report["cache_hit_ratio"],
-                 report["avg_latency_ms"]),
+                 report["avg_latency_ms"], utc_stamp(micro=True)),   # microseconds: newest first with no implicit row id
             )
     finally:
         conn.close()
@@ -297,8 +336,8 @@ def list_eval_reports(db_path=None) -> list:
     """All stored eval runs, newest first (each a dict incl. executed_at)."""
     conn = get_connection(db_path)
     try:
-        rows = conn.execute(
-            "SELECT * FROM eval_metrics ORDER BY executed_at DESC, rowid DESC"
+        rows = execute(conn,
+            "SELECT * FROM eval_metrics ORDER BY executed_at DESC, run_id DESC"
         ).fetchall()
     finally:
         conn.close()
@@ -309,7 +348,7 @@ def insert_inquiry(name: str, email: str, message: str, db_path=None) -> None:
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute("INSERT INTO inquiries (name, email, message) VALUES (?, ?, ?)",
+            execute(conn, "INSERT INTO inquiries (name, email, message) VALUES (?, ?, ?)",
                          (name, email, message))
     finally:
         conn.close()
@@ -319,7 +358,7 @@ def list_inquiries(db_path=None) -> list:
     """Contact-form inquiries, newest first."""
     conn = get_connection(db_path)
     try:
-        rows = conn.execute("SELECT * FROM inquiries ORDER BY id DESC").fetchall()
+        rows = execute(conn, "SELECT * FROM inquiries ORDER BY id DESC").fetchall()
     finally:
         conn.close()
     return [dict(r) for r in rows]
@@ -343,7 +382,7 @@ def put_alias(raw_citation: str, kind: str, *, case_name: Optional[str] = None, 
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute(
+            execute(conn,
                 "INSERT INTO citation_aliases (citation_key, raw_citation, case_name, kanoon_doc_id, source_url, kind, title, docsource) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(citation_key) DO UPDATE SET case_name = excluded.case_name, "
                 "kanoon_doc_id = excluded.kanoon_doc_id, source_url = excluded.source_url, kind = excluded.kind, "
@@ -359,23 +398,23 @@ def get_alias(raw_citation: str, db_path=None) -> Optional[dict]:
         return None
     conn = get_connection(db_path)
     try:
-        row = conn.execute("SELECT *, (julianday('now') - julianday(created_at)) AS age_days "
-                           "FROM citation_aliases WHERE citation_key = ?", (alias_key(raw_citation),)).fetchone()
+        row = execute(conn, "SELECT * FROM citation_aliases WHERE citation_key = ?", (alias_key(raw_citation),)).fetchone()
     finally:
         conn.close()
     if row is None:
         return None
-    ttl = ALIAS_TTL_DAYS.get(row["kind"])
-    if ttl is not None and row["age_days"] > ttl:
+    out = {**dict(row), "age_days": age_days(row["created_at"])}
+    ttl = ALIAS_TTL_DAYS.get(out["kind"])
+    if ttl is not None and out["age_days"] > ttl:
         return None
-    return dict(row)
+    return out
 
 
 def delete_alias(raw_citation: str, db_path=None) -> None:
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute("DELETE FROM citation_aliases WHERE citation_key = ?", (alias_key(raw_citation),))
+            execute(conn, "DELETE FROM citation_aliases WHERE citation_key = ?", (alias_key(raw_citation),))
     finally:
         conn.close()
 
@@ -384,6 +423,6 @@ def delete_precedent(cache_key: str, db_path=None) -> None:
     conn = get_connection(db_path)
     try:
         with conn:
-            conn.execute("DELETE FROM precedent_cache WHERE cache_key = ?", (cache_key,))
+            execute(conn, "DELETE FROM precedent_cache WHERE cache_key = ?", (cache_key,))
     finally:
         conn.close()

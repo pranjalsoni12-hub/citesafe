@@ -62,19 +62,12 @@ FOLLOW_ON_CONCURRENCY = 2
 FOLLOW_ON_BUDGET_S = 600
 
 
-def audit_qualifies(v: Dict, deps: Deps) -> bool:
-    """A card the Authority Auditor reads later judgments for: its judgment was read and has an IndianKanoon id, and a cited-by source exists."""
+def audit_eligible(v: Dict, deps: Deps) -> bool:
+    """A card the Authority Auditor reads later judgments for: its judgment was read and has an IndianKanoon id, and a cited-by source exists.
+    The daily model cap is NOT part of this: a check already in the proposition cache is served whatever the cap (`finish_audit` reads the
+    cache first and tests the cap only on a miss)."""
     from src import authority_auditor, retriever
-    from src import resilience
-    return (authority_auditor.auditable(v) and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token())))
-            and not resilience.daily_limited())   # a spent daily model cap: the audit would only fail after the retries
-
-
-def _audit_skipped_for_cap(v: Dict, deps: Deps) -> bool:
-    """A card that would have been audited but for the spent daily model cap (live rerun 2026-10-21: Bhatia's card then said nothing)."""
-    from src import authority_auditor, resilience, retriever
-    return (resilience.daily_limited() and authority_auditor.auditable(v)
-            and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token()))))
+    return authority_auditor.auditable(v) and (deps.citedby_fn is not None or (deps.search_fn is None and bool(retriever.get_ik_token())))
 
 
 def authority_audit_for(v: Dict, deps: Deps) -> Optional[Dict]:
@@ -351,8 +344,9 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         await emit({"type": "case_assist", "id": v["id"], "status": status, "cards": cards, "notice": v.get("case_assist_notice")})
 
     async def finish_audit(v: Dict, prop: Optional[int] = None) -> None:
-        """Later treatment of one card (or of one of its further propositions, `prop`), on a copy; delivered by event. A failure or timeout
-        leaves no block (never a guess)."""
+        """Later treatment of one card (or of one of its further propositions, `prop`), on a copy; delivered by event. The proposition cache
+        is read FIRST, whatever the daily model cap; only a miss tests the cap (`time_left` is 0 while it holds: 'not checked'). A failure or
+        timeout leaves no block (never a guess)."""
         target = v if prop is None else v["propositions"][prop]
         work = copy.deepcopy(v) if prop is None else {**copy.deepcopy(v), "claim": target["claim"], "verdict": target["verdict"], "audit": target.get("audit")}
         mid = propcache.model_id(deps.client)
@@ -435,9 +429,7 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                     pass
             v.setdefault("case_assist", [])
             qualifies = mode != "existence_only" and assist_qualifies(v, deps)
-            audit_ok = mode != "existence_only" and audit_qualifies(v, deps)
-            if not audit_ok and mode != "existence_only" and _audit_skipped_for_cap(v, deps):
-                v["authority_audit_status"] = "unavailable"   # never silent: the card says later treatment was not checked
+            audit_ok = mode != "existence_only" and audit_eligible(v, deps)   # even under the daily cap: the cache may answer
             if audit_ok:
                 v["authority_audit_status"] = "pending"   # later treatment follows as an `authority_audit` event
                 for p in v.get("propositions") or []:

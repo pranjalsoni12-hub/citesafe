@@ -428,10 +428,17 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
                 verdict.update({"case_assist": [], "case_assist_status": "none", "case_assist_notice": "The authority search could not be completed for this proposition. Manual primary-record review required."})
         else:
             verdict.setdefault("case_assist", [])
-        from src.vetstream import audit_qualifies, authority_audit_for
-        if audit_qualifies(verdict, d):   # a recheck re-reads the later treatment of the (possibly corrected) citation
+        from src import propcache, resilience
+        from src.vetstream import audit_eligible, authority_audit_for
+        if audit_eligible(verdict, d):   # a recheck re-reads the later treatment of the (possibly corrected) citation
+            mid = propcache.model_id(d.client)
             try:
-                block = await asyncio.wait_for(run_in_threadpool(authority_audit_for, copy.deepcopy(verdict), d), 120)
+                if resilience.daily_limited():   # the daily model cap: only a check already in the proposition cache can answer
+                    block = await run_in_threadpool(propcache.get_audit, verdict, mid, d.db_path)
+                else:
+                    block = await asyncio.wait_for(run_in_threadpool(authority_audit_for, copy.deepcopy(verdict), d), 120)
+                    if block:
+                        await run_in_threadpool(propcache.put_audit, verdict, block, mid, d.db_path)
             except Exception:
                 block = None
             verdict["authority_audit"], verdict["authority_audit_status"] = block, ("done" if block else "unavailable")

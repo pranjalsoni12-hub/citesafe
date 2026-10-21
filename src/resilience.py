@@ -52,6 +52,11 @@ def daily_limited(service: Optional[str] = None) -> bool:
     return any(daily_limit_until(s) for s in ([service] if service else list(_DAILY_UNTIL)))
 
 
+def set_daily_limit(service: str, until: float) -> None:
+    """Hold `service` under a daily cap until the epoch time `until` (our own budget, GROQ_DAILY_TOKEN_LIMIT, ran out before the provider's)."""
+    _DAILY_UNTIL[service] = max(until, _DAILY_UNTIL.get(service, 0.0))
+
+
 def reset_daily_limits() -> None:
     _DAILY_UNTIL.clear()
 
@@ -123,6 +128,8 @@ def retry_call(fn: Callable[[], T], service: str, *, permanent: Set[int] = PERMA
         try:
             return fn()
         except Exception as e:
+            if isinstance(e, APIUnavailable) and e.daily_limit:   # our own daily budget refused before any request: never retried
+                raise
             label, code = describe(e), error_code(e)
             wait = daily_limit_wait(e)
             if wait is not None:

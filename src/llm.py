@@ -42,12 +42,16 @@ class _TokenWindow:
 
     @staticmethod
     def limit() -> int:
+        """Tokens per minute: GROQ_TPM; 0 = no per-minute window (a paid tier); unset or invalid = the free tier's 7000."""
         try:
-            return max(1000, int(os.environ.get("GROQ_TPM", "")))
+            value = int(os.environ.get("GROQ_TPM", ""))
         except ValueError:
             return 7000
+        return 0 if value <= 0 else max(1000, value)
 
     def reserve(self, estimate: int) -> list:
+        if self.limit() == 0:
+            return [time.monotonic(), estimate]   # unlimited: nothing to plan for, nothing to remember
         for _ in range(5):  # bounded, so a stubbed sleep can never spin forever
             with self._lock:
                 now = time.monotonic()
@@ -66,6 +70,48 @@ class _TokenWindow:
 
 
 _WINDOW = _TokenWindow()
+
+
+class _DayBudget:
+    """Our own rolling 24-hour token budget (GROQ_DAILY_TOKEN_LIMIT; unset, empty or 0 = unlimited, and the provider's own 429 'tokens per
+    day' stays the only stop). When the next call's estimate would pass it, the provider is held under the same daily cap a TPD 429 sets
+    (`resilience.set_daily_limit`, until the oldest counted usage ages out) and the call is refused before any request is sent. Per process:
+    a restart starts a fresh count, so the provider's 429 remains the backstop."""
+    DAY_S = 24 * 3600
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._events = []  # [epoch time, tokens]
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events = []
+
+    @staticmethod
+    def limit() -> int:
+        try:
+            return max(0, int(os.environ.get("GROQ_DAILY_TOKEN_LIMIT", "").strip() or 0))
+        except ValueError:
+            return 0
+
+    def reserve(self, estimate: int, service: str) -> list:
+        limit = self.limit()
+        if limit == 0:
+            return [time.time(), estimate]
+        with self._lock:
+            now = time.time()
+            self._events = [e for e in self._events if now - e[0] < self.DAY_S]
+            used = sum(e[1] for e in self._events)
+            if self._events and used + estimate > limit:
+                until = self._events[0][0] + self.DAY_S
+                resilience.set_daily_limit(service, until)
+                raise resilience.APIUnavailable(service, f"daily token budget ({limit}) reached", 429, daily_limit=True)
+            event = [now, estimate]
+            self._events.append(event)
+            return event
+
+
+_DAY = _DayBudget()
 
 
 class _Text:
@@ -108,7 +154,9 @@ class OpenAICompatClient:
         if model.startswith("openai/gpt-oss"):  # reasoning tokens count toward the per-minute limit
             extra["reasoning_effort"] = os.environ.get("GROQ_REASONING_EFFORT", "").strip() or "low"
         max_tokens = max(800, int(os.environ.get("GROQ_MAX_TOKENS", "").strip() or 1500))  # headroom: no cut-off JSON
-        event = _WINDOW.reserve(int((len(instruction) + len(prompt)) / 3.2) + min(max_tokens, 900))
+        estimate = int((len(instruction) + len(prompt)) / 3.2) + min(max_tokens, 900)
+        day = _DAY.reserve(estimate, provider_name(self))
+        event = _WINDOW.reserve(estimate)
         if failures:   # a deterministic call would fail identically: vary the retry (a little temperature, no fixed seed)
             extra["temperature"] = min(0.4, 0.15 * failures)
         else:
@@ -131,7 +179,7 @@ class OpenAICompatClient:
         self._json_failures.pop(key, None)
         used = getattr(getattr(resp, "usage", None), "total_tokens", None)
         if isinstance(used, int):
-            event[1] = used  # the real usage replaces the estimate
+            event[1] = day[1] = used  # the real usage replaces the estimate
         text = resp.choices[0].message.content or ""
         if as_list:  # callers parse a bare JSON list
             items = json.loads(text)["items"]

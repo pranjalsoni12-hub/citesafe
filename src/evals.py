@@ -70,7 +70,8 @@ def run_one(rec: dict, *, search_fn=None, client=None, db_path=None) -> dict:
         "confidence": None, "evidence_quote": None, "retrieved_text": None, "notes": None,
     }
     try:
-        state = audit_brief(brief_for(rec), search_fn=search_fn, client=client, db_path=db_path)
+        state = audit_brief(brief_for(rec), search_fn=search_fn, client=client, db_path=db_path,
+                            use_proposition_cache=False)   # measure the model, never a replayed verdict
         if state["unresolved"]:
             row["predicted_status"] = "UNRESOLVED"
         elif len(state["verified"]) != 1:

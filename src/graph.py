@@ -44,6 +44,7 @@ class Deps:
     doc_fn: Optional[Callable] = None  # url -> full judgment text (default: IndianKanoon doc API)
     web_search_fn: Optional[Callable] = None  # raw web search for the fallback (default: DuckDuckGo in production)
     citedby_fn: Optional[Callable] = None  # IndianKanoon search with publish dates, for the Authority Auditor (default: the live API)
+    use_proposition_cache: bool = True  # False: the eval harness measures the model, never a replayed verdict (Streamlit path only)
 
 
 def compute_audit_score(verified: List[VerificationResult]) -> float:
@@ -654,6 +655,15 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
     return kind, ({**payload, "resolved_citation": cite} if kind == "verdict" else payload), retrieval
 
 
+def _with_cached_audit(c: RawCitation, v: VerificationResult, model: str, deps: Deps) -> VerificationResult:
+    """The later-treatment block the web pipeline already produced for this judgment and proposition, if any (read-only: the Streamlit
+    path never starts a live audit, so it spends nothing)."""
+    from src.vetstream import clean_claim
+    card = {"url": v.get("canonical_url"), "claim": clean_claim(c["claimed_holding"], c["case_name"]), "verdict": v["status"]}
+    block = propcache.get_audit(card, model, deps.db_path)
+    return {**v, "authority_audit": block, "authority_audit_status": "done"} if block else v  # type: ignore[return-value]
+
+
 def build_graph(deps: Deps):
     def extractor_node(state: AuditState) -> dict:
         extracted = state["extracted"] or extract_citations_with_fallback(
@@ -670,6 +680,11 @@ def build_graph(deps: Deps):
             hit = vetcache.get(verdict_key(c, deps.client))
             if hit is not None:  # same citation + claim vetted before: identical verdict, no network
                 verified.append({**hit, "citation_id": c["id"], "source": "CACHE"})
+                continue
+            stored = propcache.get_verdict(c, propcache.model_id(deps.client), deps.db_path,
+                                           tested=tests_proposition(c)) if deps.use_proposition_cache else None
+            if stored is not None:  # the web pipeline's verdict for this judgment and proposition: no lookup, no model call
+                verified.append({**stored, "citation_id": c["id"], "source": "CACHE"})
                 continue
             r = _cached_retrieval(c, deps)
             if r is not None:
@@ -719,8 +734,15 @@ def build_graph(deps: Deps):
         verified = sorted(state["verified"], key=lambda v: order[v["citation_id"]])
         unresolved = sorted(set(state["unresolved"]), key=order.get)
         by_id = {c["id"]: c for c in state["extracted"]}
-        for v in verified:
-            _persist(by_id[v["citation_id"]], v, state["retrievals"].get(v["citation_id"]), deps)
+        mid = propcache.model_id(deps.client)
+        for i, v in enumerate(verified):
+            c = by_id[v["citation_id"]]
+            _persist(c, v, state["retrievals"].get(v["citation_id"]), deps)
+            if not deps.use_proposition_cache:
+                continue
+            if v["citation_id"] in state["retrievals"] and v["status"] != "UNVERIFIED_REFERENCE":   # judged by the model just now
+                propcache.put_verdict(c, v, mid, deps.db_path, tested=tests_proposition(c))
+            verified[i] = _with_cached_audit(c, v, mid, deps)
         return {"verified": verified, "unresolved": unresolved, "audit_score": compute_audit_score(verified)}
 
     g = StateGraph(AuditState)
@@ -743,11 +765,13 @@ def _initial_state(text: str, extracted: List[RawCitation]) -> AuditState:
                       retry_counts={}, audit_score=0.0, retrievals={})
 
 
-def audit_brief(text: str, *, search_fn=None, client=None, db_path=None, doc_fn=None) -> AuditState:
+def audit_brief(text: str, *, search_fn=None, client=None, db_path=None, doc_fn=None, use_proposition_cache: bool = True) -> AuditState:
     """Run the full audit pipeline on a brief. May raise APIUnavailable if citation extraction
-    needs Gemini and Gemini stays unreachable."""
+    needs Gemini and Gemini stays unreachable. Reads and fills the same proposition cache as the web pipeline
+    (`use_proposition_cache=False`: the eval harness)."""
     db.init_db(db_path)
-    graph = build_graph(Deps(search_fn=search_fn, client=client, db_path=db_path, doc_fn=doc_fn))
+    graph = build_graph(Deps(search_fn=search_fn, client=client, db_path=db_path, doc_fn=doc_fn,
+                             use_proposition_cache=use_proposition_cache))
     return graph.invoke(_initial_state(text, []))
 
 

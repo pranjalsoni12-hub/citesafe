@@ -11,6 +11,7 @@ Rules (CLAUDE.md, zero hallucination and client confidentiality):
 * Every hit passes the same gates as the alias and precedent caches (`cachecheck.entry_ok`): a different party on the same citation misses.
 * Verdicts: Verified / Ratio Unconfirmed / Misquoted only, never with a mismatched citation string. Audits: only a completed block, keyed
   by the Static Legislative Registry's version, so a registry change redoes every audit registry-first.
+* Portable SQL through `db.execute` (TTL cutoff computed in Python, no SQLite-only functions): SQLite today, PostgreSQL later.
 * A cache fault is only ever a miss. Disable with CITESAFE_PROPOSITION_CACHE=0.
 """
 import functools
@@ -73,12 +74,12 @@ def _read(key: str, db_path) -> Optional[Dict[str, Any]]:
     db.ensure_db(db_path)
     conn = db.get_connection(db_path)
     try:
-        row = conn.execute("SELECT * FROM proposition_cache WHERE cache_key = ? AND julianday('now') - julianday(updated_at) <= ?",
-                           (key, TTL_DAYS)).fetchone()
+        row = db.execute(conn, "SELECT * FROM proposition_cache WHERE cache_key = ? AND updated_at >= ?",
+                         (key, db.utc_stamp(days_ago=TTL_DAYS))).fetchone()
         if row is None:
             return None
         with conn:
-            conn.execute("UPDATE proposition_cache SET hit_count = hit_count + 1 WHERE cache_key = ?", (key,))
+            db.execute(conn, "UPDATE proposition_cache SET hit_count = hit_count + 1 WHERE cache_key = ?", (key,))
         return dict(row)
     finally:
         conn.close()
@@ -92,13 +93,13 @@ def _write(key: str, kind: str, cite_key: str, value: Dict[str, Any], *, doc_id:
     conn = db.get_connection(db_path)
     try:
         with conn:
-            conn.execute(
+            db.execute(conn,
                 """INSERT INTO proposition_cache (cache_key, kind, citation_key, kanoon_doc_id, canonical_title, docsource, proposition_hash,
                                                   model_id, registry_version, verdict_enc, hit_count, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                    ON CONFLICT(cache_key) DO UPDATE SET kanoon_doc_id = excluded.kanoon_doc_id, canonical_title = excluded.canonical_title,
-                       docsource = excluded.docsource, verdict_enc = excluded.verdict_enc, hit_count = 0, updated_at = CURRENT_TIMESTAMP""",
-                (key, kind, cite_key, doc_id, title, docsource, prop, model, registry, blob))
+                       docsource = excluded.docsource, verdict_enc = excluded.verdict_enc, hit_count = 0, updated_at = excluded.updated_at""",
+                (key, kind, cite_key, doc_id, title, docsource, prop, model, registry, blob, db.utc_stamp()))
     finally:
         conn.close()
 
@@ -148,7 +149,7 @@ def delete_citation(c, db_path=None) -> None:
         conn = db.get_connection(db_path)
         try:
             with conn:
-                conn.execute("DELETE FROM proposition_cache WHERE citation_key = ?", (citation_key(c),))
+                db.execute(conn, "DELETE FROM proposition_cache WHERE citation_key = ?", (citation_key(c),))
         finally:
             conn.close()
     except Exception:

@@ -110,9 +110,10 @@ def test_follow_on_work_is_skipped_while_the_cap_holds(monkeypatch):
     from src.graph import Deps
     v = {"verdict": "VERIFIED_GOOD_LAW", "url": "https://indiankanoon.org/doc/1/", "audit": {"outcome": "UNCONFIRMED"}}
     d = Deps(citedby_fn=lambda q: [], search_fn=lambda q: [])
-    assert vetstream.audit_qualifies(v, d)
+    assert vetstream.audit_eligible(v, d)
     resilience._DAILY_UNTIL["Groq"] = __import__("time").time() + 600
-    assert not vetstream.audit_qualifies(v, d) and not vetstream.assist_qualifies({**v, "verdict": "RATIO_UNCONFIRMED"}, d)
+    assert not vetstream.assist_qualifies({**v, "verdict": "RATIO_UNCONFIRMED"}, d)
+    assert vetstream.audit_eligible(v, d)   # still queued: a cached check is served under the cap; a miss is 'not checked' (finish_audit)
     assert "daily" in vetstream.fortifier_for("text", [], d)["note"].lower()
 
 
@@ -151,7 +152,7 @@ def _vet(monkeypatch, n, audit_fn, **consts):
     db.init_db(d / "c.db")
     deps = Deps(search_fn=search, client=Client(), db_path=d / "c.db", web_search_fn=lambda q: [])
     monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
-    monkeypatch.setattr(vetstream, "audit_qualifies", lambda v, deps: True)
+    monkeypatch.setattr(vetstream, "audit_eligible", lambda v, deps: True)
     monkeypatch.setattr(vetstream, "authority_audit_for", audit_fn)
     wire = []
 
@@ -301,7 +302,7 @@ def _vet_props(monkeypatch, lead_status="VERIFIED_GOOD_LAW", audit_fn=None):
     monkeypatch.setattr(vetstream, "vet_entity", fake_entity)
     monkeypatch.setattr(vetstream, "_verify_one", fake_verify)
     monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
-    monkeypatch.setattr(vetstream, "audit_qualifies", lambda v, deps: audit_fn is not None)
+    monkeypatch.setattr(vetstream, "audit_eligible", lambda v, deps: audit_fn is not None)
     if audit_fn:
         monkeypatch.setattr(vetstream, "authority_audit_for", audit_fn)
     wire = []

@@ -63,6 +63,10 @@ def offline_no_ik_token(monkeypatch):
     memory.set_client(FakeMemory())
     retriever.reset_ik_state()
     llm._WINDOW.reset()
+    llm._DAY.reset()
+    monkeypatch.delenv("GROQ_DAILY_TOKEN_LIMIT", raising=False)
+    monkeypatch.delenv("GROQ_TPM", raising=False)
+    resilience.reset_daily_limits()
     vetcache.clear()
     yield
     retriever.reset_ik_state()

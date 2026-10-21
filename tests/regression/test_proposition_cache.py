@@ -93,13 +93,13 @@ def test_only_the_same_words_are_served(path):
 def test_an_entry_older_than_thirty_days_is_refreshed(path):
     vet_citation(cite(), Counting().deps(path))
     with sqlite3.connect(path) as conn:
-        conn.execute("UPDATE proposition_cache SET updated_at = datetime('now', '-31 days')")
+        conn.execute("UPDATE proposition_cache SET updated_at = ?", (db.utc_stamp(days_ago=31),))
     restart(path)
     again = Counting()
     _, v, _ = vet_citation(cite(), again.deps(path))
     assert again.llm and v["source"] != "CACHE"
     with sqlite3.connect(path) as conn:
-        age = conn.execute("SELECT julianday('now') - julianday(updated_at) FROM proposition_cache WHERE kind = 'verdict'").fetchone()[0]
+        age = db.age_days(conn.execute("SELECT updated_at FROM proposition_cache WHERE kind = 'verdict'").fetchone()[0])
     assert age < 1                                          # the fresh verdict replaced the stale one
 
 
@@ -148,7 +148,7 @@ def test_a_human_reverify_bypasses_and_replaces_the_entry(path):
 
 def _audit_run(path, monkeypatch, audit_fn):
     monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
-    monkeypatch.setattr(vetstream, "audit_qualifies", lambda v, deps: True)
+    monkeypatch.setattr(vetstream, "audit_eligible", lambda v, deps: True)
     monkeypatch.setattr(vetstream, "authority_audit_for", audit_fn)
     wire = []
 
@@ -196,7 +196,7 @@ def test_a_check_that_could_not_be_done_is_never_remembered(path, monkeypatch):
 
 def test_a_new_further_proposition_is_judged_even_when_the_lead_verdict_came_from_the_cache(path, monkeypatch):
     monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: False)
-    monkeypatch.setattr(vetstream, "audit_qualifies", lambda v, deps: False)
+    monkeypatch.setattr(vetstream, "audit_eligible", lambda v, deps: False)
 
     def run(props):
         counting, wire = Counting(), []
