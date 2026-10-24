@@ -275,6 +275,8 @@ def test_a_verification_run_is_one_traced_tree_and_none_of_the_brief_is_in_it(en
     assert all("verify-proposition" in set(ancestors(g)) and "vet-citation" in set(ancestors(g)) for g in gens)   # every model call sits in its citation
     assert all(s.attributes.get("session.id") == run_id and s.attributes.get("user.id") == tracing.user_id(ALICE) for s in spans(exporter))
     assert meta(root[0], "citations") in (3, "3")
+    root_text = " ".join(str(v) for k, v in root[0].attributes.items() if "input" in k or "output" in k)
+    assert "verify 3 citations (full)" in root_text and "citations (" in root_text and "verified" in root_text   # counts-only, at a glance
     text = everything(exporter)
     for private in ("Lalita", "Kumari", "Maneka", "Gandhi", "Dhanraj", "Liberty", "FIR", "SCC", ALICE, "example.test"):
         assert private not in text, private
@@ -302,3 +304,44 @@ def test_a_generation_spans_the_real_duration_of_the_call(exporter):
     c.models.generate_content(model="m", contents="p", config={})
     gen = by_name(exporter, "generate-completion")[0]
     assert (gen.end_time - gen.start_time) / 1e9 >= 0.05
+
+
+# ---------- the counts-only root summary ----------
+
+def test_the_root_reads_at_a_glance_from_integers_alone(exporter):
+    with tracing.observation("run-verification"):
+        tracing.summary(mode="full", citations=2, good=1, misquoted=0, fabricated=1, unresolved=0, score=50)
+    root = by_name(exporter, "run-verification")[0]
+    attrs = {k: v for k, v in root.attributes.items() if "input" in k or "output" in k}
+    assert "verify 2 citations (full)" in attrs.values()
+    assert "2 citations (1 verified, 0 misquoted, 1 fabricated, 0 unresolved) · score 50" in attrs.values()
+
+
+def test_a_summary_built_from_anything_but_integers_is_dropped(exporter):
+    with tracing.observation("run-verification"):
+        tracing.summary(mode="full", citations=SECRET, good=1, misquoted=0, fabricated=0, unresolved=0, score=None)
+        tracing.summary(mode=SECRET, citations=1, good=1, misquoted=0, fabricated=0, unresolved=0, score=None)
+    assert SECRET not in everything(exporter)
+    assert not [k for k in by_name(exporter, "run-verification")[0].attributes if "output" in k]
+
+
+def test_the_export_mask_keeps_only_the_exact_summary_format():
+    from types import SimpleNamespace as NS
+    good = "1 citation (1 verified, 0 misquoted, 0 fabricated, 0 unresolved)"
+    spans = {
+        "a": NS(attributes={"langfuse.observation.output": good, "langfuse.observation.input": "verify 1 citation (full)"}),
+        "b": NS(attributes={"langfuse.observation.output": good + " " + SECRET}),
+        "c": NS(attributes={"langfuse.observation.output": SECRET, "langfuse.observation.input": "verify 1 citation (full) " + SECRET}),
+        "d": NS(attributes={"langfuse.trace.output": f'"{good}"'}),
+    }
+    result = tracing.mask_spans(params=NS(spans=spans))
+    deleted = {k: set(p.delete_attributes) for k, p in result.span_patches.items()}
+    assert "a" not in deleted and "d" not in deleted
+    assert deleted["b"] == {"langfuse.observation.output"}
+    assert deleted["c"] == {"langfuse.observation.output", "langfuse.observation.input"}
+
+
+def test_the_summary_is_a_no_op_without_keys(monkeypatch):
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    tracing.reset()
+    tracing.summary(mode="full", citations=1, good=1, misquoted=0, fabricated=0, unresolved=0, score=100)

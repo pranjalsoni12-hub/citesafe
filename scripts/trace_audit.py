@@ -155,7 +155,9 @@ def audit(run_id: str, rows: list) -> int:
     usage = [g.get("usageDetails") or {} for g in gens]
     check("generations carry input / output / total tokens", gens and all({"input", "output", "total"} <= set(u) for u in usage if u), str(usage[:2]))
     check("generations carry model parameters", all(g.get("modelParameters") for g in gens))
-    check("cost is calculated", all((g.get("totalCost") or 0) > 0 for g in gens), f"totalCost {[g.get('totalCost') for g in gens][:3]} (model must match Langfuse's price table)")
+    used = [g for g in gens if g.get("usageDetails")]   # a failed attempt reports no tokens, so it has no cost
+    check("cost is calculated on every generation that reports usage (0 is valid: Groq free tier)", used and all(g.get("totalCost") is not None for g in used),
+          f"totalCost {[g.get('totalCost') for g in used][:3]} (needs a model definition in the project)")
     check("environment is 'audit' everywhere", all(r.get("environment") == "audit" for r in rows))
     check("release is set", all(r.get("release") == "audit00" for r in rows), str({r.get("release") for r in rows}))
     check("session id = run id on every observation", all(r.get("sessionId") == run_id for r in rows))
@@ -182,7 +184,9 @@ def audit(run_id: str, rows: list) -> int:
     leaked = [w for w in LEAK_WORDS if w.lower() in dump.lower()]
     check("PRIVACY: no brief text, case name, probe or e-mail anywhere in the trace", not leaked, f"found: {leaked}")
     root = roots[0] if roots else {}
-    check("root input/output (informational: withheld on purpose, privacy)", True, f"input={root.get('input')!r} output={root.get('output')!r}")
+    check("root input / output: a counts-only summary, integers and fixed words", bool(re.fullmatch(r'"?verify \d+ citations? \((?:full|existence_only)\)"?', str(root.get("input") or "")))
+          and bool(re.fullmatch(r'"?\d+ citations? \(\d+ verified, \d+ misquoted, \d+ fabricated, \d+ unresolved\)(?: \u00b7 score \d+)?"?', str(root.get("output") or ""))),
+          f"input={root.get('input')!r} output={root.get('output')!r}")
     width = max(len(label) for label, _, _ in results)
     for label, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'}  {label.ljust(width)}  {detail[:170]}")

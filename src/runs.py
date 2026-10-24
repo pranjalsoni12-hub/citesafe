@@ -212,6 +212,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             charged = 0
         state["summary"] = summary
         tracing.note(good=summary["good"], misquoted=summary["misquoted"], fabricated=summary["fabricated"], unresolved=len(state["unresolved"]))
+        tracing.summary(mode=mode, citations=n, good=summary["good"], misquoted=summary["misquoted"], fabricated=summary["fabricated"],
+                        unresolved=len(state["unresolved"]), score=summary["score"])
         if summary["score"] is not None:
             tracing.note(score=summary["score"])
             tracing.score("integrity-score", summary["score"])

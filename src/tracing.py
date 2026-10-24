@@ -70,15 +70,28 @@ def _clean_meta(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
+# The ONLY free-form strings allowed through the mask: the run's counts-only root summary, in a fixed format built from integers
+# (`summary` below). Anything else in an input / output attribute, or a near miss with one extra word, is deleted.
+_SUMMARY_IN = re.compile(r'^"?verify \d+ citations? \((?:full|existence_only)\)"?$')
+_SUMMARY_OUT = re.compile(r'^"?\d+ citations? \(\d+ verified, \d+ misquoted, \d+ fabricated, \d+ unresolved\)(?: \u00b7 score \d+)?"?$')
+
+
+def _is_summary(key: str, value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool((_SUMMARY_IN if "input" in key else _SUMMARY_OUT).match(value)) if ("input" in key) != ("output" in key) else False
+
+
 def mask_spans(*, params) -> Optional[Any]:
-    """Export-time safety net (Langfuse `mask_otel_spans`): delete content attributes and any metadata key outside the allowlist."""
+    """Export-time safety net (Langfuse `mask_otel_spans`): delete content attributes (except the counts-only summary) and any metadata key
+    outside the allowlist."""
     from langfuse.types import MaskOtelSpansResult, OtelSpanPatch
     patches = {}
     for ident, span in params.spans.items():
         doomed = []
-        for key in span.attributes:
+        for key, value in span.attributes.items():
             m = _META_KEY.match(key)
-            if (m and m.group(1) not in _META) or (not m and _CONTENT_KEY.search(key)):
+            if (m and m.group(1) not in _META) or (not m and _CONTENT_KEY.search(key) and not _is_summary(key, value)):
                 doomed.append(key)
         if doomed:
             patches[ident] = OtelSpanPatch(delete_attributes=tuple(doomed), set_attributes={"masking.applied": True})
@@ -239,6 +252,29 @@ def note(**metadata: Any) -> None:
         return
     try:
         lf.update_current_span(metadata=_clean_meta(metadata))
+    except Exception:
+        pass
+
+
+def _count(x: Any) -> Optional[int]:
+    return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
+
+
+def summary(*, mode: str, citations: Any, good: Any, misquoted: Any, fabricated: Any, unresolved: Any, score: Any = None) -> None:
+    """The root's input and output, readable at a glance and made of integers only ('2 citations (1 verified, 0 misquoted, 1 fabricated,
+    0 unresolved) · score 50'). Anything that is not a non-negative integer, or an unknown mode, drops the whole summary: a root with no
+    summary is fine, a root with text is not."""
+    lf = _get()
+    if lf is None:
+        return
+    n, g, m, f, u = (_count(x) for x in (citations, good, misquoted, fabricated, unresolved))
+    sc = None if score is None else _count(round(score) if isinstance(score, float) else score)
+    if None in (n, g, m, f, u) or mode not in ("full", "existence_only") or (score is not None and sc is None):
+        return
+    word = "citation" if n == 1 else "citations"
+    try:
+        lf.update_current_span(input=f"verify {n} {word} ({mode})",
+                               output=f"{n} {word} ({g} verified, {m} misquoted, {f} fabricated, {u} unresolved)" + (f" \u00b7 score {sc}" if sc is not None else ""))
     except Exception:
         pass
 
