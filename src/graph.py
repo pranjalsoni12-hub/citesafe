@@ -18,7 +18,7 @@ from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
 from src.resilience import APIUnavailable
 from src.extractor import extract_sections, sanitize_case_name, structural_problem
-from src.extractor import citation_year_value
+from src.extractor import citation_year_value, is_reported_format
 from src.fuzzy import has_name_typo
 from src.retriever import SearchUnavailable, build_citation_query, citation_in_text, citation_variants, exact_citation, fetch_doc_text, retrieve_canonical
 from src.types import AuditState, RawCitation, RetrievalResult, VerificationResult
@@ -164,6 +164,16 @@ def _clean(c: RawCitation) -> RawCitation:
     return c if name == c["case_name"] else RawCitation(**{**c, "case_name": name})  # type: ignore[typeddict-item]
 
 
+def core_phrase(claim: str) -> Optional[str]:
+    """Two adjacent subject words of the claim ('revenue expenditure'), else its first subject word: the last-tier search phrase when the claim
+    names no section."""
+    from src.verifier import distinctive_terms
+    terms = set(distinctive_terms(claim or ""))
+    words = re.findall(r"[a-z]+", (claim or "").lower())
+    pair = next((f"{a} {b}" for a, b in zip(words, words[1:]) if a in terms and b in terms), None)
+    return pair or next(iter(distinctive_terms(claim or "")), None)
+
+
 def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     """(kind, payload, relaxed): ('verdict', zero-hit result) | ('retrieval', RetrievalResult) |
     ('unresolved', reason); `relaxed` = the party-name query was needed.
@@ -171,7 +181,9 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     Never raises: one citation's failure must not take the others down."""
     c = _clean(c)
     name = c["case_name"]
-    year = citation_year(c)
+    decided = c.get("decided_on")
+    year = int(decided[:4]) if decided else citation_year(c)   # the decision year stated in the brief beats the volume year
+    lookup = {"docket": c.get("docket"), "decided_on": decided, "phrase": None if extract_sections(c["claimed_holding"]) else core_phrase(c["claimed_holding"])}
     def _forum_ok(h: dict) -> bool:
         return evidence.forum_plausible(c["court"], c["reporter"], h.get("docsource"))   # the forum comes from docsource only: party names say "Commission", "Board"...
 
@@ -188,7 +200,7 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
                 "snippet": "", "docsource": None}], "CITATION")
         else:
             r = retrieve_canonical(name, c["reporter"], deps.search_fn, accept=accept, year=year, court=c["court"],
-                                   sections=extract_sections(c["claimed_holding"]))
+                                   sections=extract_sections(c["claimed_holding"]), **lookup)
         ws = _web_search(deps)
         # An injected search world is closed (nothing else to ask); otherwise the web check runs only if configured.
         web_ran = ws is not None or deps.search_fn is not None
@@ -332,6 +344,8 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
             if best:
                 alt, text, confirmed = best
                 r = {**r, "canonical_url": alt["url"], "canonical_title": alt["title"], "docsource": alt.get("docsource")}
+        if confirmed is None and c.get("docket") and _retriever.docket_in_text(c["docket"], text):
+            r = {**r, "match_basis": "DOCKET"}   # the judgment's own header carries the case number the brief cites
         r = {**r, "snippet": text, "citation_confirmed": confirmed}
     return "retrieval", r, r["relaxed"]
 
@@ -607,7 +621,10 @@ def vet_entity(c: RawCitation, cites: Optional[List[str]], deps: Deps, *,
     best: Optional[Tuple[int, str, object, Optional[dict], str]] = None
     external: Optional[Tuple[str, dict]] = None
     for cite in cites:
-        cc = RawCitation(**{**c, "raw_text": cite, "reporter": cite, "year": citation_year_value(cite) or c["year"]})  # type: ignore[typeddict-item]
+        if not is_reported_format(cite) and c.get("docket"):   # an unreported case number: no reporter, and its year is the filing year
+            cc = RawCitation(**{**c, "raw_text": cite, "reporter": None})  # type: ignore[typeddict-item]
+        else:
+            cc = RawCitation(**{**c, "raw_text": cite, "reporter": cite, "year": citation_year_value(cite) or c["year"]})  # type: ignore[typeddict-item]
         kind, payload, retrieval = vet_citation(cc, deps, fresh=fresh, brief_cites=cites)
         if kind == "typo" and payload.get("name_only"):
             # the citation is right, the party names are misspelt: audit under the court's spelling, keep a non-gating notice

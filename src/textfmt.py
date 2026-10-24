@@ -36,3 +36,36 @@ def unescape_breaks(text: str) -> str:
 def paragraphs(text: str) -> List[str]:
     """The paragraphs of a block (blank-line separated), literal escapes turned into breaks, inner whitespace collapsed."""
     return [" ".join(p.split()) for p in re.split(r"\n\s*\n", unescape_breaks(text).strip()) if p.strip()]
+
+
+_MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                                       "november", "december"), start=1)}
+_MONTH_RE = "|".join(list(_MONTHS) + ["jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"])
+DATE_PATTERN = (r"\d{1,2}(?:st|nd|rd|th)?\s+(?:" + _MONTH_RE + r")\.?,?\s+\d{4}|(?:" + _MONTH_RE + r")\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
+                r"|\d{1,2}[./-]\d{1,2}[./-]\d{4}")
+_DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + _MONTH_RE + r")\.?,?\s+(\d{4})\b", re.I)
+_MDY = re.compile(r"\b(" + _MONTH_RE + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", re.I)
+_NUM = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b")
+
+
+def _month(name: str) -> int:
+    n = name.lower().rstrip(".")
+    return _MONTHS.get(n) or next(i for m, i in _MONTHS.items() if m.startswith(n[:3]))
+
+
+def parse_date(text: str):
+    """The first calendar date in `text`, in the forms Indian drafting uses (11.09.2009, 11 September, 2009, September 11, 2009), or None."""
+    import datetime
+    for rx, kind in ((_DMY, "dmy"), (_MDY, "mdy"), (_NUM, "num")):
+        m = rx.search(text or "")
+        if not m:
+            continue
+        try:
+            if kind == "dmy":
+                return datetime.date(int(m.group(3)), _month(m.group(2)), int(m.group(1)))
+            if kind == "mdy":
+                return datetime.date(int(m.group(3)), _month(m.group(1)), int(m.group(2)))
+            return datetime.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except (ValueError, StopIteration):
+            continue
+    return None

@@ -52,6 +52,8 @@ def proposition_hash(claim: Optional[str], case_name: Optional[str] = None) -> s
 def citation_key(c) -> str:
     if c.get("reporter"):
         return "cite:" + db.alias_key(c["reporter"])
+    if c.get("docket"):
+        return "docket:" + db.alias_key(f"{c.get('case_name') or ''} {c['docket']}")
     return "name:" + db.alias_key(c.get("case_name") or "")
 
 

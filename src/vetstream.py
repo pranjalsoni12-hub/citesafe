@@ -215,6 +215,8 @@ def _verdict_dict(citation: RawCitation, result: VerificationResult, location=No
         "actual_holding": result.get("actual_holding"),
         "reason": reason or STATUS_META[result["status"]]["explain"],
         "quote_note": quote_note,
+        "docket": citation.get("docket") if citation.get("docket") != cited else None,   # structured metadata, never part of the claim
+        "decided_on": citation.get("decided_on"),
         "url": result.get("canonical_url"),
         "court": result.get("court"),
         "serial_no": citation.get("serial_no"),

@@ -378,6 +378,9 @@ export interface CardData {
   quote_ratio?: number | null;
   judgment_holding_snippet?: string | null;
   quote_note?: string | null;
+  /** An unreported case number and decision date the brief states with this citation (metadata, not the claim). */
+  docket?: string | null;
+  decided_on?: string | null;
   discrepancy?: Discrepancy | null;
   brief_location?: string | null;
   brief_locations?: string[];
@@ -675,6 +678,8 @@ export function VerdictCard({
           <p className="mt-0.5 text-sm text-stone-500">
             {v.serial_no ? `Sr. No. ${v.serial_no} \u2022 ` : ""}
             {v.citation}
+            {v.docket ? ` \u2022 ${v.docket}` : ""}
+            {v.decided_on ? ` \u2022 decided ${new Date(`${v.decided_on}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}` : ""}
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">

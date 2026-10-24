@@ -354,6 +354,18 @@ def _pill(text: str, fg, bg, width_mm: float = 50) -> Table:
     return t
 
 
+def _case_meta(v: Dict[str, Any]) -> str:
+    """' &bull; ITA No. 1234/2006 &bull; decided 11 September 2009': the case number and decision date the brief states, as metadata."""
+    parts = [_t(v["docket"])] if v.get("docket") else []
+    if v.get("decided_on"):
+        try:
+            d = datetime.strptime(v["decided_on"], "%Y-%m-%d")
+            parts.append(f"decided {d.day} {d:%B %Y}")
+        except ValueError:
+            pass
+    return "".join(f" &bull; {x}" for x in parts)
+
+
 def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] = None) -> KeepTogether:
     _, fg, bg = VERDICT[v["verdict"]]
     label = _label(v)
@@ -379,7 +391,7 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
     name = v.get("case_name") or v.get("title") or v.get("citation")
     head = Table([[[Paragraph(_t(name), S["h3big"]),                                             # line 1: the case name, dominant
-                    Paragraph(f"Sr. No. {num} &bull; {_t(v.get('citation'))}", S["small"])], right]],   # line 2: Sr. No. and citation
+                    Paragraph(f"Sr. No. {num} &bull; {_t(v.get('citation'))}{_case_meta(v)}", S["small"])], right]],   # line 2: Sr. No. and citation
                  colWidths=[118 * mm, 56 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBEFORE", (0, 0), (0, -1), 2.2, accent),
                               ("LEFTPADDING", (0, 0), (0, -1), 7), ("RIGHTPADDING", (1, 0), (1, -1), 0),

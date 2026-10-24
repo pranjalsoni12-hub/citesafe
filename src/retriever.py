@@ -3,6 +3,7 @@ import html
 import json
 import os
 import random
+import datetime
 import re
 import ssl
 import threading
@@ -568,6 +569,24 @@ def decision_rank(title: str, cited_year: int) -> tuple:
     return (0, cited_year - decided) if decided <= cited_year else (2, decided - cited_year)
 
 
+_DOCKET_NUMBER = re.compile(r"(\d{1,6})(?:\s*/\s*([A-Za-z]{2,6}))?\s*(?:/|\s+of\s+)\s*((?:19|20)\d{2})\b", re.I)
+
+
+def docket_number(docket: Optional[str]) -> str:
+    """The searchable core of a case number: 'ITA No. 1234/Del/2006' -> '1234/2006'; 'W.P.(C) No. 4567 of 2019' -> '4567/2019'."""
+    m = _DOCKET_NUMBER.search(docket or "")
+    return f"{m.group(1)}/{m.group(3)}" if m else ""
+
+
+def docket_in_text(docket: Optional[str], text: Optional[str], head_chars: int = 6000) -> bool:
+    """The judgment's own header carries the cited case number (any spelling: '1234/2006', '1234 of 2006', '1234/Del/2006')."""
+    m = _DOCKET_NUMBER.search(docket or "")
+    if not m or not text:
+        return False
+    rx = re.compile(rf"\b{m.group(1)}\s*(?:/\s*[A-Za-z]{{2,6}}\s*)?(?:/|\s+of\s+)\s*{m.group(3)}\b", re.I)
+    return bool(rx.search(text[:head_chars]))
+
+
 def retrieve_canonical(
     case_name: str,
     reporter: Optional[str],
@@ -576,12 +595,18 @@ def retrieve_canonical(
     year: Optional[int] = None,
     court: Optional[str] = None,
     sections: Optional[List[str]] = None,
+    docket: Optional[str] = None,
+    decided_on: Optional[str] = None,
+    phrase: Optional[str] = None,
 ) -> RetrievalResult:
     """The search waterfall; the first tier with an acceptable hit wins.
 
     1. the exact reporter citation (skipped for proprietary/vendor reporters: MANU/, SCC OnLine, ITR, Taxman...);
+    1b. the party + the unreported case number stated in the brief (`docket`);
+    1c. the party + the decision date stated in the brief (`decided_on`, ISO): a print reporter often prints a judgment a year or two after
+        it was decided, and a reporter-string search then returns only later orders that quote it;
     2. both party names as written, then with acronyms spelled out (CIT -> Commissioner of Income Tax);
-    3. the private party + the statutory section + forum + year.
+    3. the private party + the statutory section (or, with none, the claim's core legal `phrase`) + forum, never locked to the reporter year.
     `accept` filters parsed hits (title-match gate, plausible year). A case is reported as not found only when
     every query ran and found nothing; if a query errored and nothing was found, SearchUnavailable is raised
     (a failed search is not evidence that a case does not exist).
@@ -618,6 +643,25 @@ def retrieve_canonical(
         hits = attempt(q1)
         if hits:
             return _result(q1, False, hits, "CITATION")
+    party = private_party(case_name) if case_name else ""
+    if party and docket:   # Tier 1b
+        number = docket_number(docket)
+        if number:
+            q = f'"{party}" "{number}"'
+            hits = attempt(q)
+            if hits:
+                return _result(q, True, hits, "DOCKET")
+    if party and decided_on:   # Tier 1c
+        try:
+            d = datetime.date.fromisoformat(decided_on)
+        except ValueError:
+            d = None
+        if d:
+            q = (f'"{party}" fromdate:{d.day}-{d.month}-{d.year} todate:{d.day}-{d.month}-{d.year}' if api
+                 else f'"{party}" "{d.day} {d:%B}, {d.year}"')   # IndianKanoon titles end 'on 11 September, 2009'
+            hits = attempt(q)
+            if hits:
+                return _result(q, True, hits, "PARTY_DATE")
     if case_name:
         for q2 in party_query_variants(case_name):  # Tier 2
             if api and year:  # IndianKanoon date operators
@@ -634,9 +678,9 @@ def retrieve_canonical(
             hits = attempt(q2c)
             if hits:
                 return _result(q2c, True, hits, "PARTY_YEAR_FORUM")
-        if year or court or sections:  # Tier 3
+        if year or court or sections or phrase:  # Tier 3
             q3 = f'site:indiankanoon.org "{private_party(case_name)}"'
-            q3 += f' "{sections[0]}"' if sections else ""
+            q3 += f' "{sections[0]}"' if sections else (f' "{phrase}"' if phrase else "")
             doctype = ik_doctype(court) if api else None
             q3 += f" doctypes: {doctype}" if doctype else (f" {court}" if court and not api else "")
             hits = attempt(q3)

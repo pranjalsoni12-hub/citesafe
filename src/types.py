@@ -1,3 +1,4 @@
+from typing_extensions import NotRequired
 from typing import TypedDict, List, Optional, Literal, Dict
 
 CitationStatus = Literal[
@@ -18,6 +19,8 @@ class RawCitation(TypedDict):
     court: Optional[str]
     claimed_holding: str
     serial_no: Optional[int]  # row number in the Table of Authorities (or running index when there is none)
+    docket: NotRequired[str]        # an unreported case number cited with it ('ITA No. 1234/2006'), or the citation itself when there is no reporter
+    decided_on: NotRequired[str]    # ISO date of decision stated in the brief ('dated 11.09.2009')
 
 
 class VerificationResult(TypedDict):

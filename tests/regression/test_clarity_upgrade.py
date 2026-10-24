@@ -171,3 +171,76 @@ def test_every_section_the_pdf_prints_is_rendered_on_the_web():
         assert f"LABELS.{key}" in web, key
     for component in ("<AuthorityAuditBlock", "<CaseAssistBlock", "<FortifierBlock", "<HygienePanel"):
         assert component in web, component
+
+
+# ---------- 6. dockets and decision dates are metadata; a standalone judgment beats a later order that quotes it ----------
+from src.extractor import extract_citations  # noqa: E402
+from src.retriever import retrieve_canonical  # noqa: E402
+
+TAX = ("In CIT v. Sunbeam Auto Ltd., (2011) 332 ITR 167 (Del); ITA No. 1234/2006 dated 11.09.2009, the High Court held that the replacement "
+       "of worn-out dies and moulds is revenue expenditure allowable in the year of purchase.")
+
+
+def test_a_docket_and_decision_date_next_to_a_reporter_citation_are_metadata_not_the_claim():
+    (c,) = extract_citations(TAX)
+    assert c["reporter"] == "(2011) 332 ITR 167 (Del)" and c["docket"] == "ITA No. 1234/2006" and c["decided_on"] == "2009-09-11"
+    assert "1234/2006" not in c["claimed_holding"] and "11.09.2009" not in c["claimed_holding"]
+    assert "revenue expenditure" in c["claimed_holding"]
+
+
+def test_a_docket_cited_after_the_parties_is_a_citation_of_its_own():
+    text = ("In Acme Ltd. v. Union of India, W.P.(C) No. 4567/2019 decided on 3 March 2021, the Court held that a show cause notice is "
+            "mandatory before any recovery of the disputed dues.")
+    (c,) = extract_citations(text)
+    assert c["case_name"] == "Acme Ltd. v. Union of India" and c["reporter"] is None and c["docket"] == "W.P.(C) No. 4567/2019"
+    assert c["decided_on"] == "2021-03-03" and c["year"] == 2021        # the decision year, never the filing year of the docket
+
+
+def test_the_briefs_own_case_number_in_its_heading_is_never_a_citation():
+    text = ("IN THE HIGH COURT OF DELHI AT NEW DELHI\nW.P.(C) NO. 1 OF 2026\nMOST RESPECTFULLY SHOWETH:\n\n"
+            "1. THAT the Petitioner is aggrieved by the order dated 4 January 2026.\n")
+    assert extract_citations(text) == []
+
+
+SUNBEAM_JUDGMENT = {"href": "https://indiankanoon.org/doc/2009/", "title": "Commissioner Of Income Tax vs Sunbeam Auto Ltd on 11 September, 2009",
+                    "docsource": "Delhi High Court"}
+LATER_ORDER = {"href": "https://indiankanoon.org/doc/2013/", "title": "Assistant Commissioner vs Bharat Gears Ltd on 5 May, 2013",
+               "docsource": "Income Tax Appellate Tribunal - Delhi"}
+
+
+def _resolve(answer, **kw):
+    seen = []
+
+    def search(q):
+        seen.append(q)
+        return answer(q)
+    from src.verifier import title_matches, year_plausible
+    accept = lambda h: title_matches("CIT v. Sunbeam Auto Ltd.", h["title"]) and year_plausible(h["title"], 2011)  # noqa: E731
+    r = retrieve_canonical("CIT v. Sunbeam Auto Ltd.", kw.pop("reporter", "(2011) 332 ITR 167 (Del)"), search, accept=accept, year=2011,
+                           court="Delhi High Court", **kw)
+    return r, seen
+
+
+def test_a_citing_order_from_the_reporter_search_falls_through_to_party_and_docket():
+    r, seen = _resolve(lambda q: [SUNBEAM_JUDGMENT] if "1234/2006" in q else [LATER_ORDER], docket="ITA No. 1234/2006")
+    assert r["found"] and r["canonical_url"] == SUNBEAM_JUDGMENT["href"] and r["match_basis"] == "DOCKET"
+    assert any("1234/2006" in q for q in seen) and "ITR" not in seen[-1]
+
+
+def test_party_and_decision_date_find_the_judgment_when_there_is_no_docket():
+    r, seen = _resolve(lambda q: [SUNBEAM_JUDGMENT] if "11 September, 2009" in q else [LATER_ORDER], decided_on="2009-09-11")
+    assert r["found"] and r["canonical_url"] == SUNBEAM_JUDGMENT["href"] and r["match_basis"] == "PARTY_DATE"
+
+
+def test_party_and_legal_phrase_run_without_the_reporter_year_when_nothing_else_finds_it():
+    r, seen = _resolve(lambda q: [SUNBEAM_JUDGMENT] if '"revenue expenditure"' in q else [], reporter=None, phrase="revenue expenditure")
+    assert r["found"] and any('"revenue expenditure"' in q and "2011" not in q for q in seen)
+
+
+def test_the_card_and_the_pdf_show_the_case_number_and_decision_date_as_metadata():
+    from src.report_pdf import _case_meta
+    (c,) = extract_citations(TAX)
+    v = verdict_dict(c, {"status": "VERIFIED_GOOD_LAW", "canonical_title": SUNBEAM_JUDGMENT["title"], "canonical_url": SUNBEAM_JUDGMENT["href"],
+                         "discrepancy_notes": "ok", "source": "LIVE_SCRAPE", "court": "Delhi High Court"})
+    assert v["docket"] == "ITA No. 1234/2006" and v["decided_on"] == "2009-09-11" and "1234/2006" not in v["claim"]
+    assert _case_meta(v) == " &bull; ITA No. 1234/2006 &bull; decided 11 September 2009"

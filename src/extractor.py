@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import retry_call
-from src.textfmt import clip_sentence
+from src.textfmt import DATE_PATTERN, clip_sentence, parse_date
 from src.types import RawCitation
 
 SC_NAME = "Supreme Court of India"
@@ -51,6 +51,17 @@ _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
         r"\b\d{4}\s*:\s*(?:INSC|DHC(?:-[A-Z]+)?)\s*:\s*\d+(?:-[A-Z]{1,3})?"
         r"|\b\d{4}\s+(?:INSC|DHC)\s+\d+")),
 ]
+
+# Unreported court and tribunal case numbers (2026-10-24). Next to a reporter citation they are that citation's metadata; after a party pair
+# ('X v. Y, W.P.(C) No. 4567/2019') they are a citation of their own; anywhere else (the brief's own heading) they are nothing.
+_DOCKET = re.compile(
+    r"\b(?:I\.?T\.?A\.?|Income\s+Tax\s+Appeal|Tax\s+Appeal|W\.?\s*P\.?\s*\((?:C|Crl\.?|Civil)\)|Writ\s+Petition(?:\s*\((?:C|Civil|Crl\.?)\))?|W\.?P\.?"
+    r"|S\.?L\.?P\.?\s*\((?:C|Civil|Crl\.?|Criminal)\)|S\.?L\.?P\.?|C\.?A\.?|Civil\s+Appeal|Crl\.?\s*A\.?|Criminal\s+Appeal"
+    r"|O\.?M\.?P\.?(?:\s*\((?:COMM|I|T)\))?|F\.?A\.?O\.?|R\.?F\.?A\.?|L\.?P\.?A\.?|C\.?S\.?\s*\((?:OS|COMM)\)|C\.?W\.?P\.?|ARB\.?\s*P\.?)"
+    r"\s*(?:\(\s*[A-Za-z]{1,6}\s*\)\s*)?(?:No\.?s?\.?\s*)?\d{1,6}(?:\s*/\s*[A-Za-z]{2,6})?\s*(?:/|\s+of\s+)\s*(?:19|20)\d{2}\b", re.I)
+_ADJACENT = re.compile(r"[\s:;,/()\[\]]*(?:and|also|in)?[\s:;,/()\[\]]*")
+_DECIDED = re.compile(r"[\s,;(]*(?:dated|decided\s+on|judgment\s+dated|order\s+dated|pronounced\s+on|delivered\s+on)\s+(" + DATE_PATTERN + r")\)?",
+                      re.I)
 
 _TOK = r"(?:[A-Z][\w.&'’\-/]*|\([A-Za-z]{1,5}\)|of|and|&|for|by)"
 _PARTY = rf"{_TOK}(?:\s+{_TOK}){{0,9}}"
@@ -163,7 +174,7 @@ def is_reported_format(reporter: Optional[str]) -> bool:
 
 def _find_matches(text: str) -> List[Tuple[int, int, str]]:
     found = []
-    for kind, pat in _PATTERNS:
+    for kind, pat in _PATTERNS + [("DOCKET", _DOCKET)]:
         for m in pat.finditer(text):
             found.append((m.start(), m.end(), kind))
     found.sort(key=lambda t: (t[0], -(t[1] - t[0])))
@@ -324,28 +335,55 @@ def extract_citations(text: str) -> List[RawCitation]:
 
 
 def extract_with_offsets(text: str) -> List[Tuple[RawCitation, int, int]]:
-    """Like extract_citations, with each citation's (start, end) character span in `text`."""
+    """Like extract_citations, with each citation's (start, end) character span in `text` (a merged docket included in the span)."""
     matches = _find_matches(text)
     masked = _mask(text, matches)
-    out: List[Tuple[RawCitation, int, int]] = []
+    items: List[dict] = []
     prev_end = 0
     prev_name = ""
-    for idx, (s, e, kind) in enumerate(matches, start=1):
-        raw = _collapse(text[s:e])
+    for s, e, kind in matches:
         name = _case_name(text, masked, s, prev_end)
         gap = text[prev_end:s]
-        if not name and out and re.fullmatch(r"[\s:;,/]*(?:and|also)?[\s:;,/]*", gap):
+        if not name and items and re.fullmatch(r"[\s:;,/]*(?:and|also)?[\s:;,/]*", gap):
             name = prev_name  # parallel citation of the same case
-        out.append((RawCitation(
-            id=f"c{idx}",
-            raw_text=raw,
-            case_name=name,
-            reporter=raw,
-            year=_year(raw),
-            court=_infer_court(kind, raw),
-            claimed_holding=_holding(text, masked, s, e, name, matches),
-        ), s, e))
+        items.append({"s": s, "e": e, "kind": kind, "raw": _collapse(text[s:e]), "name": name})
         prev_end, prev_name = e, name
+    merged: List[dict] = []
+    for it in items:   # a docket beside a reporter citation of the same case is its metadata, never a second authority
+        prev = merged[-1] if merged else None
+        beside = prev is not None and _ADJACENT.fullmatch(text[prev["e"]:it["s"]]) is not None
+        if it["kind"] == "DOCKET" and beside and prev["kind"] != "DOCKET" and not prev.get("docket"):
+            prev.update(docket=it["raw"], e=it["e"])
+            continue
+        if it["kind"] != "DOCKET" and beside and prev["kind"] == "DOCKET":
+            merged[-1] = {**it, "docket": prev["raw"], "s": prev["s"], "name": it["name"] or prev["name"]}
+            continue
+        merged.append(it)
+    final = [it for it in merged if it["kind"] != "DOCKET" or it["name"]]   # a bare case number (the brief's own heading) is not a citation
+    spans = [(it["s"], it["e"], it["kind"]) for it in final]
+    out: List[Tuple[RawCitation, int, int]] = []
+    for idx, it in enumerate(final, start=1):
+        s, e = it["s"], it["e"]
+        dm = _DECIDED.match(text, e)
+        decided = parse_date(dm.group(1)) if dm else None
+        claim = _holding(text, masked, s, e, it["name"], spans)
+        for piece in filter(None, (it.get("docket"), _collapse(dm.group(0)).strip(" ,;()") if dm else None)):
+            claim = _clean_holding(claim.replace(piece, " "))   # metadata, not the proposition
+        docket_only = it["kind"] == "DOCKET"
+        rc = RawCitation(
+            id=f"c{idx}",
+            raw_text=it["raw"],
+            case_name=it["name"],
+            reporter=None if docket_only else it["raw"],
+            year=(decided.year if decided else None) if docket_only else _year(it["raw"]),   # a docket's year is when it was filed
+            court=None if docket_only else _infer_court(it["kind"], it["raw"]),
+            claimed_holding=claim,
+        )
+        if it.get("docket") or docket_only:
+            rc["docket"] = it["raw"] if docket_only else it["docket"]
+        if decided:
+            rc["decided_on"] = decided.isoformat()
+        out.append((rc, s, e))
     return out
 
 
