@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "created": "2026-10-24",
   "description": "CiteSafe golden evaluation set: realistic Indian brief snippets scored on three independent axes (citation status, precedent status, quotation accuracy). Four buckets: core, adversarial, edge/OOD, regression replays.",
   "provenance": "Ground truth comes only from IndianKanoon (judgment text fetched through the API on the build date; every judgment_passage and later_treatment passage is verbatim from that text) or from repo files that record live-verified results (scripts/sweep.py, tests/regression/cases.py, data/eval_gold_standard.json, src/statutory_registry.py). Never from model memory. Fabricated citations are invented by design. Re-validate quarterly: later treatment changes.",
@@ -304,9 +304,13 @@
       "input_text": "5. The Principal Commissioner has invoked Section 263 only because the assessment order does not discuss the claim at length. In CIT v. Gabriel India Ltd., (1993) 203 ITR 108 (Bom), the Bombay High Court held that an order cannot be called 'erroneous' merely because it does not contain an elaborate discussion, and that a fresh inquiry can be directed only after the Commissioner finds the order erroneous and prejudicial to the Revenue.",
       "target_citation": "(1993) 203 ITR 108 (Bom)",
       "expected_citation_status": "VERIFIED_GOOD_LAW",
-      "expected_precedent_status": "NO_ADVERSE_TREATMENT_FOUND",
+      "expected_precedent_status": "CAUTION_DISTINGUISHED",
       "expected_quotation_accuracy": "NOT_APPLICABLE",
-      "also_acceptable": {},
+      "also_acceptable": {
+        "expected_precedent_status": [
+          "NO_ADVERSE_TREATMENT_FOUND"
+        ]
+      },
       "expected_flags": [],
       "critical": false,
       "determinism": "live_index_dependent",
@@ -317,12 +321,19 @@
         "tax",
         "1990s"
       ],
-      "rationale": "Tax reporter of a High Court; IndianKanoon's title has the parties as 'CIT vs Gabriel India Ltd.' (the sweep lists them reversed).",
+      "rationale": "Tax reporter of a High Court; IndianKanoon's title has the parties as 'CIT vs Gabriel India Ltd.'. Another High Court (Karnataka, 5 June 2025) held it 'clearly distinguishable on facts' on this very point (an order with no discussion at all), so Distinguished is the correct later treatment; 'no adverse treatment' is accepted because the result depends on the live index.",
       "ground_truth": {
         "source": "https://indiankanoon.org/doc/279047/",
         "verified_on": "2026-10-24",
-        "method": "IndianKanoon header lists the cited reporter citation; title, court and date match. ([1993]203ITR108(BOM)) No adverse treatment of this proposition known to the dataset authors; the system's own check reads at most 5 citing judgments.",
-        "judgment_passage": "Such decision of the Income-tax Officer cannot be held to be \"erroneous\" simply because in his order he did not make an elaborate discussion in that regard."
+        "method": "IndianKanoon header lists the cited reporter citation; title, court and date match. ([1993]203ITR108(BOM)) No adverse treatment of this proposition known to the dataset authors; the system's own check reads at most 5 citing judgments. Later treatment confirmed on IndianKanoon 2026-10-25.",
+        "judgment_passage": "Such decision of the Income-tax Officer cannot be held to be \"erroneous\" simply because in his order he did not make an elaborate discussion in that regard.",
+        "later_treatment": [
+          {
+            "source": "https://indiankanoon.org/doc/142414909/",
+            "passage": "17. Similarly the judgments in the cases of Gabriel India Ltd. (supra), Sunbeam Auto Ltd. (supra), Globus Infocom Ltd. (supra) and Cyber Park Development and Construction Ltd. (supra) on which reliance is placed are clearly distinguishable on facts and in view of our finding above.",
+            "note": "The Pr. Commissioner Of Income-Tax v. TE Connectivity India Pvt. Ltd., ITA No. 53 of 2024, Karnataka High Court, 5 June 2025."
+          }
+        ]
       }
     },
     {
@@ -1507,6 +1518,13 @@
         "Every allowed citation status now also allows the precedent result that always comes with it (an audited status gets a treatment label, any other status NOT_AUDITED): CS-C08, CS-D02, CS-B08, CS-B10, CS-B11.",
         "CS-D02: no typo_pending flag expected; a misspelt party name with a correct citation is informational.",
         "CS-C04: NO_ADVERSE_TREATMENT_FOUND accepted (lenient only) while its documented known_gap stands; the expected answer is unchanged."
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-10-25",
+      "changes": [
+        "CS-A09: expected precedent CAUTION_DISTINGUISHED (Karnataka High Court, PCIT v. TE Connectivity India, 5 June 2025, para 17, verbatim in ground_truth); 'no adverse treatment' accepted (live index)."
       ]
     }
   ]

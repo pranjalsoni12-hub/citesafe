@@ -143,3 +143,48 @@ def test_a_review_the_cited_by_search_never_returns_is_found_by_its_parties():
     aa._CACHE.clear()
     got = aa.citing_candidates(KATTA_DOC_ID, "2022-08-25", search, doc_fn, "Katta Sujatha Reddy", case_name=KATTA["case_name"], court=SC)
     assert [c["url"] for c in got] == ["https://indiankanoon.org/doc/35702503/"]      # not another dispute of one party
+
+
+# ---------- root-cause pass 2026-10-25: the overruling judgment was found but never read (CS-C01, CS-B15) ----------
+
+def _hit(did, title, date, body=""):
+    return {"href": f"https://indiankanoon.org/doc/{did}/", "title": f"{title} on {date}", "docsource": SC, "publishdate": date, "body": body}
+
+
+def test_indiankanoons_own_relevance_order_keeps_an_old_larger_bench_among_those_read():
+    """Live: the name + adverse-words query returned Kesavananda 2nd, but ranking by headline wording then LATEST date dropped the 1973
+    judgment behind five 2008-2011 ones whose headlines carried treatment words."""
+    first = [_hit(43475503, "Mrs. Maneka Gandhi vs Union Of India", "1978-01-25"), _hit(257876, "Kesavananda Bharati vs State Of Kerala", "1973-04-24")]
+    later = [_hit(900 + i, f"Later Party {i} vs State", f"20{10 + i}-01-0{i + 1}", body="the decision was overruled") for i in range(6)]
+
+    def search(q):
+        return first if q.startswith('"I.C. Golak Nath"') and "supremecourt" in q else later
+    aa._CACHE.clear()
+    got = [aa.doc_id(c["url"]) for c in aa.citing_candidates("120358", "1967-02-27", search, lambda u: "", "I.C. Golak Nath",
+                                                             case_name="I.C. Golak Nath v. State of Punjab", court=SC)]
+    assert "257876" in got and len(got) == aa.MAX_CITING
+
+
+def test_held_not_to_be_good_law_is_overrule_wording():
+    assert "overrule" in aa.treatment_families("The view was held not to be good law by an eleven-judge Bench.")
+
+
+GOLAKNATH_TEXT = ("Kesavananda Bharati Sripadagalvaru vs State Of Kerala on 24 April, 1973\nBench: A, B, C, D, E, F, G, H, I, J, K, L\n\n"
+                  "10. In the third case namely Golak Nath v. State of Punjab [1967] (2) S.C.R. 762 the majority held that Parliament had no power.\n\n"
+                  "11. Therefore, the majority view in Golak Nath case overruled the view in Shankari Prasad case.\n\n"
+                  "12. The bench considered other matters at length before turning to the reference.\n\n"
+                  "13. The arguments on the 24th Amendment were heard over many days.\n\n"
+                  "2063. Let me summarise the discussion: (1) The majority decision in Golaknath is not correct and should be overruled.")
+
+
+def test_a_joined_spelling_names_the_case_and_the_case_as_object_is_the_window_read():
+    cites, sides = ["air1967sc1643", "1967scr2762"], [["golak", "nath"], ["state", "punjab"]]
+    ws = aa.windows(GOLAKNATH_TEXT, cites, sides, [["golak", "nath"]])
+    assert any("Golaknath is not correct" in w["text"] for w in ws)          # 'Golaknath' (one word) names it
+    best = aa.best_window(ws, [["golak", "nath"]])
+    assert "Golaknath is not correct and should be overruled" in best["text"]   # the case overruled, not the case overruling another
+
+
+def test_a_joined_spelling_never_reaches_an_institutional_side():
+    named = aa._namer("Golak Nath v. State of Punjab was decided in 1967.", ["air1967sc1643"], [["golak", "nath"], ["state", "punjab"]], [["golak", "nath"]])
+    assert named("The majority decision in Golaknath is not correct.") and not named("The statepunjab notification was issued.")

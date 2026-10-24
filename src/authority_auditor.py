@@ -42,6 +42,7 @@ PLAIN = {NO_ADVERSE: "No adverse treatment found", CAUTION: "Distinguished / con
 
 MAX_CITING = 5          # later judgments read per citation
 MAX_LLM = 3             # model calls per citation
+RELEVANCE_SLOTS = 2     # of the MAX_CITING read, kept for IndianKanoon's own top hits of the name + adverse-words query
 CACHE_TTL_S = 30 * 24 * 3600
 TREATMENT_QUERY = ('overruled ORR "per incuriam" ORR "no longer good law" ORR "not good law" ORR doubted ORR "larger bench" ORR superseded ORR '
                    'distinguished ORR recalled ORR "review petition"')
@@ -112,7 +113,7 @@ def can_overrule(citing: Dict[str, Any], cited: Dict[str, Any]) -> str:
 # ---------- the pre-filter ----------
 _I = re.IGNORECASE
 _FAMILIES: Dict[str, List[re.Pattern]] = {
-    "overrule": [re.compile(r"\boverrul\w*", _I), re.compile(r"\bno\s+longer\s+(?:a\s+)?good\s+law\b", _I), re.compile(r"\bnot\s+(?:a\s+)?good\s+law\b", _I),
+    "overrule": [re.compile(r"\boverrul\w*", _I), re.compile(r"\bno\s+longer\s+(?:a\s+)?good\s+law\b", _I), re.compile(r"\bnot\s+(?:to\s+be\s+)?(?:a\s+)?good\s+law\b", _I),
                  re.compile(r"\bcannot\s+be\s+approved\b", _I), re.compile(r"\bper\s+incuriam\b", _I), re.compile(r"\bdoes\s+not\s+lay\s+down\s+(?:the\s+)?correct\s+law\b", _I)],
     "refer": [re.compile(r"\bdoubt(?:ed|ing)\b", _I), re.compile(r"\b(?:refer\w*|reference|placed?)\b[^.]{0,80}\blarger\s+bench\b", _I),
               re.compile(r"\brequires?\s+(?:re-?consideration|reconsideration)\b", _I)],
@@ -186,7 +187,8 @@ def _namer(text: str, cites: Sequence[str], sides: Sequence[Sequence[str]], shor
         if not (full and short):
             return False
         words = set(re.findall(r"[a-z]+", (t or "").lower()))
-        return any(all(w in words for w in sd) for sd in short)
+        # the distinctive short name, also written as one word ('Golaknath' for 'Golak Nath': 62 times in Kesavananda Bharati)
+        return any(all(w in words for w in sd) or (len(sd) >= 2 and "".join(sd) in words) for sd in short)
     return named
 
 
@@ -223,6 +225,7 @@ def windows(text: str, cites: Sequence[str], sides: Sequence[Sequence[str]], sho
         lo, hi = max(0, i - 1), min(len(paras), i + 2)
         span = paras[lo:hi]
         fams: List[str] = []
+        abouts: List[str] = []
         for j, q in enumerate(span):
             kind = attribution(q.text, [r.text for r in paras[lo + j + 1:lo + j + 4]])
             if kind == "COUNSEL":
@@ -231,9 +234,29 @@ def windows(text: str, cites: Sequence[str], sides: Sequence[Sequence[str]], sho
             if _REJECTED_PLEA.search(about):
                 about = _REJECTED_PLEA.sub(" ", about)
             fams += [x for x in treatment_families(about) if x not in fams]
+            abouts.append(about)
         if fams:
-            out.append({"para": i, "start": paras[lo].start, "text": "\n\n".join(q.text for q in span), "families": fams})
+            out.append({"para": i, "start": paras[lo].start, "text": "\n\n".join(q.text for q in span), "families": fams,
+                        "about": " ".join(a for a in abouts if a)})
     return out
+
+
+# the cited case as the OBJECT of the treatment ('the majority decision in Golaknath is not correct and should be overruled'), not the cited case
+# overruling something else ('the majority view in Golak Nath case overruled the view in Shankari Prasad')
+_TREATED = (r"\b(?:is|was|be|been|are|were|stands?)\s+(?:hereby\s+|accordingly\s+|therefore\s+|also\s+)?(?:not\s+correct|wrong(?:ly\s+decided)?|"
+            r"(?:prospectively\s+)?over-?ruled|no\s+longer\s+good\s+law|not\s+(?:to\s+be\s+)?good\s+law|per\s+incuriam)\b")
+_OBJECT = re.compile(_TREATED + r"|\bwe\s+(?:hereby\s+)?overrule\b", _I)
+
+
+def best_window(ws: List[Dict[str, Any]], short: Sequence[Sequence[str]] = ()) -> Dict[str, Any]:
+    """The window the model reads: the most severe treatment family; then the one where the cited case's own name is followed, in the same
+    clause, by the treatment ('Golaknath is not correct and should be overruled'); then any naming sentence with a passive treatment."""
+    anchored = [re.compile(r"\b" + r"\s*".join(map(re.escape, sd)) + r"\b(?:['’]s)?(?:\s+case)?[^.;]{0,60}?" + _TREATED, _I) for sd in short if sd]
+
+    def score(x: Dict[str, Any]) -> tuple:
+        about = x.get("about") or x["text"]
+        return (max((SEVERITY_FAMILY.get(f, 0) for f in x["families"]), default=0), any(rx.search(about) for rx in anchored), bool(_OBJECT.search(about)))
+    return max(ws, key=score)
 
 
 _UNDER_REVIEW = re.compile(r"\b(?:judgment|order)\s+under\s+review\b|\bimpugned\s+judgment\s+of\s+this\s+court\b", _I)
@@ -557,12 +580,12 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
     if hit and time.time() - hit[0] < CACHE_TTL_S:
         return hit[1]
     seen: Dict[str, Dict[str, Any]] = {}
-    for q in _queries(cited_id, name):
+    for qi, q in enumerate(_queries(cited_id, name)):
         try:
             hits = search_fn(q) or []
         except Exception:
             hits = []
-        for h in hits:
+        for pos, h in enumerate(hits):
             url = h.get("href") or ""
             did = doc_id(url)
             if not did or did == cited_id or did in seen:
@@ -574,7 +597,7 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
                 continue                                     # subordinate courts never overrule
             signal = 1 if treatment_families(h.get("body") or "") else 0
             seen[did] = {"url": f"https://indiankanoon.org/doc/{did}/", "title": h.get("title") or "", "court": h.get("docsource") or "",
-                         "date": when, "_signal": signal}
+                         "date": when, "_signal": signal, "_rel": (qi, pos)}
     if name and case_name:   # the same dispute, later: Siddamsetty Infra vs Katta Sujatha Reddy (2024 INSC 861) recalled Katta (2022)
         from src.retriever import ik_doctype
         dt = ik_doctype(court)
@@ -590,8 +613,16 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
             if court_tier(h.get("docsource")) is None or court_tier(h.get("docsource")) < 1:
                 continue
             seen[did] = {"url": f"https://indiankanoon.org/doc/{did}/", "title": h.get("title") or "", "court": h.get("docsource") or "",
-                         "date": when, "_signal": 2}
-    ranked = sorted(seen.values(), key=lambda c: (c["_signal"], court_tier(c["court"]) or 0, c["date"] or ""), reverse=True)[:MAX_CITING]
+                         "date": when, "_signal": 2, "_rel": (99, 0)}
+    by_rank = sorted(seen.values(), key=lambda c: (c["_signal"], court_tier(c["court"]) or 0, c["date"] or ""), reverse=True)
+    # IndianKanoon's own relevance order for the most decisive query (the case's name with adverse words, Supreme Court) keeps RELEVANCE_SLOTS
+    # places: a headline rarely shows the treatment words, and 'latest first' dropped Kesavananda (1973) for Golak Nath and Puttaswamy
+    # (2017) for ADM Jabalpur behind later judgments (root-cause pass 2026-10-25, CS-C01 / CS-B15)
+    floor = court_tier(court)
+    relevant = [c for c in sorted(seen.values(), key=lambda c: c["_rel"])
+                if c["_rel"][0] == 0 and c["_signal"] < 2 and (floor is None or (court_tier(c["court"]) or 0) >= floor)][:RELEVANCE_SLOTS]
+    chosen = {c["url"] for c in list({c["url"]: c for c in [c for c in by_rank if c["_signal"] == 2] + relevant + by_rank}.values())[:MAX_CITING]}
+    ranked = [c for c in by_rank if c["url"] in chosen]   # which are read changes; the reading order (headline treatment words first) does not
     for c in ranked:
         try:
             c["text"] = doc_fn(c["url"]) or ""
@@ -776,7 +807,7 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
         if judge_fn is None:      # treatment wording nobody could read: the result is 'not checked', never a clean bill
             unjudged += 1
             break
-        w = max(ws, key=lambda x: max((SEVERITY_FAMILY.get(f, 0) for f in x["families"]), default=0))
+        w = best_window(ws, short)
         citing = {"tier": court_tier(c["court"]), "court": c["court"], "bench": bench_size(c.get("text"))}
         gate = can_overrule(citing, cited)
         # a review of the SAME dispute in the SAME court may recall the judgment whatever the bench size (2024 INSC 861 recalled Katta Sujatha Reddy)

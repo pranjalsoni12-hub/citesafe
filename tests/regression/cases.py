@@ -171,3 +171,18 @@ BARE_CITATION_CASES = [
     ("court-as-subject", "In Vishaka v. State of Rajasthan, (1997) 6 SCC 241, the Supreme Court treated expenditure on the welfare of employees "
                          "as a deductible business expense under Section 37 of the Income-tax Act, 1961.", "MISQUOTED_JUDGMENT"),
 ]
+
+# Root-cause pass on the clean baseline (2026-10-25). (id, brief sentence, expected case name): a comma inside an official party's name
+# ('Additional District Magistrate, Jabalpur') is part of the name (CS-B15: extracted as 'Jabalpur v. Shivkant Shukla', so the right
+# judgment was refused as 'does not match the cited parties').
+PARTY_COMMA_CASES = [
+    ("designation-comma-place", "In Additional District Magistrate, Jabalpur v. Shivkant Shukla, (1976) 2 SCC 521, the Supreme Court held that x.",
+     "Additional District Magistrate, Jabalpur v. Shivkant Shukla"),
+    ("collector-comma-place", "See Collector, Bombay v. Foo Ltd., (1990) 1 SCC 1.", "Collector, Bombay v. Foo Ltd."),
+    ("commissioner-of-tax-comma-city", "In Commissioner of Income Tax, Delhi v. Foo Ltd., (1990) 1 SCC 1, the Court held that x.",
+     "Commissioner of Income Tax, Delhi v. Foo Ltd."),
+    ("respondent-office-comma-place", "In Foo Ltd. v. Collector of Customs, Bombay, (1990) 1 SCC 1, the Court held that x.",
+     "Foo Ltd. v. Collector of Customs, Bombay"),
+    ("lead-in-comma-is-not-a-party", "Before the Tribunal, Foo v. Bar, (1990) 1 SCC 1, was relied upon.", "Foo v. Bar"),
+    ("plain-pair-unchanged", "In Foo v. Bar, (1990) 1 SCC 1, the Court held that x.", "Foo v. Bar"),
+]

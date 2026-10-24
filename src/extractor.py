@@ -64,7 +64,13 @@ _DECIDED = re.compile(r"[\s,;(]*(?:dated|decided\s+on|judgment\s+dated|order\s+d
                       re.I)
 
 _TOK = r"(?:[A-Z][\w.&'’\-/]*|\([A-Za-z]{1,5}\)|of|and|&|for|by)"
-_PARTY = rf"{_TOK}(?:\s+{_TOK}){{0,9}}"
+# A comma belongs INSIDE an official party's name when an office or institution is followed by its place ('Additional District Magistrate,
+# Jabalpur'; 'Commissioner of Income Tax, Delhi'; root-cause pass 2026-10-25, CS-B15). 'Court' and 'Tribunal' are left out: 'Before the
+# Tribunal, Foo v. Bar' is a lead-in, not a party.
+_OFFICE = (r"(?:Magistrate|Collector|Commissioner|Officer|Registrar|Tahsildar|Mamlatdar|Secretary|Director|Superintendent|Inspector|Controller|"
+           r"Corporation|Municipality|Bank|Council|Board|Authority|Committee|Panchayat|Trust|Society|Tax|Taxes|Customs|Excise|Police)")
+_TOKC = rf"(?:{_OFFICE},(?=\s+[A-Z])|{_TOK})"
+_PARTY = rf"{_TOKC}(?:\s+{_TOKC}){{0,9}}"
 _NAME_RE = re.compile(
     rf"(?P<p1>{_PARTY})\s+(?:v\.?|vs\.?|Vs\.?|versus)\s+(?P<p2>{_PARTY})$"
 )

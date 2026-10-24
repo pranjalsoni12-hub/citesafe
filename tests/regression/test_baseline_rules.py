@@ -74,3 +74,13 @@ def test_attributed_claim(claim, attributed):
 def test_signalled_only(claim, signalled):
     c = cit(name="Vishaka v. State of Rajasthan", reporter="(1997) 6 SCC 241", hold=claim)
     assert verifier.signalled_only(c) is signalled
+
+
+from tests.regression.cases import PARTY_COMMA_CASES  # noqa: E402
+
+
+@pytest.mark.parametrize("case", PARTY_COMMA_CASES, ids=[c[0] for c in PARTY_COMMA_CASES])
+def test_a_comma_inside_an_official_party_name(case):
+    from src.extractor import extract_citations
+    _id, text, expected = case
+    assert [c["case_name"] for c in extract_citations(text)] == [expected]
