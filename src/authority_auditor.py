@@ -43,7 +43,8 @@ PLAIN = {NO_ADVERSE: "No adverse treatment found", CAUTION: "Distinguished / con
 MAX_CITING = 5          # later judgments read per citation
 MAX_LLM = 3             # model calls per citation
 CACHE_TTL_S = 30 * 24 * 3600
-TREATMENT_QUERY = 'overruled ORR "per incuriam" ORR "no longer good law" ORR "not good law" ORR doubted ORR "larger bench" ORR superseded ORR distinguished'
+TREATMENT_QUERY = ('overruled ORR "per incuriam" ORR "no longer good law" ORR "not good law" ORR doubted ORR "larger bench" ORR superseded ORR '
+                   'distinguished ORR recalled ORR "review petition"')
 
 # ---------- the hierarchy ----------
 _TRIBUNAL = re.compile(r"\b(?:tribunal|itat|nclat|nclt|cestat|appellate\s+authority|commission|forum|board|authority\s+for\s+advance)\b", re.I)
@@ -118,7 +119,9 @@ _FAMILIES: Dict[str, List[re.Pattern]] = {
     "supersede": [re.compile(r"\bsupersed\w*", _I), re.compile(r"\b(?:in\s+view\s+of|by\s+virtue\s+of|after|following|post)\s+the\s+(?:\d{4}\s+)?amendment", _I),
                   re.compile(r"\blegislat(?:ure|ive)\b[^.]{0,80}\b(?:overc[oa]me|nullif\w*|amend\w*|altered|removed\s+the\s+basis)", _I),
                   re.compile(r"\bno\s+longer\s+(?:holds?\s+the\s+field|survives?|applies|good)\b", _I), re.compile(r"\binsertion\s+of\s+(?:section|sub-section|clause|explanation)", _I)],
-    "reverse": [re.compile(r"\b(?:reversed|set\s+aside)\b", _I)],
+    "reverse": [re.compile(r"\b(?:reversed|set\s+aside)\b", _I),
+                re.compile(r"\brecall(?:ed|s)?\s+(?:the|its|our|this)\s+(?:earlier\s+)?(?:judgment|order|decision)\b", _I),   # never 'To recall, ...'
+                re.compile(r"\breview\s+petitions?\s+(?:is|are|stands?)\s+allowed\b", _I)],
     "distinguish": [re.compile(r"\bdistinguish\w*", _I), re.compile(r"\bconfined\s+to\s+(?:its|the)\s+(?:own\s+)?facts\b", _I)],
 }
 _NEGATED = re.compile(
@@ -205,12 +208,14 @@ def _about_the_case(text: str, named: Callable[[str], bool]) -> str:
     return " ".join(keep)
 
 
-def windows(text: str, cites: Sequence[str], sides: Sequence[Sequence[str]], short: Sequence[Sequence[str]] = ()) -> List[Dict[str, Any]]:
+def windows(text: str, cites: Sequence[str], sides: Sequence[Sequence[str]], short: Sequence[Sequence[str]] = (),
+            also: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
     """Every [N-1, N, N+1] window around a paragraph that names the cited case and carries treatment wording ABOUT IT, with the families found.
     A party's argument is not the court's treatment, and neither is a plea the bench rejected ('the contention that X is per incuriam cannot be
     accepted'); `retrieval.attribution` tells them apart."""
     paras = paragraphs(text)
-    named = _namer(text, cites, sides, short)
+    base = _namer(text, cites, sides, short)
+    named = (lambda t: base(t) or also(t)) if also else base   # `also`: how a judgment in the SAME dispute refers back to it
     out: List[Dict[str, Any]] = []
     for i, p in enumerate(paras):
         if not named(p.text):
@@ -231,6 +236,35 @@ def windows(text: str, cites: Sequence[str], sides: Sequence[Sequence[str]], sho
     return out
 
 
+_UNDER_REVIEW = re.compile(r"\b(?:judgment|order)\s+under\s+review\b|\bimpugned\s+judgment\s+of\s+this\s+court\b", _I)
+_REVIEW_HEAD = re.compile(r"\breview\s+petition|\breview\s+jurisdiction|\binherent\s+jurisdiction", _I)
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def same_dispute(case_name: str, title: str) -> bool:
+    """The later judgment is between the same parties, in either order (the losing side files the appeal or review: 'Siddamsetty Infra vs
+    Katta Sujatha Reddy' reviews 'Katta Sujatha Reddy vs Siddamsetty Infra')."""
+    from src.fuzzy import parties_match
+    from src.retriever import split_parties
+    if not case_name:
+        return False
+    sides = split_parties(case_name)
+    return parties_match(case_name, title) or (len(sides) == 2 and parties_match(f"{sides[1]} v. {sides[0]}", title))
+
+
+def dated_reference(cited_date: str) -> Callable[[str], bool]:
+    """How a later judgment in the SAME dispute names the cited one without its parties: 'the judgment of this Court dated 25 August 2022'
+    (also 25.08.2022 / 25-08-2022), or 'the judgment under review'. Used only when the parties match."""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", cited_date or "")
+    if not m:
+        return lambda t: bool(_UNDER_REVIEW.search(t or ""))
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    words = rf"{d}(?:st|nd|rd|th)?\s+{_MONTH_NAMES[mo - 1]},?\s+{y}"
+    nums = rf"0?{d}\s*[./-]\s*0?{mo}\s*[./-]\s*{y}"
+    rx = re.compile(rf"\b(?:judgment|order|decision)\b[^.;]{{0,40}}\bdated\s+(?:{words}|{nums})\b", _I)
+    return lambda t: bool(rx.search(t or "") or _UNDER_REVIEW.search(t or ""))
+
+
 _REJECTED_PLEA = re.compile(r"\b(?:contention|submission|argument|plea)s?\b[^.]{0,160}\b(?:cannot\s+be\s+accepted|is\s+rejected|has\s+no\s+merit|is\s+misconceived)\b", _I)
 
 
@@ -246,7 +280,9 @@ Classify `treatment` as exactly one of:
 - "OVERRULED": the later court overrules the cited case, holds it per incuriam, or says it is no longer good law.
 - "BENCH_CONFLICT": the later court doubts the cited case or refers the question to a larger bench without deciding it.
 - "SUPERSEDED_BY_STATUTE": the later court says an amendment of the statute has taken away the basis of the cited holding.
-- "REVERSED": the later judgment decides an appeal or review of the SAME dispute and sets the cited judgment aside.
+- "REVERSED": the later judgment decides an appeal or review of the SAME dispute and sets aside or recalls the cited judgment.
+  A judgment between the SAME parties (in either order) that says it recalls or sets aside "the judgment of this Court dated ..." the cited
+  case was decided on is REVERSED, even when the excerpt also quotes or discusses the cited judgment's own reasoning.
 - "DISTINGUISHED": the later court distinguishes the cited case or confines it to its own facts.
 - "NOT_ADVERSE": the cited case is followed, approved, explained or only mentioned; or the adverse words are a party's argument, or are about some
   OTHER judgment, not the cited case.
@@ -323,7 +359,7 @@ def check_statutory_volatility(cited_case: Dict[str, Any], asserted_proposition:
     for entry in sr.REGISTRY:
         if not sr.match_case(entry, cited_case, tier, decided):
             continue
-        s = {**sr.screen(asserted_proposition, entry), "entry": entry}
+        s = {**sr.screen(asserted_proposition, entry, sr.matched_landmark(entry, cited_case)), "entry": entry}
         if best is None or sr._RANK[s["verdict"]] > sr._RANK[best["verdict"]]:
             best = s
     return best
@@ -511,10 +547,12 @@ def _queries(cited_id: str, name: str) -> List[str]:
     return qs
 
 
-def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_fn: Callable, name: str = "") -> List[Dict[str, Any]]:
-    """The later judgments that cite the case and use treatment words, ranked: a search headline that shows treatment wording first, then the
-    higher court, then the later date. Cached per cited document (it does not depend on the brief)."""
-    key = f"{cited_id}|{name}"
+def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_fn: Callable, name: str = "", *, case_name: str = "",
+                      court: str = "") -> List[Dict[str, Any]]:
+    """The later judgments that cite the case and use treatment words, ranked: a later judgment in the SAME dispute first (an appeal or review:
+    IndianKanoon often does not list it as citing the judgment it reverses, so one title search by the parties finds it), then a search headline
+    that shows treatment wording, then the higher court, then the later date. Cached per cited document (it does not depend on the brief)."""
+    key = f"{cited_id}|{name}|{case_name}"
     hit = _CACHE.get(key)
     if hit and time.time() - hit[0] < CACHE_TTL_S:
         return hit[1]
@@ -537,6 +575,22 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
             signal = 1 if treatment_families(h.get("body") or "") else 0
             seen[did] = {"url": f"https://indiankanoon.org/doc/{did}/", "title": h.get("title") or "", "court": h.get("docsource") or "",
                          "date": when, "_signal": signal}
+    if name and case_name:   # the same dispute, later: Siddamsetty Infra vs Katta Sujatha Reddy (2024 INSC 861) recalled Katta (2022)
+        from src.retriever import ik_doctype
+        dt = ik_doctype(court)
+        try:
+            hits = search_fn(f'title: "{name}"' + (f" doctypes: {dt}" if dt else "")) or []
+        except Exception:
+            hits = []
+        for h in hits:
+            did = doc_id(h.get("href") or "")
+            when = _iso(h.get("publishdate")) or title_date(h.get("title") or "")
+            if not did or did == cited_id or not same_dispute(case_name, h.get("title") or "") or (cited_date and (not when or when <= cited_date)):
+                continue
+            if court_tier(h.get("docsource")) is None or court_tier(h.get("docsource")) < 1:
+                continue
+            seen[did] = {"url": f"https://indiankanoon.org/doc/{did}/", "title": h.get("title") or "", "court": h.get("docsource") or "",
+                         "date": when, "_signal": 2}
     ranked = sorted(seen.values(), key=lambda c: (c["_signal"], court_tier(c["court"]) or 0, c["date"] or ""), reverse=True)[:MAX_CITING]
     for c in ranked:
         try:
@@ -707,14 +761,16 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
     claim = (v.get("claim") or "").strip()
     cites, sides = mention_keys(v.get("case_name") or "", [v.get("citation") or "", v.get("reporter") or ""] + parallel_citations(cited_text))
     short = short_names(v.get("case_name") or "")
-    candidates = citing_candidates(cited_id, cited_date, search_fn, doc_fn, search_name(v.get("case_name") or ""))
+    candidates = citing_candidates(cited_id, cited_date, search_fn, doc_fn, search_name(v.get("case_name") or ""), case_name=v.get("case_name") or "",
+                                   court=v.get("court") or "")
     findings: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
     calls = unjudged = 0
     # candidates come ranked (treatment wording in the headline, higher court, later date)
     for c in candidates:
         if calls >= MAX_LLM:
             break
-        ws = windows(c.get("text") or "", cites, sides, short)
+        same = same_dispute(v.get("case_name") or "", c["title"])
+        ws = windows(c.get("text") or "", cites, sides, short, also=dated_reference(cited_date) if same else None)
         if not ws:
             continue
         if judge_fn is None:      # treatment wording nobody could read: the result is 'not checked', never a clean bill
@@ -723,8 +779,8 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
         w = max(ws, key=lambda x: max((SEVERITY_FAMILY.get(f, 0) for f in x["families"]), default=0))
         citing = {"tier": court_tier(c["court"]), "court": c["court"], "bench": bench_size(c.get("text"))}
         gate = can_overrule(citing, cited)
-        from src.fuzzy import parties_match
-        same = bool(v.get("case_name")) and parties_match(v["case_name"], c["title"])
+        # a review of the SAME dispute in the SAME court may recall the judgment whatever the bench size (2024 INSC 861 recalled Katta Sujatha Reddy)
+        review = same and court_identity(c["court"]) == court_identity(v.get("court")) and bool(_REVIEW_HEAD.search((c.get("text") or "")[:4000]))
         calls += 1
         try:
             ans = judge_fn(v.get("case_name") or v.get("citation") or "", claim, c["title"], w["text"]) or {}
@@ -739,7 +795,7 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
             if found:
                 actor = found
                 gate = can_overrule({"tier": court_tier(found["court"]), "court": found["court"], "bench": bench_size(found.get("text"))}, cited)
-                same = bool(v.get("case_name")) and parties_match(v["case_name"], found["title"])
+                same = same_dispute(v.get("case_name") or "", found["title"])
         about = _about_the_case(w["text"], _namer(c.get("text") or "", cites, sides, short))
         if actor is c and str(ans.get("treatment") or "").upper() == "OVERRULED" and (court_tier(c["court"]) or 0) >= (cited["tier"] or 9) \
                 and (reported_only(about) or reported_only(w["text"]) or (_LARGER.search(about) and gate != "ELIGIBLE")):
@@ -749,11 +805,11 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
             if found:
                 actor = found
                 gate = "ELIGIBLE"
-                same = bool(v.get("case_name")) and parties_match(v["case_name"], found["title"])
+                same = same_dispute(v.get("case_name") or "", found["title"])
             else:
                 gate = "ELIGIBLE"
                 actor = {**c, "reported": True}   # the label rests on this court's record; it is NOT shown as the judgment that did it
-        label = decide(ans, w["families"], gate, same)
+        label = decide(ans, w["families"], "ELIGIBLE" if review and actor is c and str(ans.get("treatment") or "").upper() == "REVERSED" else gate, same)
         if label:
             findings.append((label, actor, {**ans, "_excerpt": w["text"]}))
     if not findings and unjudged:

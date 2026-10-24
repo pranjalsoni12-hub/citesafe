@@ -30,6 +30,7 @@ class Landmark(BaseModel):
     case_name: str
     citations: List[str]
     ik_doc_ids: List[str]
+    survives: List[str] = []     # regexes: points of THIS judgment the amendment left standing (a clause naming one is never flagged)
 
 
 class ClassRule(BaseModel):
@@ -72,8 +73,11 @@ SSANGYONG = Authority(case_name="Ssangyong Engineering & Construction Co. Ltd. v
                       url="https://indiankanoon.org/doc/95111828/", bench_metric="Supreme Court of India, Division Bench")
 MAYAVTI = Authority(case_name="Mayavati Trading Pvt. Ltd. v. Pradyuat Deb Burman", citation="(2019) 8 SCC 714", url="https://indiankanoon.org/doc/43502055/",
                     bench_metric="Supreme Court of India, Three-Judge Bench")
-KATTA = Authority(case_name="Katta Sujatha Reddy v. Siddamsetty Infra Projects Pvt. Ltd.", citation="decided 25 August, 2022",
-                  url="https://indiankanoon.org/doc/64833870/", bench_metric="Supreme Court of India, Three-Judge Bench")
+# Katta Sujatha Reddy v. Siddamsetty Infra Projects (25 August 2022, doc 64833870) is NOT an authority here: it was recalled on review
+# (para 52 of the review below). The review itself states the pre-amendment position in its own words (para 32: 'Section 10, before the
+# amendment, conferred courts with the discretion to provide a decree for specific performance') and leaves the transition question open.
+SIDDAMSETTY_REVIEW = Authority(case_name="Siddamsetty Infra Projects Pvt. Ltd. v. Katta Sujatha Reddy", citation="2024 INSC 861",
+                               url="https://indiankanoon.org/doc/35702503/", bench_metric="Supreme Court of India, Three-Judge Bench")
 
 _AWARD = r"\baward|section\s*34\b|\bs\.\s*34\b|set(?:ting)?\s+aside"
 _S11 = [r"section\s*11\b", r"\bs\.\s*11\b", r"\b11\s*\(\s*6\s*\)", r"chief\s+justice", r"\bdesignate\b", r"referral\s+(?:court|stage)",
@@ -100,6 +104,15 @@ ARBITRATION_2015 = StatutoryOverride(
         Landmark(case_name="SBP & Co. v. Patel Engineering Ltd.", citations=["(2005) 8 SCC 618"], ik_doc_ids=["1641452", "1820512"]),
         Landmark(case_name="National Insurance Co. Ltd. v. Boghara Polyfab Pvt. Ltd.", citations=["(2009) 1 SCC 267", "AIR 2009 SC 170"],
                  ik_doc_ids=["1243245"]),
+        # Ssangyong did away with parts of it (para 28: its para 42.1 'is no longer a ground'; Western Geco 'as explained in paragraphs 28 and
+        # 29 of Associate Builders' no longer obtains; para 30: perversity no longer 'public policy') and KEPT others: justice or morality 'as
+        # would shock the conscience of the Court as understood in Associate Builders', s.28(3) 'amended to bring it in line with' it (the
+        # construction of the contract is for the arbitrator unless not a possible one), and its para 42.2 (an award with no reasons).
+        Landmark(case_name="Associate Builders v. Delhi Development Authority", citations=["(2015) 3 SCC 49", "AIR 2015 SC 620"],
+                 ik_doc_ids=["31621011"],
+                 survives=[r"shocks?\s+the\s+conscience", r"most\s+basic\s+notions", r"justice\s+(?:or|and)\s+morality",
+                           r"possible\s+(?:view|one|construction|interpretation)", r"construction\s+of\s+the\s+(?:terms\s+of\s+the\s+)?contract",
+                           r"\bno\s+reasons\b"]),
     ],
     issues=[
         StatutoryIssue(
@@ -117,7 +130,9 @@ ARBITRATION_2015 = StatutoryOverride(
                       "corruption, the fundamental policy of Indian law and the most basic notions of morality or justice, without a review on "
                       "the merits. The expansion of 'public policy' in Saw Pipes and Western Geco (an award contrary to substantive law or the "
                       "terms of the contract, patent illegality as a facet of public policy; the judicial-approach / Wednesbury review) has been "
-                      "done away with (Ssangyong, para 12)."),
+                      "done away with (Ssangyong, para 12); so has Western Geco 'as explained in paragraphs 28 and 29 of Associate Builders', and "
+                      "a decision which is perverse, as understood in paragraphs 31 and 32 of Associate Builders, is no longer a ground under "
+                      "'public policy of India' (Ssangyong, paras 23 and 30)."),
             governing=SSANGYONG),
         StatutoryIssue(
             name="patent illegality",
@@ -129,7 +144,8 @@ ARBITRATION_2015 = StatutoryOverride(
                   "erroneous application of law and re-appreciation of evidence. Cite the amended provision alongside this judgment."),
             override=("Section 34(2A), inserted by the 2015 Amendment, makes patent illegality appearing on the face of the award a ground for "
                       "domestic awards only; it is not available for an international commercial arbitration and is no longer a facet of "
-                      "'public policy' (Ssangyong)."),
+                      "'public policy' (Ssangyong). Paragraph 42.1 of Associate Builders, 'a mere contravention of the substantive law of India, "
+                      "by itself, is no longer a ground available to set aside an arbitral award' (Ssangyong, para 28)."),
             governing=SSANGYONG),
         StatutoryIssue(
             name="the scope of the Section 11 court",
@@ -158,9 +174,10 @@ SPECIFIC_RELIEF_2018 = StatutoryOverride(
     override_notice=("The 2018 Amendment substituted Section 10 of the Specific Relief Act, 1963: specific performance of a contract shall be "
                      "enforced by the court, subject to Sections 11(2), 14 and 16, and is no longer a discretionary remedy refused because "
                      "damages are adequate."),
-    transition_note=("Katta Sujatha Reddy v. Siddamsetty Infra Projects (Supreme Court, 25 August 2022) held that the substituted Section 10 is "
-                     "substantive and does not apply retrospectively; contracts and proceedings governed by the unamended Act keep the discretionary "
-                     "standard. Confirm which regime governs your matter."),
+    transition_note=("Katta Sujatha Reddy v. Siddamsetty Infra Projects (Supreme Court, 25 August 2022), which held the substituted Section 10 "
+                     "prospective, was recalled on review (Siddamsetty Infra Projects v. Katta Sujatha Reddy, 2024 INSC 861, 8 November 2024); the "
+                     "review did not decide whether the amendment reaches contracts made before 1 October 2018. Confirm which regime governs your "
+                     "matter."),
     class_rule=ClassRule(decided_before="2018-10-01"),
     issues=[StatutoryIssue(
         name="specific performance as a discretionary remedy",
@@ -173,10 +190,10 @@ SPECIFIC_RELIEF_2018 = StatutoryOverride(
         override=("Section 10 of the Specific Relief Act, 1963, as substituted by the 2018 Amendment, provides that specific performance of a "
                   "contract shall be enforced by the court, subject to Sections 11(2), 14 and 16: it is no longer a discretionary remedy refused "
                   "because damages are adequate."),
-        governing=KATTA)],
+        governing=SIDDAMSETTY_REVIEW)],
     acknowledgements=[r"2018\s+amendment", r"amendment\s+act,?\s+2018", r"act\s+(?:no\.?\s*)?18\s+of\s+2018", r"post[- ]amendment", r"\bas\s+amended\b",
                       r"\bunamended\b", r"substituted\s+section\s*10", r"katta\s+sujatha"],
-    recognised_in=KATTA, governing=KATTA)
+    recognised_in=SIDDAMSETTY_REVIEW, governing=SIDDAMSETTY_REVIEW)
 
 REGISTRY: List[StatutoryOverride] = [ARBITRATION_2015, SPECIFIC_RELIEF_2018]
 
@@ -196,21 +213,24 @@ def _any(pats: List[str], text: str) -> bool:
     return any(re.search(p, text, re.I) for p in pats)
 
 
-def match_case(entry: StatutoryOverride, v: Dict[str, Any], tier: Optional[int], decided: str) -> bool:
-    """Is the cited judgment one this entry covers? IndianKanoon id, report citation or BOTH parties (never a short name); or the class rule."""
+def matched_landmark(entry: StatutoryOverride, v: Dict[str, Any]) -> Optional[Landmark]:
+    """The landmark of this entry the cited judgment is: IndianKanoon id, report citation or BOTH parties (never a short name)."""
     from src.authority_auditor import doc_id
     from src.fuzzy import parties_match
-    if not entry.active:
-        return False
     did = doc_id(v.get("url"))
     cites = {_norm(c) for c in (v.get("citation"), v.get("reporter")) if c}
     for lm in entry.landmarks:
-        if did and did in lm.ik_doc_ids:
-            return True
-        if cites & {_norm(c) for c in lm.citations}:
-            return True
-        if v.get("case_name") and parties_match(lm.case_name, v["case_name"]):
-            return True
+        if (did and did in lm.ik_doc_ids) or (cites & {_norm(c) for c in lm.citations}) or (v.get("case_name") and parties_match(lm.case_name, v["case_name"])):
+            return lm
+    return None
+
+
+def match_case(entry: StatutoryOverride, v: Dict[str, Any], tier: Optional[int], decided: str) -> bool:
+    """Is the cited judgment one this entry covers? A landmark (`matched_landmark`), or the class rule."""
+    if not entry.active:
+        return False
+    if matched_landmark(entry, v) is not None:
+        return True
     rule = entry.class_rule
     return bool(rule and tier is not None and tier >= rule.min_tier and decided and decided < rule.decided_before)
 
@@ -224,8 +244,10 @@ def clauses(claim: str) -> List[str]:
     return [c.strip(" ,.;") for c in _SPLIT.split(claim or "") if c and len(c.strip(" ,.;")) > 3]
 
 
-def screen_clause(clause: str, entry: StatutoryOverride) -> Dict[str, Any]:
+def screen_clause(clause: str, entry: StatutoryOverride, landmark: Optional[Landmark] = None) -> Dict[str, Any]:
     best: Dict[str, Any] = {"result": "bypass", "issue": None, "issues": []}
+    if landmark is not None and _any(landmark.survives, clause):
+        return best                               # a point of this judgment the amendment left standing (Associate Builders: shock the conscience)
     for issue in entry.issues:
         if not _any(issue.topic, clause) or (issue.forum and not _any(issue.forum, clause)):
             continue
@@ -239,11 +261,11 @@ def screen_clause(clause: str, entry: StatutoryOverride) -> Dict[str, Any]:
     return best
 
 
-def screen(claim: str, entry: StatutoryOverride) -> Dict[str, Any]:
+def screen(claim: str, entry: StatutoryOverride, landmark: Optional[Landmark] = None) -> Dict[str, Any]:
     """trigger / note / bypass for the claim against one entry, with the clauses that triggered and those that survive."""
     if _any(entry.acknowledgements, claim or ""):
         return {"verdict": "bypass", "triggered": [], "surviving": clauses(claim), "issue": None, "issues": []}
-    parts = [(c, screen_clause(c, entry)) for c in clauses(claim)]
+    parts = [(c, screen_clause(c, entry, landmark)) for c in clauses(claim)]
     triggered = [c for c, s in parts if s["result"] == "trigger"]
     verdict = max((s["result"] for _, s in parts), key=_RANK.get, default="bypass")
     issue = next((s["issue"] for _, s in parts if s["result"] == verdict and s["issue"]), None)

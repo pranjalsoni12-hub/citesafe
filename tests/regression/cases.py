@@ -99,3 +99,46 @@ QUOTE_CONTEXT_CASES = [
      _PUTTASWAMY_ORDER, 'The Court declared: "The right to privacy is protected as an intrinsic part of the right to life and personal liberty '
                         'under Article 21".', "VERIFIED_GOOD_LAW", "verbatim"),
 ]
+
+# Statutory registry gaps found while building the golden set (2026-10-24; every fact confirmed on IndianKanoon that day).
+_SC = "Supreme Court of India"
+ASSOCIATE_BUILDERS = dict(case_name="Associate Builders v. Delhi Development Authority", citation="(2015) 3 SCC 49", reporter="(2015) 3 SCC 49",
+                          court=_SC, title="Associate Builders vs Delhi Development Authority on 25 November, 2014",
+                          url="https://indiankanoon.org/doc/31621011/")
+# (id, cited card, claim, expected registry screen): Ssangyong (AIR 2019 SC 5041) did away with parts of Associate Builders (para 28: its
+# para 42.1 'is no longer a ground'; para 30: perversity no longer 'public policy') and KEPT others (justice or morality 'as would shock the
+# conscience of the Court as understood in Associate Builders'; s.28(3) 'amended to bring it in line with' it). CS-D05.
+REGISTRY_CASES = [
+    ("associate-builders-public-policy-and-patent-illegality", ASSOCIATE_BUILDERS,
+     "The Supreme Court laid down the contours of public policy and patent illegality in Associate Builders v. Delhi Development Authority.", "trigger"),
+    ("associate-builders-by-its-air-citation", dict(ASSOCIATE_BUILDERS, citation="AIR 2015 SC 620", reporter="AIR 2015 SC 620",
+                                                    url="https://indiankanoon.org/doc/1/"),
+     "An award contrary to the substantive law of India is patently illegal and opposed to the public policy of India under Section 34.", "trigger"),
+    ("associate-builders-shock-the-conscience-survives", ASSOCIATE_BUILDERS,
+     "An award that shocks the conscience of the court conflicts with justice or morality and is opposed to the public policy of India under "
+     "Section 34.", "bypass"),
+    ("associate-builders-possible-view-survives", ASSOCIATE_BUILDERS,
+     "Under Section 28(3) the construction of the terms of the contract is for the arbitrator, and the court will not interfere with a possible "
+     "view on public policy grounds under Section 34.", "bypass"),
+]
+# Katta Sujatha Reddy (SC, 25 August 2022, doc 64833870) was recalled on review: Siddamsetty Infra Projects v. Katta Sujatha Reddy, 2024 INSC
+# 861 (doc 35702503), para 52. The registry named the recalled judgment as the governing authority for the Specific Relief 2018 entry, and
+# the auditor could not see a recall on review as a reversal. CS-C06.
+KATTA_DOC_ID = "64833870"
+KATTA = dict(case_name="Katta Sujatha Reddy v. Siddamsetty Infra Projects Pvt. Ltd.", citation="Civil Appeal No. 5822 of 2022",
+             reporter="Civil Appeal No. 5822 of 2022", court=_SC, title="Katta Sujatha Reddy vs M/S Siddamsetty Infra Projects Pvt. ... on 25 August, 2022",
+             url="https://indiankanoon.org/doc/64833870/")
+KATTA_CLAIM = ("The Supreme Court held that the 2018 amendment to the Specific Relief Act is prospective and cannot apply to transactions that "
+               "took place before it came into force.")
+KATTA_TEXT = ("Katta Sujatha Reddy vs M/S Siddamsetty Infra Projects Pvt. ... on 25 August, 2022\nBench: Hima Kohli, Krishna Murari, N. V. Ramana\n\n"
+              "CIVIL APPEAL NO. 5822 OF 2022\n\n56. In view of the above discussion, we do not have any hesitation in holding that the 2018 amendment "
+              "to the Specific Relief Act is prospective and cannot apply to those transactions that took place prior to its coming into force.")
+KATTA_REVIEW_TITLE = "M/S Siddamsetty Infra Projects Pvt. Ltd vs Katta Sujatha Reddy on 8 November, 2024"
+KATTA_REVIEW_TEXT = (KATTA_REVIEW_TITLE + "\nBench: Dhananjaya Y Chandrachud\n\nReportable 2024 INSC 861 IN THE SUPREME COURT OF INDIA INHERENT "
+                     "JURISDICTION Review Petition (C) No. 1565 of 2022 in C.A. No. 5822 of 2022 M/s Siddamsetty Infra Projects Pvt. Ltd. "
+                     "...Petitioner Versus Katta Sujatha Reddy & Ors. ...Respondents\n\n"
+                     "27. To recall, Clause 21 stipulates that the parties of the \"first part\" are not concerned with the sale consideration as "
+                     "they have already received the agreed sale consideration.\n\n"
+                     "52. Having concluded that the errors apparent on the face of the record identified above go to the root of the reasoning "
+                     "on both the issues of limitation and specific performance, we recall the judgment of this Court dated 25 August 2022. The "
+                     "judgment of the High Court dated 23 April 2021 is restored.\n\n53. The review petitions are allowed in the above terms.")
