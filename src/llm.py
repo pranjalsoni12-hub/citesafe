@@ -195,7 +195,7 @@ class OpenAICompatClient:
         params = {"temperature": temperature, "max_tokens": max_tokens, **({"reasoning_effort": extra["reasoning_effort"]} if "reasoning_effort" in extra else {})}
         try:
             # one Langfuse generation per ATTEMPT (retries show up): model, parameters and token usage; never the prompt or the reply
-            with tracing.observation("llm-completion", as_type="generation", model=model, model_parameters=params,
+            with tracing.observation("generate-completion", as_type="generation", model=model, model_parameters=params,
                                      metadata={"provider": "groq"}) as gen:
                 resp = self._oa.chat.completions.create(
                     model=model,

@@ -216,7 +216,9 @@ def run_context(run_id: Optional[str], email: str, tags: Optional[list] = None) 
         return
     try:
         from langfuse import propagate_attributes
-        cm = propagate_attributes(session_id=run_id or None, user_id=user_id(email), tags=[t for t in (tags or []) if len(t) <= 40] or None)
+        extra = [t.strip() for t in (config.secret("LANGFUSE_TAGS") or "").split(",") if t.strip()]   # e.g. 'synthetic-audit' for an audit run
+        cm = propagate_attributes(session_id=run_id or None, user_id=user_id(email),
+                                  tags=[t for t in (list(tags or []) + extra) if len(t) <= 40] or None)
         cm.__enter__()
     except Exception:
         yield

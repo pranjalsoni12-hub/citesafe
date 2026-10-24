@@ -87,7 +87,7 @@ FORTIFIER_TIMEOUT_S = 180
 
 def fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
     """The Premium Fortifier over the whole draft, as one traced step (its model calls nest under it)."""
-    with tracing.observation("fortifier", as_type="chain") as obs:
+    with tracing.observation("fortify-brief", as_type="chain") as obs:
         result = _fortifier_for(text, verdicts, deps)
         obs.update(metadata={"status": str(result.get("status") or ""), "ground_found": result.get("status") == "found"})
         return result
@@ -346,7 +346,7 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
     async def finish_assist(v: Dict) -> None:
         """Case Assist for one card, on a copy; the result reaches the card and the browser together, by event. Never raises, always resolves."""
         work = copy.deepcopy(v)
-        with tracing.observation("case-assist", as_type="chain") as obs:
+        with tracing.observation("assist-case", as_type="chain") as obs:
             try:
                 async with follow_on:
                     limit = time_left(CASE_ASSIST_TIMEOUT_S)
@@ -373,7 +373,7 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         target = v if prop is None else v["propositions"][prop]
         work = copy.deepcopy(v) if prop is None else {**copy.deepcopy(v), "claim": target["claim"], "verdict": target["verdict"], "audit": target.get("audit")}
         mid = propcache.model_id(deps.client)
-        with tracing.observation("authority-audit", as_type="chain") as obs:
+        with tracing.observation("audit-authority", as_type="chain") as obs:
             cached = False
             try:
                 block = await asyncio.to_thread(propcache.get_audit, work, mid, deps.db_path)   # checked within 30 days: no queue slot, no calls

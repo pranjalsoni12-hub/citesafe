@@ -70,7 +70,7 @@ def test_without_keys_nothing_is_built_and_every_helper_is_a_pass_through(monkey
     monkeypatch.setattr(tracing, "_build", lambda **kw: built.append(1))
     tracing.reset()
     assert tracing.enabled() is False
-    with tracing.observation("verification-run", metadata={"mode": "full"}) as h:
+    with tracing.observation("run-verification", metadata={"mode": "full"}) as h:
         h.update(output="x")
         tracing.note(cache="hit")
         with tracing.run_context("run-1", "a@b.test", tags=["admin"]):
@@ -91,12 +91,12 @@ def test_an_exception_still_propagates_with_tracing_off(monkeypatch):
 # ---------- on: structure ----------
 
 def test_a_run_shows_the_nesting_names_types_session_user_tags_environment_and_release(exporter):
-    with tracing.observation("verification-run", metadata={"mode": "full", "citations": 2}):
+    with tracing.observation("run-verification", metadata={"mode": "full", "citations": 2}):
         with tracing.run_context("run-77", "counsel@firm.test", tags=["admin", "mode:full"]):
             with tracing.observation("vet-citation"):
-                with tracing.observation("llm-completion", as_type="generation", model="openai/gpt-oss-20b") as g:
+                with tracing.observation("generate-completion", as_type="generation", model="openai/gpt-oss-20b") as g:
                     g.update(usage_details={"input": 120, "output": 30, "total": 150})
-    root, cite, gen = by_name(exporter, "verification-run")[0], by_name(exporter, "vet-citation")[0], by_name(exporter, "llm-completion")[0]
+    root, cite, gen = by_name(exporter, "run-verification")[0], by_name(exporter, "vet-citation")[0], by_name(exporter, "generate-completion")[0]
     assert cite.parent.span_id == root.context.span_id and gen.parent.span_id == cite.context.span_id
     assert gen.attributes["langfuse.observation.type"] == "generation" and gen.attributes["langfuse.observation.model.name"] == "openai/gpt-oss-20b"
     assert json.loads(gen.attributes["langfuse.observation.usage_details"]) == {"input": 120, "output": 30, "total": 150}
@@ -121,10 +121,10 @@ def test_cache_hits_and_scores_are_recorded_as_metadata_only(exporter):
 # ---------- on: no client content, ever ----------
 
 def test_no_client_text_reaches_an_exporter_whatever_is_passed_in(exporter):
-    with tracing.observation("verification-run", input=SECRET, output=SECRET, metadata={"claim": SECRET, "n": 2}) as run:
+    with tracing.observation("run-verification", input=SECRET, output=SECRET, metadata={"claim": SECRET, "n": 2}) as run:
         run.update(input=SECRET, output=SECRET, metadata={"case_name": SECRET + " v. Union"})
         with tracing.run_context("run-1", SECRET + "@firm.test", tags=["admin"]):
-            with tracing.observation("llm-completion", as_type="generation", model="m", input=[{"role": "user", "content": SECRET}]) as g:
+            with tracing.observation("generate-completion", as_type="generation", model="m", input=[{"role": "user", "content": SECRET}]) as g:
                 g.update(output=SECRET, usage_details={"input": 1, "output": 1, "total": 2}, metadata={"prompt": SECRET})
             tracing.note(claim=SECRET)
     text = everything(exporter)
@@ -185,7 +185,7 @@ def test_a_groq_call_is_a_generation_with_model_usage_and_parameters_but_no_text
     fake.create = create
     with tracing.observation("verify-proposition"):
         c.models.generate_content(model="openai/gpt-oss-20b", contents=f"Brief: {SECRET}", config={})
-    gen = by_name(exporter, "llm-completion")[0]
+    gen = by_name(exporter, "generate-completion")[0]
     assert gen.parent.span_id == by_name(exporter, "verify-proposition")[0].context.span_id
     assert gen.attributes["langfuse.observation.type"] == "generation" and gen.attributes["langfuse.observation.model.name"] == "openai/gpt-oss-20b"
     assert json.loads(gen.attributes["langfuse.observation.usage_details"]) == {"input": 120, "output": 30, "total": 150}
@@ -200,7 +200,7 @@ def test_a_failed_groq_call_is_an_error_generation_with_the_exception_class_and_
     c, _ = client(Boom(f"rate limited for {SECRET}"))
     with pytest.raises(Boom):
         c.models.generate_content(model="m", contents=SECRET, config={})
-    gen = by_name(exporter, "llm-completion")[0]
+    gen = by_name(exporter, "generate-completion")[0]
     assert gen.attributes["langfuse.observation.level"] == "ERROR" and gen.attributes["langfuse.observation.status_message"] == "Boom 429"
     assert SECRET not in everything(exporter)
 
@@ -259,12 +259,12 @@ def test_a_verification_run_is_one_traced_tree_and_none_of_the_brief_is_in_it(en
     run_id = next(e["run_id"] for e in events if e["type"] == "run_started")
     spans(exporter)
     names = [s.name for s in spans(exporter)]
-    root = by_name(exporter, "verification-run")
+    root = by_name(exporter, "run-verification")
     assert len(root) == 1 and root[0].parent is None
     cites = by_name(exporter, "vet-citation")
     assert len(cites) == 3 and all(s.parent.span_id == root[0].context.span_id for s in cites)
-    assert by_name(exporter, "hygiene-scan") and by_name(exporter, "retrieve-judgment") and by_name(exporter, "verify-proposition")
-    gens = by_name(exporter, "llm-completion")
+    assert by_name(exporter, "scan-hygiene") and by_name(exporter, "retrieve-judgment") and by_name(exporter, "verify-proposition")
+    gens = by_name(exporter, "generate-completion")
     assert gens and all(g.attributes["langfuse.observation.type"] == "generation" for g in gens)
     ids = {s.context.span_id: s for s in spans(exporter)}
 
@@ -278,10 +278,27 @@ def test_a_verification_run_is_one_traced_tree_and_none_of_the_brief_is_in_it(en
     text = everything(exporter)
     for private in ("Lalita", "Kumari", "Maneka", "Gandhi", "Dhanraj", "Liberty", "FIR", "SCC", ALICE, "example.test"):
         assert private not in text, private
-    assert "verification-run" in names
+    assert "run-verification" in names
 
 
 def test_a_run_with_tracing_off_behaves_the_same(env):
     c, _ = env
     events, _ = stream(c, login(c, ALICE))
     assert [e["type"] for e in events][-1] == "completed" and not tracing.enabled()
+
+
+def test_a_generation_spans_the_real_duration_of_the_call(exporter):
+    """The Langfuse latency of a generation is the model call itself (a mock that answers instantly showed none in the live audit)."""
+    import time
+
+    from tests.test_llm_groq import client
+    c, fake = client('{"a": 1}')
+    real = fake.create
+
+    def slow(**kw):
+        time.sleep(0.05)
+        return real(**kw)
+    fake.create = slow
+    c.models.generate_content(model="m", contents="p", config={})
+    gen = by_name(exporter, "generate-completion")[0]
+    assert (gen.end_time - gen.start_time) / 1e9 >= 0.05

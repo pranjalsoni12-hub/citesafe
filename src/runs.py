@@ -106,14 +106,15 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
     """Parse, classify, (pause for a brief if needed), reserve quota, vet concurrently, persist, remember.
     Never raises; always closes the channel."""
     db_path = deps.get("db_path")
-    d = Deps(search_fn=deps.get("search_fn"), client=deps.get("client"), db_path=db_path, doc_fn=deps.get("doc_fn"))
+    d = Deps(search_fn=deps.get("search_fn"), client=deps.get("client"), db_path=db_path, doc_fn=deps.get("doc_fn"),
+             citedby_fn=deps.get("citedby_fn"))   # None in production (the live IndianKanoon cited-by search); injected by tests and the trace audit
     run_id: Optional[str] = None
     charged = 0
     lock = asyncio.Lock()
     state: Dict[str, Any] = {"verdicts": [], "unresolved": [], "summary": None, "mode": mode}
     text = doc.text
     stack = contextlib.ExitStack()   # the Langfuse trace of this run (a no-op without keys): metadata only, never the brief
-    stack.enter_context(tracing.observation("verification-run", metadata={"mode": mode}))
+    stack.enter_context(tracing.observation("run-verification", metadata={"mode": mode}))
     try:
         await asyncio.to_thread(db.init_db, db_path)
         try:
@@ -215,7 +216,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             tracing.note(score=summary["score"])
             tracing.score("integrity-score", summary["score"])
         try:   # read-only brief hygiene (no model, no charge); never allowed to fail the audit
-            with tracing.observation("hygiene-scan") as obs:
+            with tracing.observation("scan-hygiene") as obs:
                 state["hygiene"] = await asyncio.to_thread(hygiene.scan, (brief.text if brief is not None else text))
                 obs.update(metadata={"count": len(state["hygiene"])})
         except Exception:
