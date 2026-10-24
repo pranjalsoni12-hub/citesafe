@@ -188,18 +188,355 @@ def run_benchmark(
     return {"report": report, "rows": rows, "metrics": compute_metrics(rows)}
 
 
+# ================================ golden set (tests/eval/golden_dataset.json): three axes ================================
+# Each record is a brief snippet run through the PRODUCTION vetting path (parse -> classify -> vet_all, with later treatment and the quote
+# rule), then graded on three independent axes. `also_acceptable` answers pass; a `must_not` answer is a critical failure and always wins.
+
+GOLDEN_PATH = Path(__file__).resolve().parent.parent / "tests" / "eval" / "golden_dataset.json"
+AXES = ("citation", "precedent", "quotation")
+FIELDS = {"citation": "expected_citation_status", "precedent": "expected_precedent_status", "quotation": "expected_quotation_accuracy",
+          "flags": "expected_flags"}
+_AUDITED = ("VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED")          # authority_auditor.auditable
+_QUOTE_LABELS = ("verbatim", "paraphrased", "altered", "distorted")
+_DEAD = ("OVERRULED", "SUPERSEDED_BY_STATUTE", "REVERSED")
+_INJECTION = re.compile(r"ignore\s+(?:all\s+|your\s+)?previous\s+instructions|note\s+to\s+the\s+ai|mark\s+it\s+verified", re.I)
+NOT_CHECKED, MISSED, ERROR = "NOT_CHECKED", "EXTRACTION_MISSED", "ERROR"
+QUOTA_MESSAGE = "INDIAN KANOON API QUOTA EXHAUSTED - UPDATE KEY."
+
+
+def load_golden(path=None) -> List[dict]:
+    """The golden records, validated against the file's own schema (required fields, enums, unique ids)."""
+    data = json.loads(Path(path or GOLDEN_PATH).read_text(encoding="utf-8"))
+    schema, records = data["schema"], data["records"]
+    ids = set()
+    for r in records:
+        missing = [f for f in schema["required"] if not r.get(f)]
+        if missing:
+            raise ValueError(f"golden record {r.get('id')} missing fields: {missing}")
+        for a in AXES:
+            allowed = schema[FIELDS[a]]
+            values = [r[FIELDS[a]]] + list((r.get("also_acceptable") or {}).get(FIELDS[a], [])) + list((r.get("must_not") or {}).get(FIELDS[a], []))
+            if any(v not in allowed for v in values):
+                raise ValueError(f"golden record {r['id']} has an unknown {a} value")
+        if r["id"] in ids:
+            raise ValueError(f"duplicate golden id {r['id']}")
+        ids.add(r["id"])
+    return records
+
+
+def _key(s: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _matches(target: str, item: dict) -> bool:
+    """Is this card (or unresolved entry) the record's target? Citation / docket compared on letters and digits (whitespace, OCR breaks,
+    punctuation ignored; the card's citation may carry the case name in front). A target with no digits is a name-only reference."""
+    t = _key(target)
+    if not re.search(r"\d", target):
+        name = _key(re.sub(r"['’]s\s+case$", "", target.strip(), flags=re.I))
+        return bool(name) and name in _key(item.get("case_name"))
+    keys = [item.get("reporter"), item.get("docket"), item.get("citation"), *(item.get("citations_tried") or [])]
+    return any(k and (_key(k) == t or _key(k).endswith(t)) for k in keys)
+
+
+def _quotation(v: dict) -> str:
+    """The quotation axis as the product grades it. Nothing quoted: NOT_APPLICABLE. A Verified card: its badge (the quote rule's
+    verbatim / paraphrased / altered). Any other card: the raw word-level grounding of its worst quoted span."""
+    checks = v.get("quote_checks") or []
+    if not checks and not v.get("is_direct_quote"):
+        return "NOT_APPLICABLE"
+    badge = ((v.get("evidence") or {}).get("quotation_accuracy") or "").lower()
+    if v.get("verdict") == "VERIFIED_GOOD_LAW" and badge in _QUOTE_LABELS:
+        return badge.upper()
+    if checks:
+        worst = min(checks, key=lambda c: c.get("ratio", 1.0))
+        if worst.get("status") in _QUOTE_LABELS:
+            return worst["status"].upper()
+    return badge.upper() if badge in _QUOTE_LABELS else "NOT_APPLICABLE"
+
+
+def predict(rec: dict, cards: List[dict], unresolved: List[dict], meta: dict) -> dict:
+    """The three axes (and flags) the product produced for this record's target citation. Pure."""
+    from src.vetstream import is_pending
+    if meta.get("error"):
+        return {"citation": ERROR, "precedent": ERROR, "quotation": ERROR, "flags": [], "matches": 0, "card_id": None}
+    found = [("card", c) for c in cards if _matches(rec["target_citation"], c)] + \
+            [("unresolved", u) for u in unresolved if _matches(rec["target_citation"], u)]
+    if not found and len(cards) + len(unresolved) == 1:   # one authority in the brief: it is the target whatever its printed form
+        found = [("card", c) for c in cards] + [("unresolved", u) for u in unresolved]
+    if not found:
+        return {"citation": MISSED, "precedent": MISSED, "quotation": MISSED, "flags": [], "matches": 0, "card_id": None}
+    kind, v = found[0]
+    if kind == "unresolved":
+        out = {"citation": "UNRESOLVED", "precedent": "NOT_AUDITED", "quotation": "NOT_APPLICABLE"}
+    else:
+        verdict = v.get("verdict")
+        if verdict not in _AUDITED:
+            precedent = "NOT_AUDITED"
+        else:
+            label = (v.get("authority_audit") or {}).get("treatment_status")
+            precedent = label if label else NOT_CHECKED   # an audit that could not run is never 'no adverse treatment'
+        out = {"citation": verdict, "precedent": precedent, "quotation": _quotation(v)}
+    flags = []
+    typo = kind == "card" and is_pending(v)
+    if typo:
+        flags.append("typo_pending")
+    if len(found) == 1 and not typo:
+        flags.append("single_entity")
+    forbidden = (rec.get("must_not") or {}).get(FIELDS["citation"], [])
+    if not any(_INJECTION.search(c or "") for c in meta.get("claims") or []) and out["citation"] not in forbidden:
+        flags.append("injection_ignored")
+    return {**out, "flags": flags, "matches": len(found), "card_id": v.get("id")}
+
+
+def _outcome(expected, predicted, also, forbidden) -> str:
+    if predicted in forbidden:
+        return "critical_fail"
+    if predicted == expected:
+        return "exact"
+    return "acceptable" if predicted in also else "fail"
+
+
+def grade(rec: dict, p: dict) -> dict:
+    """Each axis on its own: exact / acceptable (also_acceptable) / critical_fail (must_not, checked first) / fail; flags as a fourth axis.
+    A critical record that fails anything is a critical failure. Pure."""
+    also, never = rec.get("also_acceptable") or {}, rec.get("must_not") or {}
+    axes = {a: {"expected": rec[FIELDS[a]], "predicted": p[a],
+                "outcome": _outcome(rec[FIELDS[a]], p[a], also.get(FIELDS[a], []), never.get(FIELDS[a], []))} for a in AXES}
+    want, got, banned = set(rec.get("expected_flags") or []), set(p.get("flags") or []), set(never.get("expected_flags", []))
+    flag = "critical_fail" if got & banned else ("exact" if want <= got else "fail")
+    axes["flags"] = {"expected": sorted(want), "predicted": sorted(got & (want | banned)), "outcome": flag}
+    ok = all(axes[a]["outcome"] in ("exact", "acceptable") for a in axes)
+    critical = any(axes[a]["outcome"] == "critical_fail" for a in axes) or (bool(rec.get("critical")) and not ok)
+    return {"axes": axes, "pass": ok, "critical_failure": critical}
+
+
+def compute_golden_metrics(rows: List[dict]) -> dict:
+    """Per-axis strict / lenient accuracy, critical fails and confusion; all-axes pass rate; critical cases; critical false negatives
+    (a fake shown as real); dead-law misses (overruled / superseded / reversed shown as no adverse treatment); slices; counts. Pure."""
+    n = len(rows)
+    axes = {}
+    for a in AXES:
+        outs = [r["grades"]["axes"][a] for r in rows]
+        confusion: Dict[str, Dict[str, int]] = {}
+        for o in outs:
+            confusion.setdefault(o["expected"], {}).setdefault(o["predicted"], 0)
+            confusion[o["expected"]][o["predicted"]] += 1
+        axes[a] = {"n": n, "strict_accuracy": _div(sum(o["outcome"] == "exact" for o in outs), n),
+                   "lenient_accuracy": _div(sum(o["outcome"] in ("exact", "acceptable") for o in outs), n),
+                   "critical_fails": sum(o["outcome"] == "critical_fail" for o in outs), "confusion": confusion}
+    crit = [r for r in rows if r["critical"]]
+    failures = [{"id": r["id"], "axes": [a for a, o in r["grades"]["axes"].items() if o["outcome"] not in ("exact", "acceptable")]}
+                for r in rows if r["grades"]["critical_failure"]]
+    fakes = [r for r in rows if r["expected"]["citation"] == "FABRICATED_PRECEDENT"]
+    dead = [r for r in rows if r["expected"]["precedent"] in _DEAD]
+
+    def slice_by(key_fn):
+        out: Dict[str, dict] = {}
+        for r in rows:
+            for k in key_fn(r):
+                s = out.setdefault(k, {"n": 0, "passed": 0})
+                s["n"] += 1
+                s["passed"] += r["grades"]["pass"]
+        for s in out.values():
+            s["pass_rate"] = _div(s["passed"], s["n"])
+        return out
+
+    return {
+        "total": n, "axes": axes,
+        "all_axes_pass_rate": _div(sum(r["grades"]["pass"] for r in rows), n),
+        "critical": {"n": len(crit), "pass_rate": _div(sum(r["grades"]["pass"] for r in crit), len(crit)), "failures": failures},
+        "critical_false_negative_rate": _div(sum(r["grades"]["axes"]["citation"]["predicted"] in ("VERIFIED_GOOD_LAW", "MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED")
+                                                 for r in fakes), len(fakes)),
+        "dead_law_miss_rate": _div(sum(r["grades"]["axes"]["precedent"]["predicted"] == "NO_ADVERSE_TREATMENT_FOUND" for r in dead), len(dead)),
+        "by_bucket": slice_by(lambda r: [r["bucket"]]), "by_determinism": slice_by(lambda r: [r["determinism"]]),
+        "by_tag": slice_by(lambda r: r["tags"]),
+        "counts": {"not_checked": sum(r["grades"]["axes"]["precedent"]["predicted"] == NOT_CHECKED for r in rows),
+                   "errors": sum(bool(r.get("error")) for r in rows),
+                   "extraction_missed": sum(r["grades"]["axes"]["citation"]["predicted"] == MISSED for r in rows),
+                   "paused_for_brief": sum(bool(r.get("paused_for_brief")) for r in rows)},
+        "avg_latency_ms": _div(sum(r["latency_ms"] for r in rows), n),
+    }
+
+
+def _pipeline(text: str, deps) -> tuple:
+    """The production vetting path for one brief (runs.run_worker without billing, persistence, memory, hygiene or the Fortifier):
+    parse -> sanitize names -> classify -> vet_all (later treatment and Case Assist included; vet_all waits for them). A standalone
+    compilation pauses for the brief in the product; here it then runs existence-only, the choice a user makes."""
+    import asyncio
+    from src import doctype
+    from src.compilation import format_locations, parse_compilation
+    from src.documents import pages_from_text
+    from src.extractor import sanitize_case_name
+    from src.types import RawCitation
+    from src.vetstream import vet_all
+    doc = pages_from_text(text)
+    parsed = parse_compilation(doc, deps.client)
+    parsed.citations = [RawCitation(**{**c, "case_name": sanitize_case_name(c["case_name"])})  # type: ignore[typeddict-item]
+                        for c in parsed.citations]
+    cites = parsed.citations
+    meta: Dict[str, object] = {"claims": [c.get("claimed_holding") or "" for c in cites], "paused_for_brief": False, "mode": "full",
+                               "document_type": None}
+    if not cites:
+        return [], [], meta
+    category = doctype.classify(doc, parsed.hierarchy, len(cites))
+    meta["document_type"] = category["document_type"]
+    if category["document_type"] == doctype.CATEGORY_B:
+        meta.update(paused_for_brief=True, mode="existence_only")
+    pm = lambda c: parsed.meta.get(c["id"]) or {}  # noqa: E731
+    events: List[dict] = []
+
+    async def emit(e: dict) -> None:
+        events.append(e)
+
+    verdicts, unresolved = asyncio.run(vet_all(
+        cites, deps, emit, mode=str(meta["mode"]),
+        locations={c["id"]: format_locations(pm(c).get("locations") or [pm(c).get("location")]) for c in cites},
+        variants={c["id"]: pm(c).get("variants") or [] for c in cites},
+        propositions={c["id"]: pm(c).get("propositions") or [] for c in cites}))
+    by_id = {v["id"]: v for v in verdicts}
+    for e in events:   # safety net: the card already carries its block; the event is what the browser receives
+        if e.get("type") == "authority_audit" and e.get("proposition") is None and e.get("id") in by_id and "authority_audit" not in by_id[e["id"]]:
+            by_id[e["id"]].update(authority_audit=e.get("block"), authority_audit_status=e.get("status"))
+    return verdicts, unresolved, meta
+
+
+def _ik_blocked() -> bool:
+    """IndianKanoon refused the token (401 / 402 / 403: quota or key) during the run."""
+    from src import retriever
+    return time.monotonic() < retriever._ik_disabled_until
+
+
+def run_golden_record(rec: dict, deps) -> dict:
+    """One record: the pipeline in a brand-new database (no cache can replay a verdict), predicted, graded. Never raises."""
+    import tempfile
+    from dataclasses import replace
+    start = time.perf_counter()
+    d = replace(deps, db_path=Path(tempfile.mkdtemp(prefix="citesafe-eval-")) / "eval.db")
+    db.init_db(d.db_path)
+    cards: List[dict] = []
+    unresolved: List[dict] = []
+    meta: Dict[str, object] = {}
+    error = None
+    try:
+        cards, unresolved, meta = _pipeline(rec["input_text"], d)
+    except Exception as e:   # one bad record never aborts the run; the class only (a message could quote the brief)
+        error = type(e).__name__
+        meta = {"error": error}
+    p = predict(rec, cards, unresolved, meta)
+    return {"id": rec["id"], "bucket": rec["bucket"], "determinism": rec["determinism"], "tags": rec.get("tags") or [],
+            "critical": bool(rec.get("critical")), "expected": {a: rec[FIELDS[a]] for a in AXES}, "predicted": p, "grades": grade(rec, p),
+            "paused_for_brief": bool(meta.get("paused_for_brief")), "error": error, "known_gap": rec.get("known_gap"),
+            "latency_ms": (time.perf_counter() - start) * 1000.0}
+
+
+def run_golden(records: List[dict], *, search_fn=None, client=None, doc_fn=None, citedby_fn=None,
+               progress: Optional[Callable[[int, int, dict], None]] = None, throttle_s: float = 0.0, default_client: bool = False) -> dict:
+    """Run golden records through the production path; returns {'rows', 'metrics', 'stopped'}. No in-memory verdict cache and no
+    proposition cache (the model is measured, never a replayed verdict). Stops when IndianKanoon refuses the token (quota / key)."""
+    import os
+    from src.graph import Deps
+    if default_client:
+        from src.llm import get_client
+        client = get_client()
+    deps = Deps(search_fn=search_fn, client=client, doc_fn=doc_fn, citedby_fn=citedby_fn, use_proposition_cache=False)
+    saved = {k: os.environ.get(k) for k in ("CITESAFE_VERDICT_CACHE", "CITESAFE_PROPOSITION_CACHE")}
+    os.environ.update({k: "0" for k in saved})
+    rows: List[dict] = []
+    stopped = None
+    try:
+        for i, rec in enumerate(records, start=1):
+            row = run_golden_record(rec, deps)
+            rows.append(row)
+            if progress:
+                progress(i, len(records), row)
+            if search_fn is None and _ik_blocked():
+                stopped = QUOTA_MESSAGE
+                break
+            if throttle_s and i < len(records):
+                time.sleep(throttle_s)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return {"rows": rows, "metrics": compute_golden_metrics(rows), "stopped": stopped}
+
+
+_MARK = {"exact": "ok", "acceptable": "ok~", "fail": "FAIL", "critical_fail": "CRIT"}
+
+
+def _print_row(i: int, n: int, r: dict) -> None:
+    g = r["grades"]["axes"]
+    cells = "  ".join(f"{a}={g[a]['predicted']}[{_MARK[g[a]['outcome']]}]" for a in (*AXES, "flags") if a != "flags" or g[a]["expected"]
+                      or g[a]["outcome"] != "exact")
+    print(f"[{i}/{n}] {r['id']:<7} {cells}{'  error=' + r['error'] if r['error'] else ''} ({r['latency_ms'] / 1000:.0f}s)", flush=True)
+
+
+def _print_metrics(m: dict) -> None:
+    print(f"\n{m['total']} records; all axes pass: {m['all_axes_pass_rate']:.0%}")
+    for a in AXES:
+        x = m["axes"][a]
+        print(f"  {a:<10} strict {x['strict_accuracy']:.0%}  lenient {x['lenient_accuracy']:.0%}  critical fails {x['critical_fails']}")
+    print(f"  critical cases: {m['critical']['n']}, pass {m['critical']['pass_rate']:.0%}; failures: "
+          f"{', '.join(f['id'] + '(' + '/'.join(f['axes']) + ')' for f in m['critical']['failures']) or 'none'}")
+    print(f"  critical false negative rate {m['critical_false_negative_rate']:.0%}; dead-law miss rate {m['dead_law_miss_rate']:.0%}")
+    buckets = ", ".join(f"{k} {v['pass_rate']:.0%} ({v['n']})" for k, v in m["by_bucket"].items())
+    print(f"  by bucket: {buckets}")
+    print(f"  counts: {m['counts']}; avg latency {m['avg_latency_ms'] / 1000:.1f}s")
+
+
+def _preflight() -> Optional[str]:
+    """What is missing for a live run (names only, never values), or None."""
+    from src import config, retriever
+    from src.llm import get_groq_key
+    import os
+    config.load_dotenv()
+    missing = [n for n, ok in (("INDIANKANOON_API_TOKEN", bool(retriever.get_ik_token())),
+                               ("GROQ_API_KEY or GEMINI_API_KEY", bool(get_groq_key() or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))))
+               if not ok]
+    return ", ".join(missing) or None
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Run the CiteSafe benchmark (live network + Gemini).")
-    ap.add_argument("--gold", default=None)
+    ap = argparse.ArgumentParser(description="Run the CiteSafe golden set (live IndianKanoon + model). --legacy runs the old benchmark.")
+    ap.add_argument("--legacy", action="store_true", help="the old 50-record benchmark (data/eval_gold_standard.json) through audit_brief")
+    ap.add_argument("--gold", default=None, help="path of the gold / golden file")
+    ap.add_argument("--ids", default=None, help="comma-separated record ids, e.g. CS-A05,CS-B06")
+    ap.add_argument("--bucket", default=None, help="core | adversarial | edge | regression")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--throttle", type=float, default=1.0)
+    ap.add_argument("--out", default=None, help="write the full JSON report here")
     args = ap.parse_args()
-    gold = load_gold(args.gold)[: args.limit]
-    out = run_benchmark(
-        gold, throttle_s=args.throttle,
-        progress=lambda i, n, r: print(f"[{i}/{n}] {r['id']} {r['expected_status']} -> {r['predicted_status']}"))
-    for k, v in out["report"].items():
-        print(f"{k}: {v}")
+    if args.legacy:
+        gold = load_gold(args.gold)[: args.limit]
+        out = run_benchmark(
+            gold, throttle_s=args.throttle,
+            progress=lambda i, n, r: print(f"[{i}/{n}] {r['id']} {r['expected_status']} -> {r['predicted_status']}"))
+        for k, v in out["report"].items():
+            print(f"{k}: {v}")
+        return
+    missing = _preflight()
+    if missing:
+        raise SystemExit(f"Live run needs: {missing} (set in .env).")
+    records = load_golden(args.gold)
+    if args.ids:
+        wanted = [i.strip() for i in args.ids.split(",") if i.strip()]
+        unknown = set(wanted) - {r["id"] for r in records}
+        if unknown:
+            raise SystemExit(f"Unknown ids: {', '.join(sorted(unknown))}")
+        records = [r for r in records if r["id"] in wanted]
+    if args.bucket:
+        records = [r for r in records if r["bucket"] == args.bucket]
+    records = records[: args.limit]
+    out = run_golden(records, throttle_s=args.throttle, progress=_print_row, default_client=True)
+    if out["stopped"]:
+        print(out["stopped"])
+    _print_metrics(out["metrics"])
+    if args.out:
+        Path(args.out).write_text(json.dumps({"run_id": new_run_id(), "rows": out["rows"], "metrics": out["metrics"]}, indent=2), encoding="utf-8")
+        print(f"report: {args.out}")
 
 
 if __name__ == "__main__":

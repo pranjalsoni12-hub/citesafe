@@ -4,7 +4,7 @@
 - Run application: `streamlit run app.py`
 - Run API: `uvicorn api:app --reload --port 8000` (needs `SESSION_SECRET`, `ENCRYPTION_KEY`, `GOOGLE_CLIENT_ID`, `MEM0_API_KEY`, optional `SERPER_API_KEY` (fallback web search), `ADMIN_EMAILS`, `CITESAFE_DB_PATH`; see `.env`, never commit it)
 - Regenerate the homepage tour data: `python3 scripts/make_showcase.py`
-- Run evaluation harness: `python -m src.evals`
+- Run evaluation harness: `python -m src.evals` (golden set `tests/eval/golden_dataset.json`, three axes; `--ids`, `--bucket`, `--out`; spends API calls) or `python -m src.evals --legacy` (old benchmark)
 - Live regression sweep (17 real, 8 fabricated, Sunbeam trap; spends API calls): `python3 scripts/sweep.py`
 - Run test suite: `pytest tests/ -v`
 
