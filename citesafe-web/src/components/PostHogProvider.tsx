@@ -19,6 +19,7 @@ function start(): boolean {
     started = true;
     posthog.init(KEY, {
       api_host: HOST,
+      debug: true, // the browser console shows whether ingestion succeeded, or what blocked it (an adblocker, a missing key)
       capture_pageview: false, // App Router navigations are client-side: PageView below reports each route change
       person_profiles: "identified_only", // visitors stay anonymous; nothing here ever calls identify()
       session_recording: { maskAllInputs: true, blockSelector: `.${NO_CAPTURE}` },

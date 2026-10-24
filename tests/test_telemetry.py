@@ -78,19 +78,39 @@ def _client(reply='{"a": 1}', usage=None, error=None):
     return llm.OpenAICompatClient("k", openai_client=fake)
 
 
-def test_a_successful_groq_call_reports_its_token_usage_and_nothing_else(spy):
+def test_a_successful_groq_call_reports_its_token_usage_and_nothing_else(spy, capsys):
     _client(usage=Usage()).models.generate_content(model="openai/gpt-oss-20b", contents="SECRET CLIENT PARAGRAPH", config={})
     (event, kw), = spy.events
-    assert event == "api_call_made"
-    assert kw["properties"] == {"model": "openai/gpt-oss-20b", "prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150,
-                                "$process_person_profile": False}
-    assert "SECRET" not in repr(spy.events) and "a" not in kw["distinct_id"].replace("citesafe-api", "")
+    assert event == "$ai_generation"   # PostHog's LLM-analytics event
+    assert kw["properties"] == {"$ai_provider": "groq", "$ai_model": "openai/gpt-oss-20b", "$ai_input_tokens": 120, "$ai_output_tokens": 30,
+                                "$ai_total_tokens": 150, "$process_person_profile": False}
+    assert "SECRET" not in repr(spy.events) and kw["distinct_id"] == "citesafe-api"
+    assert "[Telemetry] Sent $ai_generation (150 tokens)" in capsys.readouterr().out
 
 
 def test_usage_the_provider_did_not_report_is_omitted_not_guessed(spy):
     _client().models.generate_content(model="m", contents="p", config={})
     (_, kw), = spy.events
-    assert kw["properties"] == {"model": "m", "$process_person_profile": False}
+    assert kw["properties"] == {"$ai_provider": "groq", "$ai_model": "m", "$process_person_profile": False}
+
+
+def test_without_a_key_the_log_says_it_was_skipped(monkeypatch, capsys):
+    monkeypatch.delenv("POSTHOG_API_KEY", raising=False)
+    telemetry.reset()
+    _client(usage=Usage()).models.generate_content(model="m", contents="p", config={})
+    assert "[Telemetry] Skipped (no key)" in capsys.readouterr().out
+
+
+def test_events_are_delivered_synchronously(monkeypatch):
+    seen = {}
+
+    class Fake:
+        def __init__(self, key, **kw):
+            seen.update(kw)
+    import posthog
+    monkeypatch.setattr(posthog, "Posthog", Fake)
+    telemetry._build("phc_test", "https://us.i.posthog.com")
+    assert seen.get("sync_mode") is True and seen.get("disable_geoip") is True
 
 
 def test_a_failed_call_emits_no_event(spy):

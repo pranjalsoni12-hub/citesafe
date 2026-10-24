@@ -127,16 +127,23 @@ class _Models:
         return self._owner.complete(model, contents, config or {})
 
 
+_AI_FIELDS = (("prompt_tokens", "$ai_input_tokens"), ("completion_tokens", "$ai_output_tokens"), ("total_tokens", "$ai_total_tokens"))
+
+
 def _report_usage(model: str, resp: Any) -> None:
-    """One `api_call_made` event per successful call: the model and the token counts the provider reported (an absent count is omitted).
-    Never the prompt, the reply or who asked. Never raises."""
+    """One `$ai_generation` event (PostHog LLM analytics) per successful call: the provider, the model and the token counts the provider
+    reported (an absent count is omitted). Never the prompt, the reply or who asked. Never raises."""
+    if not telemetry.configured():
+        print("[Telemetry] Skipped (no key)", flush=True)
+        return
     usage = getattr(resp, "usage", None)
-    props = {"model": model}
-    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        value = getattr(usage, name, None)
+    props: dict = {"$ai_provider": "groq", "$ai_model": model}
+    for src_name, name in _AI_FIELDS:
+        value = getattr(usage, src_name, None)
         if isinstance(value, int):
             props[name] = value
-    telemetry.capture("api_call_made", props)
+    if telemetry.capture("$ai_generation", props):
+        print(f"[Telemetry] Sent $ai_generation ({props.get('$ai_total_tokens', 'unknown')} tokens)", flush=True)
 
 
 class OpenAICompatClient:

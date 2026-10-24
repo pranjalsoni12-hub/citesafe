@@ -1,7 +1,8 @@
 """Product / cost telemetry (PostHog). A no-op without POSTHOG_API_KEY; never raises; never carries client content.
 
 Events hold counts and model names only (no prompt, reply, user, run or citation). The distinct id is one constant and person profiles are
-off, so no visitor or client is identified. Delivery uses the SDK's background queue and is flushed at exit.
+off, so no visitor or client is identified. Delivery is synchronous (`sync_mode`, a short timeout): the queued mode showed 0 events in PostHog
+(2026-10-24), because nothing flushed it in time.
 """
 import atexit
 import threading
@@ -19,7 +20,7 @@ _built = False
 
 def _build(key: str, host: str):
     from posthog import Posthog
-    return Posthog(key, host=host, disable_geoip=True)
+    return Posthog(key, host=host, disable_geoip=True, sync_mode=True, timeout=3)
 
 
 def reset() -> None:
@@ -27,6 +28,10 @@ def reset() -> None:
     global _client, _built
     with _lock:
         _client, _built = None, False
+
+
+def configured() -> bool:
+    return bool((config.secret("POSTHOG_API_KEY") or "").strip())
 
 
 def _get() -> Optional[Any]:
