@@ -191,8 +191,17 @@ def verdict_dict(citation: RawCitation, result: VerificationResult, location=Non
     return attach(_verdict_dict(citation, result, location, variants))
 
 
+def _split_quote_note(text: Optional[str]):
+    """(reason, quote_note): the calm one-line helper for a paraphrase in quotation marks sits under the excerpt, not inside 'Court Held'."""
+    from src.verifier import QUOTED_PARAPHRASE_NOTE
+    if text and text.startswith(QUOTED_PARAPHRASE_NOTE):
+        return text[len(QUOTED_PARAPHRASE_NOTE):].strip() or None, QUOTED_PARAPHRASE_NOTE
+    return text, None
+
+
 def _verdict_dict(citation: RawCitation, result: VerificationResult, location=None, variants=None) -> Dict:
     cited = result.get("resolved_citation") or citation["raw_text"]   # the variant that resolved, if the brief cites it several ways
+    reason, quote_note = _split_quote_note(result.get("discrepancy_notes"))
     return {
         "id": citation["id"],
         "verdict": result["status"],
@@ -204,7 +213,8 @@ def _verdict_dict(citation: RawCitation, result: VerificationResult, location=No
         "title": result.get("canonical_title") or citation["case_name"],
         "claim": clean_claim(citation["claimed_holding"], citation["case_name"]),
         "actual_holding": result.get("actual_holding"),
-        "reason": result.get("discrepancy_notes") or STATUS_META[result["status"]]["explain"],
+        "reason": reason or STATUS_META[result["status"]]["explain"],
+        "quote_note": quote_note,
         "url": result.get("canonical_url"),
         "court": result.get("court"),
         "serial_no": citation.get("serial_no"),
@@ -395,8 +405,8 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                         propcache.put_verdict(cp, res, mid, deps.db_path)
                 if kind == "verdict":
                     d = verdict_dict(cp, res, where)
-                    entry = {k: d.get(k) for k in ("claim", "verdict", "reason", "actual_holding", "audit", "source_anchor", "judgment_holding_snippet",
-                                                   "diff_ops", "quote_ratio", "evidence", "analysis")}
+                    entry = {k: d.get(k) for k in ("claim", "verdict", "reason", "quote_note", "actual_holding", "audit", "source_anchor",
+                                                   "judgment_holding_snippet", "diff_ops", "quote_ratio", "evidence", "analysis")}
                     entry["brief_locations"] = where
                 else:
                     entry["reason"] = _reason_text(res)

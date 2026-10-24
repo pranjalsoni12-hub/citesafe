@@ -77,8 +77,8 @@ def test_hygiene_notes_page_lists_findings_and_is_absent_when_there_are_none():
     run["hygiene"] = [{"kind": "placeholder", "severity": "high", "text": "[insert date]", "location": "Para 3, Line 2", "suggestion": "Fill in or delete this placeholder before filing."},
                       {"kind": "statute_format", "severity": "low", "text": "Sec. 34", "location": None, "suggestion": 'Write "Section 34".'}]
     t = " ".join(_text(run).split())
-    assert "Hygiene notes" in t and "[insert date]" in t and "Para 3, Line 2" in t and 'Write "Section 34".' in t and "never changed" in t
-    assert "Hygiene notes" not in _text(_run(_card()))
+    assert "Brief Hygiene Notes" in t and "[insert date]" in t and "Para 3, Line 2" in t and 'Write "Section 34".' in t and "never changed" in t
+    assert "Brief Hygiene Notes" not in _text(_run(_card()))
 
 
 def test_an_unconfirmed_card_with_no_authority_prints_the_uniform_banner():
@@ -86,7 +86,7 @@ def test_an_unconfirmed_card_with_no_authority_prints_the_uniform_banner():
     run = _run(_card())
     run["verdicts"][0].update({"case_assist": [], "case_assist_status": "none", "case_assist_notice": NO_AUTHORITY_NOTICE})
     t = " ".join(_text(run).split())
-    assert "RESOLUTION / CASE ASSIST" in t and NO_AUTHORITY_NOTICE in t and "Ready to insert" not in t
+    assert "RECOMMENDED AUTHORITIES" in t and NO_AUTHORITY_NOTICE in t and "Ready to insert" not in t
 
 
 def test_unconfirmed_block_two_is_the_verification_audit_with_the_reason_and_the_passage_beneath():

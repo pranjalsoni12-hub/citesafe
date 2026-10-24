@@ -426,10 +426,12 @@ def _detail(i: int, v: Dict[str, Any], embedded: Optional[List[Dict[str, Any]]] 
             body += _authority_audit(v) + [Spacer(1, 8)]
         held = ("Note:" if (v.get("evidence") or {}).get("quotation_accuracy") == "reference_only" else "Court Held:") \
             if v["verdict"] == "VERIFIED_GOOD_LAW" else "Finding:"   # only a Verified card states what the court held
+        body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
+        body += _quote_grounding(v)   # the uniform order: claimed, court held, the judgment's excerpt, then why it passed
         if v["verdict"] == "VERIFIED_GOOD_LAW" and held == "Court Held:":
             body += _audit_block(v, passage=False)
-        body.append(Paragraph(f'<b>{held}</b> {_t(v.get("reason"))}', S["narr"]))
-    body += _quote_grounding(v)
+    if v["verdict"] == "MISQUOTED_JUDGMENT":
+        body += _quote_grounding(v)
     if not (_adverse(v) and v["verdict"] not in ("MISQUOTED_JUDGMENT", "RATIO_UNCONFIRMED", "FABRICATED_PRECEDENT", "EXISTENCE_CONFIRMED")):
         body += _authority_audit(v)
     body += _propositions(v)
@@ -520,12 +522,17 @@ def _quote_grounding(v: Dict[str, Any]) -> List[Any]:
                                      ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
         return [Spacer(1, 10), KeepTogether([callout]), Spacer(1, 6)]
     if accuracy == "paraphrased" and v.get("judgment_holding_snippet"):
-        t = Table([[Paragraph("COUNSEL'S SUMMARY", S["label"]), Paragraph(f"COURT HOLDING{(' AT ' + _t(where).upper()) if where else ''}", S["label"])],
-                   [Paragraph(_t(v.get("claim")), S["cell"]), Paragraph(_t(v["judgment_holding_snippet"]), S["cell"])]],
-                  colWidths=[87 * mm, 87 * mm])
-        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, RULE), ("LINEAFTER", (0, 0), (0, -1), 0.5, RULE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                               ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")), ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                               ("RIGHTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+        # ONE highlight box with the court's own words; 'Claimed in brief' is already printed once above (no COUNSEL'S SUMMARY column)
+        from src.report_labels import EXCERPT
+        rows = [[Paragraph(f"<b>{_t(EXCERPT).upper()}{(' (' + _t(where) + ')') if where else ''}</b>", S["label"])],
+                [Paragraph(f"&ldquo;{_t(v['judgment_holding_snippet'])}&rdquo;", S["airy"])]]
+        if v.get("quote_note"):
+            rows.append([Paragraph(_t(v["quote_note"]), S["small"])])
+        t = Table(rows, colWidths=[174 * mm])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F0FDF4")), ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#86EFAC")),
+                               ("LINEBEFORE", (0, 0), (0, -1), 2.2, colors.HexColor("#15803D")), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 5),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
         return [Spacer(1, 4), t]
     if accuracy == "verbatim" and where:
         return [Spacer(1, 3), Paragraph(f'<font color="#065F46"><b>Verified Verbatim Match ({_t(where)})</b></font>', S["cell"])]
@@ -541,8 +548,14 @@ def _target_line(t: Dict[str, Any]) -> str:
     return line
 
 
-def _draft_box(text: str) -> Table:
-    t = Table([[Paragraph("<b>Ready to insert</b>", S["cell"])], [Paragraph(_t(text), S["narr"])]], colWidths=[174 * mm])
+def _paragraphs_markup(text: str) -> str:
+    """A drafted block as real paragraphs (a ReportLab Paragraph ignores newlines; a model may send literal '\\n')."""
+    from src.textfmt import paragraphs
+    return "<br/><br/>".join(_t(x) for x in paragraphs(text))
+
+
+def _draft_box(text: str, title: str = "Ready to insert") -> Table:
+    t = Table([[Paragraph(f"<b>{_t(title)}</b>", S["cell"])], [Paragraph(_paragraphs_markup(text), S["narr"])]], colWidths=[174 * mm])
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFFFF")), ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#D97706")),
                            ("LINEBELOW", (0, 0), (-1, 0), 0.3, RULE), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
                            ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
@@ -688,28 +701,34 @@ def _authority_audit(v: Dict[str, Any]) -> List[Any]:
 
 
 def _fortifier(result: Optional[Dict[str, Any]]) -> List[Any]:
-    """Premium Fortifier, the last section: one missing ground with its audited authority and the ready-to-insert block."""
+    """Fortify Your Brief, the last section: one recommended additional ground in four parts a busy lawyer reads in seconds (what can be
+    strengthened, why it helps, the supporting authority and its ratio, the ready-to-insert pleading)."""
+    from src.report_labels import FORTIFIER
     if not isinstance(result, dict):
         return []
-    out: List[Any] = [Spacer(1, 8), Paragraph("Premium Fortifier", S["h2"])]
+    out: List[Any] = [Spacer(1, 8), Paragraph(FORTIFIER, S["h2"])]
     b = result.get("block")
     if result.get("status") != "found" or not isinstance(b, dict):
         return out + [Paragraph(_t(result.get("note") or "No additional ground was identified for this draft."), S["body"])]
-    out += [Paragraph(f"<b>Missing ground:</b> {_t(b.get('identified_missing_gap'))}", S["narr"])]
-    if b.get("legal_basis"):
-        out.append(Paragraph(f"<b>Basis:</b> {_t(b['legal_basis'])}", S["cell"]))
-    if b.get("forum") or b.get("statutory_prerequisite"):
-        out.append(Paragraph(f"<b>Forum:</b> {_t(b.get('forum') or 'not stated')}"
-                             + (f" &nbsp;|&nbsp; <b>Prerequisite:</b> {_t(b['statutory_prerequisite'])}" if b.get("statutory_prerequisite") else ""), S["cell"]))
+    out.append(Paragraph(f"<b>{_t(b.get('identified_missing_gap'))}</b>", S["narr"]))
+    meta = [x for x in (b.get("forum"), b.get("proceeding"), b.get("legal_basis")) if x]   # a forum the draft does not state is omitted, never 'not stated'
+    if meta:
+        out.append(Paragraph(_t(" | ".join(meta)), S["small"]))
     if b.get("legal_basis_note"):
         out.append(Paragraph(f'<font color="#92400E">{_t(b["legal_basis_note"])}</font>', S["small"]))
+    out += [Spacer(1, 4), Paragraph("<b>1. What can be strengthened</b>", S["cell"]), Paragraph(_t(b.get("gap") or b.get("identified_missing_gap")), S["narr"]),
+            Paragraph("<b>2. Why this helps your case</b>", S["cell"]), Paragraph(_t(b.get("strategic_impact") or b.get("proposition")), S["narr"])]
     if b.get("factual_anchor"):
-        out.append(Paragraph(f"<b>From your draft:</b> &ldquo;{_t(b['factual_anchor'])}&rdquo;", S["cell"]))
-    out += [Paragraph(f"<b>Authority:</b> {_t(b.get('recommended_authority_name'))}"
+        out.append(Paragraph(f"<i>From your draft:</i> &ldquo;{_t(b['factual_anchor'])}&rdquo;", S["small"]))
+    out += [Paragraph("<b>3. Supporting authority</b>", S["cell"]),
+            Paragraph(f"{_t(b.get('recommended_authority_name'))}"
                       f"{', ' + _t(b['recommended_authority_citation']) if b.get('recommended_authority_citation') else ''}"
-                      f"{' (' + _t(b['bench_metric']) + ')' if b.get('bench_metric') else ''}{_link(b.get('recommended_authority_url'))}", S["cell"]),
-            Paragraph(f"<b>Insert:</b> {_t(b.get('insertion_point_in_draft'))}", S["cell"]), Spacer(1, 3),
-            _draft_box(b.get("mogha_drafted_block") or "")]
+                      f"{' (' + _t(b['bench_metric']) + ')' if b.get('bench_metric') else ''}{_link(b.get('recommended_authority_url'))}", S["cell"])]
+    ratio = b.get("authority_ratio") or b.get("authority_excerpt")
+    if ratio:
+        out.append(Paragraph(f"<b>Ratio:</b> &ldquo;{_t(ratio)}&rdquo;", S["narr"]))
+    out += [Paragraph("<b>4. Ready-to-insert pleading</b>", S["cell"]), Paragraph(f"<i>Insert:</i> {_t(b.get('insertion_point_in_draft'))}", S["small"]),
+            Spacer(1, 3), _draft_box(b.get("mogha_drafted_block") or "", "Copy-ready text")]
     if b.get("disclaimer"):
         out.append(Paragraph(_t(b["disclaimer"]), S["small"]))
     return [KeepTogether(out)]
@@ -723,6 +742,10 @@ def _resolution_banner(notice: str) -> Table:
     return t
 
 
+from src.report_labels import CASE_ASSIST as _CASE_ASSIST  # noqa: E402
+CASE_ASSIST_HEAD = _CASE_ASSIST.upper()
+
+
 def _case_assist(v: Dict) -> List:
     """The whole Case Assist card under the callout: badge, framing, advocate-style formulation, the authority and its pinpoint, the verbatim
     excerpt, the ready-to-insert draft box, the disclaimer and the alternate authority. Each card stays on one page when it fits."""
@@ -730,12 +753,12 @@ def _case_assist(v: Dict) -> List:
     cards = v.get("case_assist") or []
     if v.get("case_assist_status") in ("none", "pending") and not cards:   # an unconfirmed card ALWAYS carries its resolution
         from src.case_assist import NO_AUTHORITY_NOTICE
-        out.append(KeepTogether([Spacer(1, 6), Paragraph("<b>RESOLUTION / CASE ASSIST</b>", S["cell"]), Spacer(1, 2),
+        out.append(KeepTogether([Spacer(1, 6), Paragraph(f"<b>{CASE_ASSIST_HEAD}</b>", S["cell"]), Spacer(1, 2),
                                  _resolution_banner(v.get("case_assist_notice") or NO_AUTHORITY_NOTICE)]))
     for c in cards:
         t = c.get("target_citation") or {}
         label = "Closest operative passage" if c.get("type") == "SCENARIO_A_PINPOINT" else "Suggested replacement authority"
-        card: List = [Spacer(1, 6), Paragraph("<b>RESOLUTION / CASE ASSIST</b>", S["cell"]), Paragraph(f"<b>{label}</b>", S["cell"])]
+        card: List = [Spacer(1, 6), Paragraph(f"<b>{CASE_ASSIST_HEAD}</b>", S["cell"]), Paragraph(f"<b>{label}</b>", S["cell"])]
         if c.get("framing_reason"):
             card.append(Paragraph(_t(c["framing_reason"]), S["small"]))
         if c.get("advocate_style_formulation"):
@@ -918,7 +941,8 @@ def _hygiene_notes(findings: Optional[List[Dict[str, Any]]]) -> List[Any]:
     rows = [f for f in findings or [] if isinstance(f, dict) and f.get("text")]
     if not rows:
         return []
-    out: List[Any] = [Spacer(1, 8), Paragraph("Hygiene notes", S["h2"]),
+    from src.report_labels import HYGIENE
+    out: List[Any] = [Spacer(1, 8), Paragraph(HYGIENE, S["h2"]),
                       Paragraph("Suggestions about the brief itself. Your brief is never changed by CiteSafe.", S["small"]), Spacer(1, 3)]
     data = [[Paragraph(h, S["legendb"]) for h in ("Type", "Where", "Text", "Suggestion")]]
     data += [[Paragraph(_t(_KIND_LABEL.get(f.get("kind"), "Note")), S["cell"]), Paragraph(_t(f.get("location") or ""), S["small"]),

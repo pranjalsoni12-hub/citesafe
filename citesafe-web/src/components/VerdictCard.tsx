@@ -232,10 +232,6 @@ function Propositions({ items }: { items: Proposition[] }) {
 }
 
 /** A card whose proposition the judgment was not found to carry: it always gets a resolution block. */
-function isUnconfirmed(v: CardData) {
-  return v.verdict === "RATIO_UNCONFIRMED" || v.analysis?.substance_verification?.status === "PRINCIPLE_NOT_FOUND";
-}
-
 export function VerdictBadge({ verdict, pending = false }: { verdict: VerdictKind; pending?: boolean }) {
   const Icon = ICON[verdict];
   if (pending) {
@@ -381,6 +377,7 @@ export interface CardData {
   diff_ops?: DiffOp[] | null;
   quote_ratio?: number | null;
   judgment_holding_snippet?: string | null;
+  quote_note?: string | null;
   discrepancy?: Discrepancy | null;
   brief_location?: string | null;
   brief_locations?: string[];
@@ -430,6 +427,19 @@ function Reason({ text, label }: { text: string; label?: string }) {
       )}
     </div>
   );
+}
+
+/** The quote-grounding fields of a card, for QuoteDiffCard. */
+function grounding(v: CardData) {
+  return {
+    claim: v.claim,
+    quotation_accuracy: v.evidence?.quotation_accuracy,
+    source_anchor: v.source_anchor,
+    diff_ops: v.diff_ops,
+    quote_ratio: v.quote_ratio,
+    judgment_holding_snippet: v.judgment_holding_snippet,
+    quote_note: v.quote_note,
+  };
 }
 
 const at = (locs: string[]) => (locs.length ? ` in the brief at ${locs.join(" | ")}` : " in the brief");
@@ -696,27 +706,23 @@ export function VerdictCard({
 
       {v.verdict !== "FABRICATED_PRECEDENT" && v.verdict !== "RATIO_UNCONFIRMED" && v.verdict !== "VERIFIED_GOOD_LAW" && <Locations v={v} />}
 
+      {/* one order on every card: claimed, (adverse status), court held, the judgment's excerpt, why it passed, good law, recommended authorities */}
       {v.verdict === "MISQUOTED_JUDGMENT" && (
-        <div className="mt-2 grid overflow-hidden rounded-lg border border-stone-200 sm:grid-cols-2">
-          <div className="bg-[#FEE2E2]/60 p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B91C1C]">Claimed in Brief</p>
-            <p className="mt-2 text-sm italic leading-relaxed">“{v.claim}”</p>
-          </div>
-          <div className="border-t border-stone-200 bg-white p-5 sm:border-l sm:border-t-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-              Verification audit
-              <InfoTip term="Verification Audit" />
-            </p>
-            <p className="mt-2 text-sm leading-relaxed">{v.actual_holding || v.reason}</p>
-            {v.url && <SourceLink url={v.url} />}
-          </div>
-        </div>
+        <>
+          <ClaimBlock v={v} />
+          <Reason text={v.actual_holding || v.reason} label="Court Held:" />
+          {v.actual_holding && <Reason text={v.reason} label="Why:" />}
+          <QuoteDiffCard v={grounding(v)} />
+          {v.url && <SourceLink url={v.url} />}
+        </>
       )}
 
       {v.verdict === "VERIFIED_GOOD_LAW" && (
         <>
           <ClaimBlock v={v} />
           {adverse && <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />}
+          {!pending && <Reason text={v.reason} label={v.evidence?.quotation_accuracy === "reference_only" ? "Note:" : "Court Held:"} />}
+          {!pending && <QuoteDiffCard v={grounding(v)} />}
           <AuditBlock v={v} showPassage={false} />
         </>
       )}
@@ -735,29 +741,8 @@ export function VerdictCard({
         </div>
       )}
 
-      {v.verdict !== "FABRICATED_PRECEDENT" && v.verdict !== "RATIO_UNCONFIRMED" && !pending && !(v.verdict === "MISQUOTED_JUDGMENT" && !v.actual_holding) && (
-        <Reason
-          text={v.reason}
-          label={
-            v.verdict === "VERIFIED_GOOD_LAW"
-              ? v.evidence?.quotation_accuracy === "reference_only"
-                ? "Note:"
-                : "Court Held:"
-              : undefined
-          }
-        />
-      )}
-      {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "MISQUOTED_JUDGMENT") && !pending && (
-        <QuoteDiffCard
-          v={{
-            claim: v.claim,
-            quotation_accuracy: v.evidence?.quotation_accuracy,
-            source_anchor: v.source_anchor,
-            diff_ops: v.diff_ops,
-            quote_ratio: v.quote_ratio,
-            judgment_holding_snippet: v.judgment_holding_snippet,
-          }}
-        />
+      {v.verdict !== "FABRICATED_PRECEDENT" && v.verdict !== "RATIO_UNCONFIRMED" && v.verdict !== "VERIFIED_GOOD_LAW" && v.verdict !== "MISQUOTED_JUDGMENT" && !pending && (
+        <Reason text={v.reason} />
       )}
       {(v.verdict === "VERIFIED_GOOD_LAW" || v.verdict === "EXISTENCE_CONFIRMED") && v.url && <SourceLink url={v.url} />}
       {corroborationOf(v) && <MentionedIn c={corroborationOf(v)!} />}
@@ -772,9 +757,12 @@ export function VerdictCard({
 
       {!(adverse && v.verdict === "VERIFIED_GOOD_LAW") && <AuthorityAuditBlock block={v.authority_audit} status={v.authority_audit_status} />}
 
-      <Propositions items={v.propositions ?? []} />
+      {/* shown from the server's data, the same rule as the PDF: cards, or the notice of a search that found none */}
+      {!pending && ((v.case_assist?.length ?? 0) > 0 || v.case_assist_status === "pending" || v.case_assist_status === "none") && (
+        <CaseAssistBlock status={v.case_assist_status} cards={v.case_assist} notice={v.case_assist_notice} />
+      )}
 
-      {isUnconfirmed(v) && <CaseAssistBlock status={v.case_assist_status} cards={v.case_assist} notice={v.case_assist_notice} />}
+      <Propositions items={v.propositions ?? []} />
 
       {embedded && embedded.length > 0 && <EmbeddedCitations items={embedded} />}
 

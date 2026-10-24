@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
+import { LABELS } from "@/lib/labels";
 import type { RecommendationCard as Card, TargetCitation } from "@/lib/types";
 
 const BADGE: Record<Card["type"], string> = {
@@ -100,7 +101,7 @@ export function CaseAssistBlock({ status, cards, notice }: { status?: string | n
   const list = cards ?? [];
   return (
     <section className="mt-4 rounded-xl border-2 border-amber-300 bg-amber-50/40 p-4" data-testid="case-assist-block" aria-label="Resolution and case assist">
-      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-900">Resolution / Case Assist</p>
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-900">{LABELS.CASE_ASSIST}</p>
       {list.length > 0 ? (
         list.map((c) => <RecommendationCard key={c.id} card={c} />)
       ) : status === "pending" ? (

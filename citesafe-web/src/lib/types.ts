@@ -495,6 +495,11 @@ export interface PremiumFortifierBlock {
   drafting_format?: "pleading" | "submissions";
   mogha_drafted_block: string;
   disclaimer?: string;
+  /** The four parts a busy lawyer reads: what can be strengthened, why it helps, the authority's ratio (verbatim), the proceeding. */
+  gap?: string;
+  strategic_impact?: string;
+  authority_ratio?: string;
+  proceeding?: string;
 }
 
 export interface FortifierResult {

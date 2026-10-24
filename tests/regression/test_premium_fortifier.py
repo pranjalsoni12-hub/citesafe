@@ -122,7 +122,11 @@ PLAINT = ("IN THE HIGH COURT OF DELHI (ORIGINAL SIDE)\nCS (COMM) NO. 1 OF 2026\n
 LIMITATION = {"missing_ground": "Limitation saved by acknowledgement of debt", "legal_basis": "Section 18, Limitation Act, 1963",
               "proposition": "An acknowledgement of debt in a balance sheet signed before the period expires gives a fresh period of limitation.",
               "factual_anchor": "acknowledged the debt in its audited balance sheet for the financial year 2022-23",
-              "insertion_after": "The Application was filed on 12 February 2025.", "search_terms": ["acknowledgement", "balance sheet"]}
+              "insertion_after": "The Application was filed on 12 February 2025.", "search_terms": ["acknowledgement", "balance sheet"],
+              # 2026-10-24: a limitation ground is suggested only when its dates and period check out
+              "ground_kind": "limitation", "limitation_claim": "within_time", "period_text": "three years", "start_date": "28 August 2023",
+              "end_date": "12 February 2025"}
+LIM_JUDGMENT = "The period of limitation for an application under Section 7 is three years. " 
 LIM_EXCERPT = "an entry made in the balance sheet of a corporate debtor would amount to an acknowledgement of liability under Section 18 of the Limitation Act"
 LIM_AUTH = {"target": {"case_name": "Asset Reconstruction Co. v. Bishal Jaiswal", "reporter": "(2021) 6 SCC 366", "court": "Supreme Court of India",
                        "url": "https://indiankanoon.org/doc/88/"}, "excerpt": LIM_EXCERPT}
@@ -145,22 +149,25 @@ def test_the_model_is_told_the_forum_and_walks_forum_prerequisite_gap_hook():
 
 
 def test_an_ibc_ground_backed_by_its_authority_keeps_its_section_and_uses_numbered_submissions():
-    r = pf.fortify(IBC, [], ground_fn=lambda *a: dict(LIMITATION), draft_fn=None, support_fn=lambda *a: [LIM_AUTH])
+    r = pf.fortify(IBC, [], ground_fn=lambda *a: dict(LIMITATION), draft_fn=None, support_fn=lambda *a: [LIM_AUTH], doc_fn=lambda u: LIM_JUDGMENT)
     b = r["block"]
     assert r["status"] == "found" and b["legal_basis"] == "Section 18, Limitation Act, 1963" and not b.get("legal_basis_note")
     assert b["drafting_format"] == "submissions" and b["forum"] == "NCLT (Insolvency and Bankruptcy Code, 2016)"
 
 
 def test_a_section_number_nobody_states_is_dropped_and_flagged():
+    b = run(ground={**GROUND, "legal_basis": "Section 99, Indian Contract Act, 1872"})["block"]
+    assert b["legal_basis"] == "Indian Contract Act, 1872" and "Section 99" in b["legal_basis_note"]
+    # on a limitation ground an unconfirmed section stops the suggestion altogether
     unsure = {**LIMITATION, "legal_basis": "Section 19, Limitation Act, 1963"}
-    b = pf.fortify(IBC, [], ground_fn=lambda *a: dict(unsure), draft_fn=None, support_fn=lambda *a: [LIM_AUTH])["block"]
-    assert b["legal_basis"] == "Limitation Act, 1963" and "Section 19" in b["legal_basis_note"]
+    r = pf.fortify(IBC, [], ground_fn=lambda *a: dict(unsure), draft_fn=None, support_fn=lambda *a: [LIM_AUTH], doc_fn=lambda u: LIM_JUDGMENT)
+    assert r["status"] == "none" and "section was not confirmed" in r["note"]
 
 
 def test_a_section_stated_in_the_full_judgment_is_kept():
     unsure = {**LIMITATION, "legal_basis": "Section 19, Limitation Act, 1963"}
     b = pf.fortify(IBC, [], ground_fn=lambda *a: dict(unsure), draft_fn=None, support_fn=lambda *a: [LIM_AUTH],
-                   doc_fn=lambda u: "... payment made before the expiry under Section 19 of the Limitation Act gives a fresh period ...")["block"]
+                   doc_fn=lambda u: LIM_JUDGMENT + "... payment made before the expiry under Section 19 of the Limitation Act gives a fresh period ...")["block"]
     assert b["legal_basis"] == "Section 19, Limitation Act, 1963" and not b.get("legal_basis_note")
 
 

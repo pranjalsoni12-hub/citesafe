@@ -201,7 +201,8 @@ def test_the_pdf_shows_the_redline_the_side_by_side_and_the_verbatim_pill():
     assert "Red strikethrough = in the judgment, missing from your quote" in red and "Green = in your quote, not in the judgment" in red
     side = _pdf_text([_card(evidence={"quotation_accuracy": "paraphrased"}, judgment_holding_snippet="The Court said the procedure must be fair.",
                             source_anchor={"para": 3, "line": 2})])
-    assert "COUNSEL'S SUMMARY" in side and "COURT HOLDING AT PARA 3, LINE 2" in side and "The Court said the procedure must be fair." in side
+    # 2026-10-24: one excerpt box, never a COUNSEL'S SUMMARY column that re-prints 'Claimed in brief'
+    assert "COUNSEL'S SUMMARY" not in side and "EXACT EXCERPT FROM THE JUDGMENT (Para 3, Line 2)" in side and "The Court said the procedure must be fair." in side
     assert "Quote compared with the judgment" not in side
     ver = _pdf_text([_card(source_anchor={"para": 2, "line": 4})])
     assert "Verified Verbatim Match (Para 2, Line 4)" in ver and "COUNSEL'S SUMMARY" not in ver

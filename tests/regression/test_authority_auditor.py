@@ -286,13 +286,13 @@ def test_pdf_prints_the_good_law_status_with_the_nested_alternative_and_the_fort
     t = _pdf_text(_run_with(v, fortifier=fort))
     assert "GOOD LAW STATUS" in t and "OVERRULED ON YOUR POINT" in t and "CURRENT LAW ON THIS POINT" in t and "Vidya Drolia v. Durga Trading" in t
     assert "Do not cite for: the coercion test" in t
-    assert t.index("Premium Fortifier") > t.index("GOOD LAW STATUS") and "Economic duress" in t and "THAT a." in t and "BECAUSE b." in t
+    assert t.index("Fortify Your Brief") > t.index("GOOD LAW STATUS") and "Economic duress" in t and "THAT a." in t and "BECAUSE b." in t
     assert "Later treatment" in t and "Later judicial history is not assessed" not in t
 
 
 def test_pdf_without_an_audit_or_fortifier_prints_neither():
     t = _pdf_text(_run_with({**card(), "serial_no": 1, "reason": "ok", "evidence": {}}))
-    assert "GOOD LAW STATUS" not in t and "Premium Fortifier" not in t
+    assert "GOOD LAW STATUS" not in t and "Fortify Your Brief" not in t
 
 
 # ---------- short names, reported treatment, ranking (the Bhatia International miss) ----------
