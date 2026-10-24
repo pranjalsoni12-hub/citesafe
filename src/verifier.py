@@ -10,7 +10,7 @@ from typing import List, Optional, Tuple
 
 from pydantic import BaseModel
 
-from src.diff_engine import anchor_label, anchor_of, best_match, classify_quote, extract_passage, holding_snippet, word_diff
+from src.diff_engine import anchor_label, anchor_of, best_match, classify_quote, extract_passage, holding_snippet, operator_change, word_diff
 from src.excerpts import focused_excerpt, select_excerpt
 from src.retrieval import attribution, build_context, closest_passage, corroborated, is_disposition, principle_evidence
 from src.llm import get_client, json_config, model_name, provider_name
@@ -199,8 +199,11 @@ def quote_checks(spans: List[str], full: str, court: Optional[str] = None) -> Li
         status = classify_quote(m.ratio)
         entry = {"quote": sp, "ratio": m.ratio, "status": status, "anchor": anchor_of(full, m.start, court), "passage": m.passage,
                  "diff_html": None, "diff_ops": None}
-        if status != "verbatim":
-            entry["diff_ops"], entry["diff_html"] = word_diff(sp, m.passage)
+        if status != "verbatim" or m.ratio < 1.0:
+            ops, markup = word_diff(sp, m.passage)
+            if status != "verbatim" or operator_change(ops):   # 95% alike but a dropped 'not' or a changed number is no verbatim quote
+                entry["status"] = "altered" if status == "verbatim" else status
+                entry["diff_ops"], entry["diff_html"] = ops, markup
         out.append(entry)
     return out
 
@@ -253,6 +256,8 @@ class _Judgement(BaseModel):
 
 PARAPHRASE_NOTE = "Substantively accurate; minor variations from reported text."
 QUOTE_DIFFERS_NOTE = "The quoted words differ from the judgment's wording (redline below); the card rests on the substance."
+QUOTED_PARAPHRASE_NOTE = ("The legal principle matches this judgment (your text paraphrases the holding rather than quoting it word-for-word; "
+                          "remove quotation marks if citing as a summary).")
 RATIO_UNCONFIRMED_NOTE = ("Citation confirmed in official records, but the asserted legal proposition could not be verified in the court's "
                           "holding. Pinpoint verification required.")
 NOT_LOCATED_NOTE = "The judgment discusses this area, but the exact point was not located: confirm the pinpoint paragraph."
@@ -788,11 +793,26 @@ def verify_citation(
         if adopted_found:
             caution = ""   # the pipeline located the paragraph that adopts the rule: 'the exact point was not located' would contradict the audit
         return result("VERIFIED_GOOD_LAW", j.confidence, f"{j.notes} {caution}".strip(), j.supporting_quote, None, "paraphrased", ground=ground, audit=audit)
-    if checks:   # a quotation that is not Misquoted: its status is the measured similarity, shown as a redline
-        worst = min(checks, key=lambda c: c["ratio"])["status"]
-        worst = "altered" if worst == "distorted" else worst   # 'distorted' is reserved for a card the rubric proved Misquoted: a green card never says it
-        notes = QUOTE_DIFFERS_NOTE
-        return result("VERIFIED_GOOD_LAW", j.confidence, f"{notes} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, worst, ground=_grounding(checks))
+    if checks:   # a quotation that is not Misquoted: verbatim, altered (a word that changes the rule differs) or a paraphrase of the holding
+        worst_check = min(checks, key=lambda c: c["ratio"])
+        if worst_check["status"] == "verbatim":
+            return result("VERIFIED_GOOD_LAW", j.confidence, f"{QUOTE_DIFFERS_NOTE} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding,
+                          "verbatim", ground=_grounding(checks))
+        if any(c["diff_ops"] and operator_change(c["diff_ops"]) for c in checks if c["status"] != "verbatim"):
+            # 'distorted' is reserved for a card the rubric proved Misquoted: a green card never says it
+            return result("VERIFIED_GOOD_LAW", j.confidence, f"{QUOTE_DIFFERS_NOTE} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding,
+                          "altered", ground=_grounding(checks))
+        # the principle matches and no word that changes the rule differs: a paraphrase in quotation marks. No redline, the judgment's own
+        # passage instead (the matched one when it is close, else the passage that best covers the claim; never a stitched collage)
+        ground = {"is_direct_quote": True, "quote_checks": checks, "quote_ratio": worst_check["ratio"]}
+        if worst_check["ratio"] >= 0.40 and worst_check["passage"]:
+            ground.update(source_anchor=worst_check["anchor"], judgment_holding_snippet=worst_check["passage"])
+        else:
+            found = holding_snippet(full_text, _stems(" ".join(distinctive_terms(citation["claimed_holding"]))), None) if full_text else None
+            if found:
+                ground.update(source_anchor=anchor_of(full_text, found["start"], court), judgment_holding_snippet=found["snippet"])
+        return result("VERIFIED_GOOD_LAW", j.confidence, f"{QUOTED_PARAPHRASE_NOTE} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding,
+                      "paraphrased", ground=ground)
     accuracy = "verbatim" if (j.quotation_accuracy or "").strip().lower() == "verbatim" else "paraphrased"   # only a snippet was available
     notes = PARAPHRASE_NOTE if accuracy == "paraphrased" else "The quoted words appear in the judgment."
     return result("VERIFIED_GOOD_LAW", j.confidence, f"{notes} {j.notes} {caution}".strip(), j.supporting_quote, j.actual_holding, accuracy)

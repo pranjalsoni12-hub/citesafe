@@ -125,11 +125,20 @@ def test_an_exact_quote_is_verbatim_anchored_with_no_redline_and_no_model_call()
 
 
 def test_an_altered_quote_gets_a_redline_but_stays_verified_when_the_rubric_finds_no_inversion():
-    altered = EXACT.replace("is not available", "is plainly never available")
+    # a word that changes the rule ('not' -> 'may be'): Altered, with the redline
+    altered = EXACT.replace("is not available", "may be available")
     v = verify_citation(ssangyong(f'The Court held "{altered}".'), retrieved(NUMBERED), Model(holding_supported=True))
     assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "altered"
     assert "<ins " in v["diff_html"] and "<del " in v["diff_html"] and v["source_anchor"]["para"] == 2
     assert v["judgment_holding_snippet"] is None
+
+
+def test_a_reworded_quote_that_keeps_the_rule_is_paraphrased_with_no_redline():
+    # 2026-10-24: 'not' -> 'plainly never' keeps the rule; a busy reader gets the court's passage, not a strikethrough
+    reworded = EXACT.replace("is not available", "is plainly never available")
+    v = verify_citation(ssangyong(f'The Court held "{reworded}".'), retrieved(NUMBERED), Model(holding_supported=True))
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
+    assert v["diff_html"] is None and v["diff_ops"] is None and v["source_anchor"]["para"] == 2 and v["judgment_holding_snippet"]
 
 
 def test_an_altered_quote_the_rubric_proves_inverted_is_misquoted_with_the_redline_and_anchor():

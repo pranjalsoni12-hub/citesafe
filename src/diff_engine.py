@@ -138,6 +138,50 @@ def word_diff(brief: str, source: str) -> Tuple[List[Dict[str, str]], str]:
     return ops, ops_to_html(ops)
 
 
+# Words whose change alters a legal rule, not merely its phrasing (2026-10-24: a green card whose quotation paraphrased the holding showed a
+# messy redline). Negation is compared by COUNT ('only for X, and not for Y' == 'not available for Y'), modals by SET (may -> shall), numbers by
+# SET (30 days -> 90 days). Exclusivity words ('only', 'unless') are left out: rephrasing uses them constantly and the verdict already rests on
+# the substance; an inversion is the rubric's job (Misquoted), never this check's.
+_NEGATION = {"not", "no", "never", "nor", "cannot", "neither", "nothing", "none"}
+_MODAL = {"shall", "may", "must", "should", "can", "cannot", "will", "need", "might", "could", "would"}
+
+
+_SENTENCE_STOP = re.compile(r"[.!?;:]\s+")
+
+
+def _core(ops: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    """The ops minus the judgment's whole sentences before and after the quoted span (a passage is wider than the quote). A leading or
+    trailing omission inside the quoted sentence is kept: it can be the very 'not' the quotation left out."""
+    out = [dict(o) for o in ops]
+    if out and out[0]["op"] == "del":
+        parts = _SENTENCE_STOP.split(out[0]["text"] + " ")
+        tail = parts[-1].strip()
+        if tail:
+            out[0]["text"] = tail
+        else:
+            out.pop(0)
+    if out and out[-1]["op"] == "del":
+        last = out[-1]["text"].lstrip()
+        m = _SENTENCE_STOP.search(last + " ")
+        if last[:1].isupper() or (m and not last[:m.start()].strip()):
+            out.pop()                                  # a new sentence of the judgment after the quote ends
+        elif m:
+            out[-1]["text"] = last[:m.start()].strip()  # the rest of the quoted sentence only
+    return out
+
+
+def operator_change(ops: Sequence[Dict[str, str]]) -> bool:
+    """True when the brief's quotation and the judgment differ in a word that changes the rule: a negation (by count), a modal or a number."""
+    core = _core(ops)
+    brief = [w for o in core if o["op"] != "del" for w in (_NONWORD.sub("", x.lower()) for x in o["text"].split()) if w]
+    court = [w for o in core if o["op"] != "ins" for w in (_NONWORD.sub("", x.lower()) for x in o["text"].split()) if w]
+    if sum(w in _NEGATION for w in brief) != sum(w in _NEGATION for w in court):
+        return True
+    if {w for w in brief if w in _MODAL} != {w for w in court if w in _MODAL}:
+        return True
+    return {w for w in brief if w.isdigit()} != {w for w in court if w.isdigit()}
+
+
 def ops_to_html(ops: Sequence[Dict[str, str]]) -> str:
     parts = []
     for o in ops:

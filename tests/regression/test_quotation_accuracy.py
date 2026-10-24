@@ -4,7 +4,7 @@ import json
 import pytest
 
 from src.types import RawCitation
-from src.verifier import PARAPHRASE_NOTE, QUOTE_DIFFERS_NOTE, _PROMPT_QUOTE, quote_in_text, verify_citation
+from src.verifier import PARAPHRASE_NOTE, QUOTE_DIFFERS_NOTE, QUOTED_PARAPHRASE_NOTE, _PROMPT_QUOTE, quote_in_text, verify_citation
 from src.vetstream import verdict_dict
 
 JUDGMENT = ("In the case of international commercial arbitrations the ground of patent illegality is not available for "
@@ -44,8 +44,9 @@ def test_the_reported_failure_a_condensed_quote_the_model_found_substantively_ri
     # exactly what the live model did: it found the principle but said the wording was absent (holding_supported False)
     m = Model(holding_supported=False, quotation_accuracy="paraphrased")
     v = verify_citation(ssangyong(REAL_CLAIM), retrieved(), m)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "altered"          # the words differ: a redline, not a verdict
-    assert v["diff_html"] and v["discrepancy_notes"].startswith(QUOTE_DIFFERS_NOTE) and m.calls == 1
+    # the words differ but no word that changes the rule does: Paraphrased, the court's own passage, no redline (2026-10-24)
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "paraphrased"
+    assert v["diff_html"] is None and v["discrepancy_notes"].startswith(QUOTED_PARAPHRASE_NOTE) and m.calls == 1
 
 
 def test_a_distorted_quote_is_misquoted():
@@ -102,7 +103,7 @@ def test_the_prompt_says_condensing_is_not_misquoting_and_defines_all_three_valu
 def test_accuracy_appears_in_the_evidence_block_for_quoted_and_narrative_claims():
     claim = ssangyong(REAL_CLAIM)
     quoted = verdict_dict(claim, verify_citation(claim, retrieved(), Model(quotation_accuracy="paraphrased")))
-    assert quoted["evidence"]["quotation_accuracy"] == "altered" and quoted["verdict"] == "VERIFIED_GOOD_LAW" and quoted["diff_html"]
+    assert quoted["evidence"]["quotation_accuracy"] == "paraphrased" and quoted["verdict"] == "VERIFIED_GOOD_LAW" and not quoted["diff_html"]
     plain = ssangyong("The Court held that patent illegality is unavailable for international commercial arbitrations.")
     assert verdict_dict(plain, verify_citation(plain, retrieved(), Model()))["evidence"]["quotation_accuracy"] == "paraphrased"
 
