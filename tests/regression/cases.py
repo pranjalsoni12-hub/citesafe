@@ -142,3 +142,32 @@ KATTA_REVIEW_TEXT = (KATTA_REVIEW_TITLE + "\nBench: Dhananjaya Y Chandrachud\n\n
                      "52. Having concluded that the errors apparent on the face of the record identified above go to the root of the reasoning "
                      "on both the issues of limitation and specific performance, we recall the judgment of this Court dated 25 August 2022. The "
                      "judgment of the High Court dated 23 April 2021 is restored.\n\n53. The review petitions are allowed in the above terms.")
+
+# First full golden baseline (2026-10-25). (id, quoted words, judgment sentence, expected raw quote status): a changed NUMBER written as a word
+# is a change of the rule (CS-B11: Arnesh Kumar's 'within two weeks' quoted as 'within four weeks' grounded as Verbatim at 0.96).
+QUOTE_NUMBER_CASES = [
+    ("number-word-changed",
+     "Notice of appearance in terms of Section 41A of Cr.PC be served on the accused within four weeks from the date of institution of the case",
+     "Notice of appearance in terms of Section 41A of Cr.PC be served on the accused within two weeks from the date of institution of the case, "
+     "which may be extended by the Superintendent of Police of the District for the reasons to be recorded in writing;", "altered"),
+    ("digits-for-the-same-number-word",
+     "Notice of appearance in terms of Section 41A of Cr.PC be served on the accused within 2 weeks from the date of institution of the case",
+     "Notice of appearance in terms of Section 41A of Cr.PC be served on the accused within two weeks from the date of institution of the case, "
+     "which may be extended by the Superintendent of Police of the District for the reasons to be recorded in writing;", "verbatim"),
+    ("tens-word-changed",
+     "the application for condonation must be filed within ninety days of the date on which the order was communicated to the party",
+     "the application for condonation must be filed within thirty days of the date on which the order was communicated to the party.", "altered"),
+]
+# (id, claim, expected status when the model finds the claim's subject absent from the judgment): Misquoted is judged ONLY on quoted or
+# attributed text; a proposition followed by a bare 'See' citation is Ratio Unconfirmed (CS-B09: Vishaka cited 'See' for a tax point came
+# back Misquoted).
+BARE_CITATION_CASES = [
+    ("bare-see-citation", "Expenditure on the welfare of employees is a deductible business expense under Section 37 of the Income-tax Act, "
+                          "1961. See Vishaka v. State of Rajasthan, (1997) 6 SCC 241.", "RATIO_UNCONFIRMED"),
+    ("held-that-attribution", "In Vishaka v. State of Rajasthan, (1997) 6 SCC 241, the Supreme Court held that expenditure on the welfare of "
+                              "employees is a deductible business expense under Section 37 of the Income-tax Act, 1961.", "MISQUOTED_JUDGMENT"),
+    ("direct-citation-no-signal", "Expenditure on the welfare of employees is a deductible business expense under Section 37 of the Income-tax "
+                                  "Act, 1961. Vishaka v. State of Rajasthan, (1997) 6 SCC 241.", "MISQUOTED_JUDGMENT"),   # a citation with no signal asserts the point
+    ("court-as-subject", "In Vishaka v. State of Rajasthan, (1997) 6 SCC 241, the Supreme Court treated expenditure on the welfare of employees "
+                         "as a deductible business expense under Section 37 of the Income-tax Act, 1961.", "MISQUOTED_JUDGMENT"),
+]

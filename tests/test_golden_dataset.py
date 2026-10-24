@@ -103,3 +103,17 @@ def test_portfolio_coverage(records):
     assert {"VERBATIM", "PARAPHRASED", "ALTERED", "NOT_APPLICABLE"} <= quote
     assert sum(r["critical"] for r in records) >= 10
     assert any("injection" in r["tags"] for r in records)
+
+
+def test_every_allowed_citation_status_has_its_precedent_consequence(records):
+    """A record that allows a citation status must also allow the precedent result that always comes with it: NOT_AUDITED for a status the
+    auditor never reads, a treatment label for an audited one (first golden baseline, 2026-10-25: CS-C08 and CS-D02 allowed Verified but not
+    any audit result)."""
+    for r in records:
+        also = r.get("also_acceptable", {})
+        precedents = {r["expected_precedent_status"], *also.get("expected_precedent_status", [])}
+        for status in {r["expected_citation_status"], *also.get("expected_citation_status", [])}:
+            if status in AUDITED:
+                assert precedents - {"NOT_AUDITED"}, (r["id"], status)
+            else:
+                assert "NOT_AUDITED" in precedents, (r["id"], status)

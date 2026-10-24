@@ -123,6 +123,9 @@ BARE_NOTE = "Citation confirmed. The brief quotes no holding for it, so the prop
 _LEAD_INS = re.compile(r"\b(see|cf|vide|refer(?:red)?|relied|reliance|placed|upon|also|para(?:graph)?s?|at|ibid|supra|infra|"
                        r"judgment|judgement|case|decision|the|in|of|to|and|on|a|an)\b", re.I)
 MIN_PROPOSITION_WORDS = 4
+# the court as the subject of what it did ('the Supreme Court treated ...', 'the Division Bench found ...'): attributed even without 'held'
+_COURT_ACTS = re.compile(r"\b(?:hon'?ble\s+)?(?:(?:supreme|high|apex|constitution|division|full|larger|single|three[- ]judge|five[- ]judge)\s+)?"
+                         r"(?:court|bench)\s+(?:has\s+|had\s+)?(?:[a-z]+ed|found|took|gave|laid|made|said|saw|read|held|struck)\b", re.I)
 MIN_FULL_TEXT = 2_000  # shorter than this is a search snippet, not a judgment
 CHAR_THRESHOLD = 15_000   # a judgment up to this long (~2,500 words) reaches the model whole; a longer one only as its targeted window (src/retrieval.py)
 
@@ -144,6 +147,30 @@ def tests_proposition(citation: RawCitation) -> bool:
     # a party title spelled differently from the extracted case name ("Chairman & MD, NTPC Ltd. v. Reshmi Constructions, Builders
     # & Contractors") is still only a title: nothing is asserted about the case
     return len(content_words(claim, citation.get("case_name") or "", citation.get("reporter") or "")) >= MIN_CONTENT_WORDS
+
+
+_SIGNAL = re.compile(r"\b(?:see(?:\s+also)?|also\s+see|cf|vide|compare|refer(?:\s+to)?)[.,:]?\s*$", re.I)
+
+
+def signalled_only(citation: RawCitation) -> bool:
+    """The authority is introduced by a citation signal ('See', 'See also', 'Cf.', 'Vide', 'Compare', 'Refer to') and nothing in the claim is
+    quoted or attributed to the court: the advocate states the point and points to the case as indirect support. A citation placed
+    directly after a proposition, with no signal, still asserts that the case stands for it (and can be Misquoted)."""
+    claim = citation.get("claimed_holding") or ""
+    if attributed_claim(claim):
+        return False
+    for piece in (citation.get("case_name"), citation.get("raw_text"), citation.get("reporter")):
+        i = claim.find(piece) if piece else -1
+        if i >= 0:
+            return bool(_SIGNAL.search(claim[:i]))
+    return False
+
+
+def attributed_claim(claim: str) -> bool:
+    """Does the brief put words in the court's mouth (a quotation, 'held that', 'the Court treated ...')? Only such text can be Misquoted;
+    see `signalled_only` for a proposition followed by a bare 'See X' (golden baseline 2026-10-25, CS-B09)."""
+    claim = claim or ""
+    return bool(_QUOTE_CHARS.search(claim) or _ATTRIBUTION.search(claim) or _COURT_ACTS.search(claim))
 
 
 def unvouched_result(citation: RawCitation, retrieval: RetrievalResult) -> Optional[VerificationResult]:
@@ -854,6 +881,13 @@ def verify_citation(
         # the pipeline did not accept the reading (no passage backs it, or the second reviewer disagreed)
         # it stays Verified (Paraphrased), as before; only the first reader's 'the court held the opposite' is not printed under it
         j = j.model_copy(update={"notes": REJECTED_INVERSION_NOTE, "actual_holding": "", "contradicting_quote": ""})
+    if misquoted and signalled_only(citation):
+        # 'See X' after the advocate's own statement: the court was not said to have held it, so the point is simply not located in the
+        # judgment (Ratio Unconfirmed, ABSENT), never a misquotation (golden baseline 2026-10-25, CS-B09)
+        near = closest_passage(full_text, citation["claimed_holding"]) if len(full_text) >= MIN_FULL_TEXT else None
+        ground = {"source_anchor": near["anchor"], "judgment_holding_snippet": near["snippet"]} if near else {}
+        return result("RATIO_UNCONFIRMED", j.confidence, RATIO_UNCONFIRMED_NOTE, j.supporting_quote, None, "unconfirmed", ground=ground,
+                      audit=make_audit("UNCONFIRMED", "ABSENT", near["anchor"] if near else None, near["snippet"] if near else None, j.notes))
     caution = NOT_LOCATED_NOTE if finding == "not_addressed" else ""
     full_ok = len(full_text) >= MIN_FULL_TEXT
     if misquoted:   # a direct inversion or a false attribution, with evidence the pipeline checked itself

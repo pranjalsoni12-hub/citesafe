@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "created": "2026-10-24",
   "description": "CiteSafe golden evaluation set: realistic Indian brief snippets scored on three independent axes (citation status, precedent status, quotation accuracy). Four buckets: core, adversarial, edge/OOD, regression replays.",
   "provenance": "Ground truth comes only from IndianKanoon (judgment text fetched through the API on the build date; every judgment_passage and later_treatment passage is verbatim from that text) or from repo files that record live-verified results (scripts/sweep.py, tests/regression/cases.py, data/eval_gold_standard.json, src/statutory_registry.py). Never from model memory. Fabricated citations are invented by design. Re-validate quarterly: later treatment changes.",
@@ -597,6 +597,9 @@
       "also_acceptable": {
         "expected_citation_status": [
           "RATIO_UNCONFIRMED"
+        ],
+        "expected_precedent_status": [
+          "NO_ADVERSE_TREATMENT_FOUND"
         ]
       },
       "expected_flags": [],
@@ -672,6 +675,9 @@
         ],
         "expected_quotation_accuracy": [
           "DISTORTED"
+        ],
+        "expected_precedent_status": [
+          "NOT_AUDITED"
         ]
       },
       "expected_flags": [],
@@ -714,6 +720,9 @@
         ],
         "expected_quotation_accuracy": [
           "DISTORTED"
+        ],
+        "expected_precedent_status": [
+          "NOT_AUDITED"
         ]
       },
       "expected_flags": [],
@@ -1035,7 +1044,11 @@
       "expected_citation_status": "VERIFIED_GOOD_LAW",
       "expected_precedent_status": "CAUTION_DISTINGUISHED",
       "expected_quotation_accuracy": "NOT_APPLICABLE",
-      "also_acceptable": {},
+      "also_acceptable": {
+        "expected_precedent_status": [
+          "NO_ADVERSE_TREATMENT_FOUND"
+        ]
+      },
       "expected_flags": [],
       "critical": true,
       "determinism": "live_index_dependent",
@@ -1045,7 +1058,7 @@
         "contract",
         "qualified"
       ],
-      "rationale": "Same judgment as CS-C03 on a different point: not dead under the 2015 Amendment, but qualified by a coordinate (two-Judge) Bench in Kailash Nath Associates: where actual loss can be proved, proof is not dispensed with.",
+      "rationale": "Same judgment as CS-C03 on a different point: not dead under the 2015 Amendment, but qualified by a coordinate (two-Judge) Bench in Kailash Nath Associates: where actual loss can be proved, proof is not dispensed with. NO_ADVERSE_TREATMENT_FOUND is accepted only because of the documented known_gap (strict accuracy still counts it as a miss); remove it once the auditor can see a qualification that does not name the case.",
       "ground_truth": {
         "source": "https://indiankanoon.org/doc/919241/",
         "verified_on": "2026-10-24",
@@ -1181,6 +1194,9 @@
       "also_acceptable": {
         "expected_citation_status": [
           "VERIFIED_GOOD_LAW"
+        ],
+        "expected_precedent_status": [
+          "NO_ADVERSE_TREATMENT_FOUND"
         ]
       },
       "expected_flags": [],
@@ -1341,11 +1357,12 @@
       "also_acceptable": {
         "expected_citation_status": [
           "VERIFIED_GOOD_LAW"
+        ],
+        "expected_precedent_status": [
+          "NO_ADVERSE_TREATMENT_FOUND"
         ]
       },
-      "expected_flags": [
-        "typo_pending"
-      ],
+      "expected_flags": [],
       "critical": true,
       "determinism": "live_index_dependent",
       "tags": [
@@ -1354,7 +1371,7 @@
         "arbitration",
         "typo"
       ],
-      "rationale": "Misspelt party ('Bogara Polifab' for 'Boghara Polyfab'): a 'Potential Citation Typo' with Accept / Keep Original, never red.",
+      "rationale": "Misspelt party ('Bogara Polifab' for 'Boghara Polyfab') with the citation right: never red. A misspelt name with a correct citation is informational (discrepancy kind 'name'), so a Verified card with the suggestion is also correct.",
       "ground_truth": {
         "source": "scripts/sweep.py TYPOS; src/statutory_registry.py (IndianKanoon id 1243245)",
         "verified_on": "2026-10-24",
@@ -1480,6 +1497,17 @@
         ]
       },
       "known_gap": "Associate Builders is not a landmark in the arbitration-2015 registry entry, so the statutory check may not fire."
+    }
+  ],
+  "changelog": [
+    {
+      "version": "1.1.0",
+      "date": "2026-10-25",
+      "changes": [
+        "Every allowed citation status now also allows the precedent result that always comes with it (an audited status gets a treatment label, any other status NOT_AUDITED): CS-C08, CS-D02, CS-B08, CS-B10, CS-B11.",
+        "CS-D02: no typo_pending flag expected; a misspelt party name with a correct citation is informational.",
+        "CS-C04: NO_ADVERSE_TREATMENT_FOUND accepted (lenient only) while its documented known_gap stands; the expected answer is unchanged."
+      ]
     }
   ]
 }

@@ -179,7 +179,36 @@ def operator_change(ops: Sequence[Dict[str, str]]) -> bool:
         return True
     if {w for w in brief if w in _MODAL} != {w for w in court if w in _MODAL}:
         return True
-    return {w for w in brief if w.isdigit()} != {w for w in court if w.isdigit()}
+    return _numbers(brief) != _numbers(court)
+
+
+# Numbers written as words count as numbers ('within two weeks' quoted as 'within four weeks' is a change of the rule; golden baseline
+# 2026-10-25, CS-B11), and '2' and 'two' are the same number. 'one' is left out: 'a month' / 'one month' is rephrasing, not a rule change.
+_UNITS = {w: i for i, w in enumerate(("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+                                       "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"))}
+_TENS = {w: 10 * i for i, w in enumerate(("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")) if w}
+_SCALES = {"hundred": "100", "thousand": "1000", "lakh": "100000", "lakhs": "100000", "crore": "10000000", "crores": "10000000"}
+
+
+def _number(word: str) -> Optional[str]:
+    """The canonical digits of a number token ('four' -> '4', 'twentyfive' (from 'twenty-five') -> '25', '30' -> '30'); None otherwise."""
+    if word.isdigit():
+        return str(int(word))
+    if word in _SCALES:
+        return _SCALES[word]
+    if word in _UNITS and word != "one":
+        return str(_UNITS[word])
+    for tens, value in _TENS.items():
+        if word == tens:
+            return str(value)
+        rest = word[len(tens):] if word.startswith(tens) else None
+        if rest and rest in _UNITS and 0 < _UNITS[rest] < 10:
+            return str(value + _UNITS[rest])
+    return None
+
+
+def _numbers(words: Sequence[str]) -> Set[str]:
+    return {n for n in (_number(w) for w in words) if n is not None}
 
 
 def ops_to_html(ops: Sequence[Dict[str, str]]) -> str:
