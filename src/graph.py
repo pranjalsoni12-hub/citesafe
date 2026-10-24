@@ -12,7 +12,7 @@ from typing import Callable, List, Optional, Tuple
 
 from langgraph.graph import END, START, StateGraph
 
-from src import cachecheck, db, evidence, fallback, pivot, propcache, vetcache
+from src import cachecheck, db, evidence, fallback, pivot, propcache, tracing, vetcache
 from src import retriever as _retriever
 from src.extractor import extract_citations_with_fallback
 from src.llm import model_name, provider_name
@@ -74,7 +74,7 @@ def _pmap(fn, items):
     if n <= 1:
         return [fn(x) for x in items]
     with ThreadPoolExecutor(max_workers=n) as pool:
-        return list(pool.map(fn, items))
+        return list(pool.map(tracing.attach(fn), items))   # a pool thread does not inherit the trace context: carry it over
 
 
 def verdict_key(citation: RawCitation, client) -> str:
@@ -175,6 +175,19 @@ def core_phrase(claim: str) -> Optional[str]:
 
 
 def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
+    """The lookup of one citation, as one traced step (which tier found it, or that nothing did; never the names searched)."""
+    with tracing.observation("retrieve-judgment", as_type="retriever") as obs:
+        kind, payload, relaxed = _retrieve_one_untraced(c, deps)
+        if kind == "retrieval":
+            obs.update(metadata={"found": True, "tier": str((payload or {}).get("match_basis") or "unknown")})
+        elif kind == "verdict":
+            obs.update(metadata={"found": False, "status": str(payload.get("status") or "")})
+        else:
+            obs.update(metadata={"found": False, "reason_code": str(payload)})
+        return kind, payload, relaxed
+
+
+def _retrieve_one_untraced(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
     """(kind, payload, relaxed): ('verdict', zero-hit result) | ('retrieval', RetrievalResult) |
     ('unresolved', reason); `relaxed` = the party-name query was needed.
 
@@ -351,6 +364,14 @@ def _retrieve_one(c: RawCitation, deps: Deps) -> Tuple[str, object, bool]:
 
 
 def _verify_one(c: RawCitation, r: RetrievalResult, deps: Deps, test_proposition: bool = True) -> Tuple[str, object]:
+    """The proposition check of one citation, as one traced step; its model calls nest under it."""
+    with tracing.observation("verify-proposition") as obs:
+        kind, payload = _verify_one_untraced(c, r, deps, test_proposition)
+        obs.update(metadata={"status": payload["status"]} if kind == "verdict" else {"reason_code": str(payload)})
+        return kind, payload
+
+
+def _verify_one_untraced(c: RawCitation, r: RetrievalResult, deps: Deps, test_proposition: bool = True) -> Tuple[str, object]:
     """('verdict', VerificationResult) | ('unresolved', reason). Never raises."""
     source = "CACHE" if r["query_used"] in ("cache", "alias") else "LIVE_SCRAPE"
     try:

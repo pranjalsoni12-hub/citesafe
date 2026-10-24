@@ -8,7 +8,7 @@ import copy
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from src import propcache
+from src import propcache, tracing
 from src.taxonomy import attach
 from src.extractor import is_vendor_citation
 from src.compilation import location_body
@@ -86,6 +86,14 @@ FORTIFIER_TIMEOUT_S = 180
 
 
 def fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
+    """The Premium Fortifier over the whole draft, as one traced step (its model calls nest under it)."""
+    with tracing.observation("fortifier", as_type="chain") as obs:
+        result = _fortifier_for(text, verdicts, deps)
+        obs.update(metadata={"status": str(result.get("status") or ""), "ground_found": result.get("status") == "found"})
+        return result
+
+
+def _fortifier_for(text: str, verdicts: List[Dict], deps: Deps) -> Dict:
     """The Premium Fortifier over the whole draft: one missing ground, an audited Supreme Court authority, a block in the draft's format."""
     from src import authority_auditor, premium_fortifier, resilience, retriever
     from src.case_assist import find_supporting
@@ -338,15 +346,18 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
     async def finish_assist(v: Dict) -> None:
         """Case Assist for one card, on a copy; the result reaches the card and the browser together, by event. Never raises, always resolves."""
         work = copy.deepcopy(v)
-        try:
-            async with follow_on:
-                limit = time_left(CASE_ASSIST_TIMEOUT_S)
-                if limit <= 0:
-                    raise TimeoutError("run budget spent")
-                await asyncio.wait_for(asyncio.to_thread(case_assist_for, work, deps), limit)
-            cards, status, notice = work.get("case_assist") or [], work.get("case_assist_status") or "none", work.get("case_assist_notice")
-        except Exception:
-            cards, status, notice = [], "none", UNAVAILABLE_NOTICE
+        with tracing.observation("case-assist", as_type="chain") as obs:
+            try:
+                async with follow_on:
+                    limit = time_left(CASE_ASSIST_TIMEOUT_S)
+                    if limit <= 0:
+                        raise TimeoutError("run budget spent")
+                    await asyncio.wait_for(asyncio.to_thread(case_assist_for, work, deps), limit)
+                cards, status, notice = work.get("case_assist") or [], work.get("case_assist_status") or "none", work.get("case_assist_notice")
+            except Exception as e:
+                cards, status, notice = [], "none", UNAVAILABLE_NOTICE
+                obs.update(level="WARNING", status_message=type(e).__name__)
+            obs.update(metadata={"status": status, "cards": len(cards)})
         if status != "found":
             cards, status, notice = [], "none", notice or NO_AUTHORITY_NOTICE
         v["case_assist"], v["case_assist_status"] = cards, status
@@ -362,16 +373,22 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         target = v if prop is None else v["propositions"][prop]
         work = copy.deepcopy(v) if prop is None else {**copy.deepcopy(v), "claim": target["claim"], "verdict": target["verdict"], "audit": target.get("audit")}
         mid = propcache.model_id(deps.client)
-        try:
-            block = await asyncio.to_thread(propcache.get_audit, work, mid, deps.db_path)   # checked within 30 days: no queue slot, no calls
-            if block is None:
-                async with follow_on:
-                    limit = time_left(AUDIT_TIMEOUT_S)
-                    block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), limit) if limit > 0 else None
-                if block:
-                    await asyncio.to_thread(propcache.put_audit, work, block, mid, deps.db_path)
-        except Exception:
-            block = None
+        with tracing.observation("authority-audit", as_type="chain") as obs:
+            cached = False
+            try:
+                block = await asyncio.to_thread(propcache.get_audit, work, mid, deps.db_path)   # checked within 30 days: no queue slot, no calls
+                cached = block is not None
+                if block is None:
+                    async with follow_on:
+                        limit = time_left(AUDIT_TIMEOUT_S)
+                        block = await asyncio.wait_for(asyncio.to_thread(authority_audit_for, work, deps), limit) if limit > 0 else None
+                    if block:
+                        await asyncio.to_thread(propcache.put_audit, work, block, mid, deps.db_path)
+            except Exception as e:
+                block = None
+                obs.update(level="WARNING", status_message=type(e).__name__)
+            obs.update(metadata={"cache": "hit" if cached else "miss", "status": "done" if block else "unavailable",
+                                 "treatment": str((block or {}).get("treatment_status") or "")})
         target["authority_audit"], target["authority_audit_status"] = block, ("done" if block else "unavailable")
         event = {"type": "authority_audit", "id": v["id"], "status": target["authority_audit_status"], "block": block}
         if prop is not None:
@@ -418,6 +435,11 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         return out
 
     async def one(c: RawCitation) -> None:
+        """One authority, as one traced step; its lookup, model calls and follow-on checks nest under it."""
+        with tracing.observation("vet-citation"):
+            await _one(c)
+
+    async def _one(c: RawCitation) -> None:
         nonlocal started
         async with sem:
             started += 1
@@ -432,8 +454,10 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         if kind == "verdict":
             loc = (locations or {}).get(c["id"])
             v = existence_dict(c, payload, loc) if mode == "existence_only" else verdict_dict(c, payload, loc, (variants or {}).get(c["id"]))
+            tracing.note(verdict=str(v["verdict"]), cache="hit" if isinstance(payload, dict) and payload.get("source") == "CACHE" else "miss")
             if mode != "existence_only" and (propositions or {}).get(c["id"]):
-                v["propositions"] = await asyncio.to_thread(judge_propositions, c, v, read)
+                with tracing.observation("judge-propositions", metadata={"propositions": len((propositions or {}).get(c["id"]) or [])}):
+                    v["propositions"] = await asyncio.to_thread(judge_propositions, c, v, read)
             if ws is not None and v["verdict"] != "FABRICATED_PRECEDENT":
                 try:   # eager commentary links (one search for the case), embedded in the card; never allowed to delay or fail the verdict
                     work = copy.deepcopy(v)   # a worker thread that outlives the timeout must never touch a card that was already sent
@@ -461,6 +485,7 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                     if p.get("authority_audit_status") == "pending":
                         assists.append(asyncio.create_task(finish_audit(v, i)))
         else:
+            tracing.note(status="unresolved", reason_code=str(payload))
             u = unresolved_dict(c, payload, (locations or {}).get(c["id"]), (variants or {}).get(c["id"]))
             unresolved.append(u)
             await emit({"type": "citation_unresolved", **u})

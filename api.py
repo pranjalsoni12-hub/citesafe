@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from src import cachecheck, auth, config, db, memory, runs, userdb
+from src import cachecheck, auth, config, db, memory, runs, tracing, userdb
 from src.taxonomy import attach
 from src.auth import AuthError, User
 from src.documents import MAX_CHARS, Document, DocumentError, load_document, pages_from_text
@@ -61,6 +61,7 @@ async def lifespan(app: FastAPI):
     if repaired:
         print(f"[startup] marked {repaired} unfinished run(s) as interrupted and refunded their units", flush=True)
     yield
+    await run_in_threadpool(tracing.flush)   # a restart must not lose the traces still queued in the SDK
 
 
 app = FastAPI(title="CiteSafe API", version=VERSION, lifespan=lifespan)

@@ -46,7 +46,7 @@ export default function PrivacyPage() {
           <li>Hosting and sign-in are provided by cloud and identity providers, who process data only to deliver those functions.</li>
           <li>
             We use PostHog for product analytics: page views, anonymous session recordings of our public pages (form fields are masked), and
-            the size of each language-model request. The verification workspace, your briefs and the text of any request are never recorded or sent.
+            the size of each language-model request. We also use Langfuse to trace how each check ran (which steps, how long, which model, how many tokens, and whether it succeeded). The verification workspace, your briefs and the text of any request are never recorded or sent to either service.
           </li>
         </ul>
         <p>Please avoid uploading personal or privileged information that is not needed to check citations.</p>

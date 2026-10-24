@@ -2,10 +2,11 @@
 proxy drops the connection, the worker keeps going and persists every result (encrypted), so history is
 always complete. The SSE response is only a view of the run's event channel."""
 import asyncio
+import contextlib
 import re
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
 
-from src import hygiene, db, doctype, memory, userdb
+from src import hygiene, db, doctype, memory, tracing, userdb
 from src.auth import User
 from src.analysis import HITL_MESSAGE, build_analysis
 from src.compilation import merge_with_brief, parse_compilation
@@ -111,6 +112,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
     lock = asyncio.Lock()
     state: Dict[str, Any] = {"verdicts": [], "unresolved": [], "summary": None, "mode": mode}
     text = doc.text
+    stack = contextlib.ExitStack()   # the Langfuse trace of this run (a no-op without keys): metadata only, never the brief
+    stack.enter_context(tracing.observation("verification-run", metadata={"mode": mode}))
     try:
         await asyncio.to_thread(db.init_db, db_path)
         try:
@@ -156,6 +159,8 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             source_payload(brief if brief is not None else doc, "brief" if brief is not None else "document"), make_title(text, n), n, charged, domain, db_path,
             {k: state[k] for k in ("authorities", "hierarchy", "notes", "analysis", "mode")})
         left = None if user.is_admin else await asyncio.to_thread(userdb.units_available, user.email, db_path)
+        stack.enter_context(tracing.run_context(run_id, user.email, tags=(["admin"] if user.is_admin else []) + [f"mode:{mode}"]))
+        tracing.note(citations=n)
         await channel.emit({"type": "run_started", "run_id": run_id, "total": n, "units_charged": charged,
                             "units_left": left, "raw_mentions": parsed.raw_mentions or n, "hierarchy": parsed.hierarchy, "notes": parsed.notes, "mode": mode,
                             "document_type": category["document_type"]})
@@ -205,8 +210,14 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
             await asyncio.to_thread(userdb.refund_units, user.email, charged, db_path)
             charged = 0
         state["summary"] = summary
+        tracing.note(good=summary["good"], misquoted=summary["misquoted"], fabricated=summary["fabricated"], unresolved=len(state["unresolved"]))
+        if summary["score"] is not None:
+            tracing.note(score=summary["score"])
+            tracing.score("integrity-score", summary["score"])
         try:   # read-only brief hygiene (no model, no charge); never allowed to fail the audit
-            state["hygiene"] = await asyncio.to_thread(hygiene.scan, (brief.text if brief is not None else text))
+            with tracing.observation("hygiene-scan") as obs:
+                state["hygiene"] = await asyncio.to_thread(hygiene.scan, (brief.text if brief is not None else text))
+                obs.update(metadata={"count": len(state["hygiene"])})
         except Exception:
             state["hygiene"] = []
         if fortify_enabled(user) and mode != "existence_only":   # premium: one missing ground, last in the report
@@ -240,6 +251,7 @@ async def run_worker(channel: RunChannel, user: User, doc: Document, deps: Dict[
         await _abort(run_id, user, charged, db_path, "failed")
         await channel.emit({"type": "error", "status": 500, "message": "Something went wrong during verification."})
     finally:
+        stack.close()
         await channel.close()
 
 

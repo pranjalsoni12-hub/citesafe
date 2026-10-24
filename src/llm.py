@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from src import config, resilience, telemetry
+from src import config, resilience, telemetry, tracing
 from src.resilience import is_json_validate_failed
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
@@ -146,6 +146,17 @@ def _report_usage(model: str, resp: Any) -> None:
         print(f"[Telemetry] Sent $ai_generation ({props.get('$ai_total_tokens', 'unknown')} tokens)", flush=True)
 
 
+def _usage_details(resp: Any) -> dict:
+    """Langfuse usage for a generation: the token counts the provider reported (an absent count is left out, never guessed)."""
+    usage = getattr(resp, "usage", None)
+    out = {}
+    for src_name, name in (("prompt_tokens", "input"), ("completion_tokens", "output"), ("total_tokens", "total")):
+        value = getattr(usage, src_name, None)
+        if isinstance(value, int):
+            out[name] = value
+    return out
+
+
 class OpenAICompatClient:
     """Adapter giving an OpenAI-compatible endpoint (Groq) the Gemini-shaped `.models.generate_content`."""
 
@@ -180,15 +191,21 @@ class OpenAICompatClient:
             extra["temperature"] = min(0.4, 0.15 * failures)
         else:
             extra["seed"] = 0  # best-effort repeatability on the provider side
+        temperature = extra.pop("temperature", config.get("temperature", 0.0))
+        params = {"temperature": temperature, "max_tokens": max_tokens, **({"reasoning_effort": extra["reasoning_effort"]} if "reasoning_effort" in extra else {})}
         try:
-            resp = self._oa.chat.completions.create(
-                model=model,
-                temperature=extra.pop("temperature", config.get("temperature", 0.0)),
-                response_format={"type": "json_object"},
-                messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
-                max_tokens=max_tokens,
-                **extra,
-            )
+            # one Langfuse generation per ATTEMPT (retries show up): model, parameters and token usage; never the prompt or the reply
+            with tracing.observation("llm-completion", as_type="generation", model=model, model_parameters=params,
+                                     metadata={"provider": "groq"}) as gen:
+                resp = self._oa.chat.completions.create(
+                    model=model,
+                    temperature=temperature,
+                    response_format={"type": "json_object"},
+                    messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
+                    max_tokens=max_tokens,
+                    **extra,
+                )
+                gen.update(usage_details=_usage_details(resp))
         except Exception as e:
             if is_json_validate_failed(e):
                 self._json_failures[key] = failures + 1
