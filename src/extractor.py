@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 from src.llm import get_client, json_config, model_name, provider_name
 from src.resilience import LLM_MAX_RETRY_AFTER_S
 from src.resilience import retry_call
+from src.textfmt import clip_sentence
 from src.types import RawCitation
 
 SC_NAME = "Supreme Court of India"
@@ -271,7 +272,7 @@ def _holding(text: str, masked: str, cs: int, ce: int, name: str, spans: Optiona
         else:
             claim = _clean_holding(after if heading else text[body_start:le])
         if len(claim) >= 12:
-            return claim[:_MAX_HOLDING].rstrip()
+            return clip_sentence(claim, _MAX_HOLDING)
     # 2. the sentence around the citation
     bounds = [m.end() for m in _BOUNDARY.finditer(masked[:cs])]
     sstart = bounds[-1] if bounds else 0
@@ -294,7 +295,7 @@ def _holding(text: str, masked: str, cs: int, ce: int, name: str, spans: Optiona
         pstart = bounds[-2] if len(bounds) >= 2 else 0
         if not any(pstart <= st < sstart for st, _, _ in spans):   # never borrow a sentence that holds another citation
             cleaned = f"{_collapse(text[pstart:sstart])} {cleaned}".strip()
-    return _tidy_claim(cleaned, name)[:_MAX_HOLDING].rstrip()
+    return clip_sentence(_tidy_claim(cleaned, name), _MAX_HOLDING)   # whole sentences, never cut mid-word
 
 
 # the proposition, not the sentence furniture around the citation (live QA, 2026-10-21: '...; but where no loss at all is caused, nothing is

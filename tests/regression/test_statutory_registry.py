@@ -146,6 +146,8 @@ def test_a_failing_model_never_raises_and_never_flags():
 def test_a_note_issue_runs_the_standard_path_and_carries_the_note():
     b, searches, _ = run(SAW, "A domestic award may be set aside for patent illegality appearing on the face of the award.", lambda *a: SUP())
     assert b["treatment_status"] == "NO_ADVERSE_TREATMENT_FOUND" and searches and "34(2A)" in b["statutory_note"]
+    assert b["coverage"].endswith("; Static Legislative Registry: Arbitration Amendment 2015")   # the Act bears on this point: named
+    assert "Specific Relief" not in b["coverage"]
 
 
 def test_specific_performance_names_the_2018_act_and_the_transition():
@@ -206,6 +208,7 @@ def test_a_registry_hit_states_its_source_and_carries_the_structured_change():
 
 
 def test_every_other_block_states_what_was_checked():
+    # 2026-10-24: the registry is named only when one of its Acts bears on the proposition; here the 2015 Act does not
     b, _, _ = run(SAW, LIQUIDATED, lambda *a: SUP())
-    assert b["coverage"] == ("Checked: Static Legislative Registry (Arbitration Amendment 2015, Specific Relief Amendment 2018) · "
-                             "0 later judgments on IndianKanoon · 2026-10-21")
+    assert b["coverage"] == "Checked against 0 later citing judgments on IndianKanoon (2026-10-21)"
+    assert "Legislative Registry" not in b["coverage"] and "Specific Relief" not in b["coverage"]

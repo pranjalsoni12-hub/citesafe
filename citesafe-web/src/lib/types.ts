@@ -470,8 +470,10 @@ export interface CitationAuditBlock {
     issue: string;
     recognised_in: Omit<AlternativeCase, "reason_to_substitute">;
   };
-  /** What this status rests on: the registry's amendments and the sample of later judgments read (or the registry, for a hit). */
+  /** What this status rests on: the later judgments read, and a registry Act only when it bears on this case (or the registry, for a hit). */
   coverage?: string;
+  /** Plain English: what the later court held about the cited case, and what that means for the reader's proposition. */
+  later_treatment?: { held: string; effect?: string } | null;
 }
 
 export interface PremiumFortifierBlock {

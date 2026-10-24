@@ -116,6 +116,20 @@ export function AuthorityAuditBlock({ block, status }: { block?: CitationAuditBl
               </a>
             </p>
           )}
+          {block.later_treatment?.held && (
+            <div className="mt-2 space-y-1 text-sm leading-relaxed text-slate-800" data-testid="later-treatment">
+              <p>
+                <span className="font-semibold">What the later court held: </span>
+                {block.later_treatment.held}
+              </p>
+              {block.later_treatment.effect && (
+                <p>
+                  <span className="font-semibold">What it means for you: </span>
+                  {block.later_treatment.effect}
+                </p>
+              )}
+            </div>
+          )}
           {(block.safe_to_cite_for || block.do_not_cite_for) && (
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">
               {block.safe_to_cite_for && (

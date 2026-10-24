@@ -255,13 +255,18 @@ and copy that judgment's name, as the excerpt writes it, into `treated_by`; leav
 Then set `affects_user_proposition`: true only if what was struck down (or superseded, or reversed) is the PROPOSITION the user relies on; false if
 the later court disapproved the cited case on a different point.
 Fill `struck_down_point` (what was struck down, one sentence, empty if nothing), `still_good_for` (what the cited case can still be cited for, one
-sentence, empty if nothing) and `reason` (one sentence citing the words of the excerpt).
+sentence stating a legal proposition, never a case number; empty if nothing) and `reason` (one sentence citing the words of the excerpt).
+For any treatment other than NOT_ADVERSE also fill, in plain English for a busy advocate:
+- `later_court_held`: one sentence on what the later court held about the cited case, in the excerpt's own terms (for example the facts on which it
+  distinguished it, or how it narrowed or applied the rule);
+- `effect_on_you`: one sentence on whether the PROPOSITION is still safe to rely on and the distinction opposing counsel may raise.
 
 CITED CASE: <<<{cited}>>>
 PROPOSITION: <<<{claim}>>>
 CITING JUDGMENT: <<<{citing}>>>
 CITING EXCERPT: <<<{excerpt}>>>
-Return JSON {{"treatment": "...", "affects_user_proposition": true, "struck_down_point": "...", "still_good_for": "...", "reason": "...", "treated_by": ""}}."""
+Return JSON {{"treatment": "...", "affects_user_proposition": true, "struck_down_point": "...", "still_good_for": "...", "reason": "...", "treated_by": "",
+"later_court_held": "", "effect_on_you": ""}}."""
 
 
 def make_judge_fn(client) -> Optional[Callable]:
@@ -279,6 +284,8 @@ def make_judge_fn(client) -> Optional[Callable]:
         still_good_for: str = ""
         reason: str = ""
         treated_by: str = ""
+        later_court_held: str = ""
+        effect_on_you: str = ""
 
     def judge(cited: str, claim: str, citing: str, excerpt: str, statutory: str = "") -> Dict[str, Any]:
         prompt = _PROMPT.format(cited=cited, claim=claim[:1500], citing=citing, excerpt=excerpt[:6000], statutory=statutory)
@@ -348,11 +355,44 @@ def _statutory_note(hit: Dict[str, Any], unconfirmed: bool = False) -> str:
 REGISTRY_SOURCE = "Source: Static Legislative Registry (curated; every entry confirmed on IndianKanoon)"
 
 
-def coverage(n: int, checked_on: str) -> str:
-    """What a Good Law Status block rests on: the registry's amendments and the sample of later judgments read."""
-    from src.statutory_registry import coverage_labels
-    return (f"Checked: Static Legislative Registry ({', '.join(coverage_labels())}) · {n} later judgment{'s' if n != 1 else ''} on IndianKanoon"
-            f" · {checked_on}")
+def coverage(n: int, checked_on: str, registry_act: Optional[str] = None) -> str:
+    """What a Good Law Status block rests on: the later judgments read, and the Static Legislative Registry ONLY when one of its amending Acts
+    actually bears on this case (2026-10-24: naming the registry's Acts on every card was boilerplate a reader had to skip)."""
+    line = f"Checked against {n} later citing judgment{'s' if n != 1 else ''} on IndianKanoon ({checked_on})"
+    return line + (f"; Static Legislative Registry: {registry_act}" if registry_act else "")
+
+
+def proposition_or(text: str, fallback: str) -> str:
+    """'Safe to cite for' / 'Do not cite for' must state a proposition: a model answer that is only a docket or citation fragment
+    ('ITA 179/2011') falls back to the claim's own proposition."""
+    from src.extractor import content_words
+    t = short_proposition(text)
+    if len(content_words(t)) >= 2:   # 'the coercion test' is a proposition; 'ITA 179/2011' is not
+        return t
+    f = short_proposition(fallback)
+    return f if len(content_words(f)) >= 2 else ""
+
+
+def _faithful_to(sentence: str, excerpt: str, share: float = 0.5) -> bool:
+    """A model sentence about the later judgment is shown only when most of its subject words are in that judgment's own excerpt."""
+    stems = {w[:6] for w in re.findall(r"[a-z]{5,}", (sentence or "").lower())}
+    if len(stems) < 3:
+        return False
+    text = {w[:6] for w in re.findall(r"[a-z]{5,}", (excerpt or "").lower())}
+    return len(stems & text) / len(stems) >= share
+
+
+def later_treatment(label: str, ans: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """What the later court held about the cited case and what it means for the reader (from the same per-window call), or None when the
+    model gave nothing the excerpt backs."""
+    from src.textfmt import clip_sentence
+    if label == NO_ADVERSE:
+        return None
+    held = clip_sentence((ans.get("later_court_held") or "").strip(), 320)
+    effect = clip_sentence((ans.get("effect_on_you") or "").strip(), 320)
+    if not held or not _faithful_to(held, ans.get("_excerpt") or ""):
+        return None
+    return {"held": held, "effect": effect}
 
 
 _QUOTED_SPAN = re.compile(r"\"[^\"]*\"|“[^”]*”")
@@ -363,11 +403,10 @@ _SENTENCE_END = re.compile(r"(?<!\bPvt\.)(?<!\bLtd\.)(?<!\bCo\.)(?<!\bNo\.)(?<!\
 def short_proposition(text: str, limit: int = 240) -> str:
     """The proposition alone, for 'Safe to cite for' / 'Do not cite for': no 'BECAUSE' / 'THAT', no quotation, no citation sentence, at most
     `limit` characters (QA 2026-10-21: the whole brief paragraph, quote and citation included, was repeated there)."""
+    from src.textfmt import clip_words
     t = _PLEADING_LEAD.sub("", _QUOTED_SPAN.sub("", text or "")).strip()
     t = _SENTENCE_END.split(t)[0].strip().rstrip(".;:, ")
-    if len(t) > limit:
-        t = t[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "…"
-    return t
+    return clip_words(t, limit)
 
 
 def _superseded_block(v: Dict[str, Any], hit: Dict[str, Any], checked_on: str) -> Dict[str, Any]:
@@ -654,13 +693,13 @@ def _audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, today):
     elif hit and hit["verdict"] == "note":
         note = _statutory_note(hit)
     block = _treatment_audit(v, doc_fn=doc_fn, search_fn=search_fn, judge_fn=judge_fn, recurse=recurse, support_fn=support_fn, checked_on=checked_on,
-                             registry_cleared=bool(hit))
+                             registry_cleared=bool(hit), registry_act=(hit["entry"].label if hit and hit["verdict"] in ("trigger", "note") else None))
     if note and block is not None:
         block["statutory_note"] = note
     return block
 
 
-def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, checked_on, registry_cleared=False):
+def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, checked_on, registry_cleared=False, registry_act=None):
     cited_id = doc_id(v["url"])
     cited_text = doc_fn(f"https://indiankanoon.org/doc/{cited_id}/") or ""
     cited = {"tier": court_tier(v.get("court")), "court": v.get("court") or "", "bench": bench_size(cited_text)}
@@ -716,7 +755,7 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
                 actor = {**c, "reported": True}   # the label rests on this court's record; it is NOT shown as the judgment that did it
         label = decide(ans, w["families"], gate, same)
         if label:
-            findings.append((label, actor, ans))
+            findings.append((label, actor, {**ans, "_excerpt": w["text"]}))
     if not findings and unjudged:
         return None   # QA 2026-10-21: a window saying 'overruled' that no model read must not print 'No adverse treatment found'
     label, citing, ans = NO_ADVERSE, None, {}
@@ -728,14 +767,15 @@ def _treatment_audit(v, *, doc_fn, search_fn, judge_fn, recurse, support_fn, che
         "treatment_status": label,
         "treatment_label": PLAIN[label],
         "status_analysis": _analysis(label, len(candidates), checked_on, citing, ans),
-        "safe_to_cite_for": (ans.get("still_good_for") or "").strip() if label not in (REVERSED,) else "",
-        "do_not_cite_for": (ans.get("struck_down_point") or "").strip() if label in DEAD_ON_POINT + (PARTIALLY,) else "",
+        "safe_to_cite_for": proposition_or(ans.get("still_good_for") or "", claim if label not in DEAD_ON_POINT else "") if label not in (REVERSED,) else "",
+        "do_not_cite_for": proposition_or(ans.get("struck_down_point") or "", claim) if label in DEAD_ON_POINT + (PARTIALLY,) else "",
+        "later_treatment": later_treatment(label, ans),
         "better_alternative": None,
         "citing_judgment": ({"case_name": _case_name(citing["title"]), "citation": _citation_of(citing), "url": citing["url"], "court": citing["court"],
                              "date": citing.get("date") or "", "bench_metric": _bench_metric(citing.get("text", ""), citing["court"])} if citing else None),
         "checked_count": len(candidates),
         "checked_on": checked_on,
-        "coverage": coverage(len(candidates), checked_on),
+        "coverage": coverage(len(candidates), checked_on, registry_act),
     }
     if label == NO_ADVERSE:
         block["safe_to_cite_for"] = short_proposition(claim) or claim

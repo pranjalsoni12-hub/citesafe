@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.context import context_name
+from src.textfmt import clip_sentence
 from src.documents import Document, pages_from_text
 from src.doctype import pleading_markers
 from src.extractor import (_BOUNDARY, content_words, _SENT_END, _find_matches, _mask, extract_with_offsets, gemini_extract_citations,
@@ -749,7 +750,7 @@ def merge_with_brief(compilation: Parsed, brief: Document, client=None) -> Parse
         test = _mention_test(c)
         hits = [(pg, s, off) for pg, s, off in sentences if test(s)]
         if hits:
-            claim = " ".join(s for _, s, _ in hits[:3])[:600]
+            claim = clip_sentence(" ".join(s for _, s, _ in hits[:3]), 600)
             c = RawCitation(**{**c, "claimed_holding": claim})  # type: ignore[typeddict-item]
             locs = [_location(brief_text, spans, off) for _, _, off in hits]
             meta[c["id"]].update(proposition_source="brief", brief_pages=sorted({pg for pg, _, _ in hits}),

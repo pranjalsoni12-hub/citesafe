@@ -671,6 +671,11 @@ def _authority_audit(v: Dict[str, Any]) -> List[Any]:
     if isinstance(cj, dict) and status != "NO_ADVERSE_TREATMENT_FOUND":
         rows.append(Paragraph(f"{'Recorded in' if cj.get('recorded_only') else 'Later judgment'}: {_t(cj.get('case_name'))}{', ' + _t(cj['citation']) if cj.get('citation') else ''} "
                               f"({_t(cj.get('bench_metric'))}){_link(cj.get('url'), 'open')}", S["small"]))
+    lt = b.get("later_treatment")
+    if isinstance(lt, dict) and lt.get("held"):   # what the later court did, and what it means for the reader, in plain English
+        rows.append(Paragraph(f"<b>What the later court held:</b> {_t(lt['held'])}", S["cell"]))
+        if lt.get("effect"):
+            rows.append(Paragraph(f"<b>What it means for you:</b> {_t(lt['effect'])}", S["cell"]))
     if b.get("safe_to_cite_for"):
         rows.append(Paragraph(f"<b>Safe to cite for:</b> {_t(b['safe_to_cite_for'])}", S["cell"]))
     if b.get("do_not_cite_for"):
