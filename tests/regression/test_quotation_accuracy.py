@@ -62,11 +62,11 @@ def test_a_distorted_verdict_the_pipeline_cannot_back_with_evidence_is_not_misqu
     assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "altered"
 
 
-def test_words_found_in_the_judgment_are_verbatim_and_need_no_model():
+def test_words_found_in_the_judgment_are_verbatim_after_one_stance_check():
     claim = 'The Court observed "the ground of patent illegality is not available for setting aside an award" clearly.'
     m = Model(holding_supported=False)
     v = verify_citation(ssangyong(claim), retrieved(), m)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 0
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 1   # the stance check only
 
 
 def test_an_unquoted_proposition_supported_by_the_judgment_is_paraphrased():

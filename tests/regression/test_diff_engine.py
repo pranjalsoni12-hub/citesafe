@@ -115,10 +115,10 @@ NUMBERED = ("Ssangyong vs NHAI on 8 May, 2019\n\n(1) Preliminary matters are rec
 EXACT = "the ground of patent illegality is not available for setting aside an award"
 
 
-def test_an_exact_quote_is_verbatim_anchored_with_no_redline_and_no_model_call():
+def test_an_exact_quote_is_verbatim_anchored_with_no_redline_and_only_the_stance_check():
     m = Model(holding_supported=False)
     v = verify_citation(ssangyong(f'The Court held "{EXACT}".'), retrieved(NUMBERED), m)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 0
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 1   # the stance check only
     assert v["diff_html"] is None and v["diff_ops"] is None and v["is_direct_quote"] is True
     assert v["source_anchor"] == {"para": 2, "line": 1, "court": "Supreme Court of India", "heading": None, "relative": None}
     assert [c["status"] for c in v["quote_checks"]] == ["verbatim"]

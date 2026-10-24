@@ -27,11 +27,11 @@ def test_status_and_accuracy_always_agree(claim, supported):
         assert v["status"] == "MISQUOTED_JUDGMENT" and v["quotation_accuracy"] == "distorted"
 
 
-def test_a_narrative_sentence_copied_from_the_judgment_is_verbatim_without_a_model_call():
+def test_a_narrative_sentence_copied_from_the_judgment_is_verbatim_after_one_stance_check():
     sentence = "the ground of patent illegality is not available for setting aside an award"
     m = Model(holding_supported=False)
     v = verify_citation(ssangyong(f"In Ssangyong, the Supreme Court held that {sentence}."), retrieved(), m)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 0
+    assert v["status"] == "VERIFIED_GOOD_LAW" and v["quotation_accuracy"] == "verbatim" and m.calls == 1   # the stance check only, no judge
 
 
 def test_the_proposition_target_drops_the_case_name_citation_and_lead_in():

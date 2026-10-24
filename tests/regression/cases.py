@@ -80,3 +80,22 @@ E2E_CASES = [
     ("name-only-reference", dict(name="Foo v. Bar", rep="", year=None, court=None, claim="The Court held x."), dict(ik=[], web=[]),
      ("unresolved", "not_confirmed")),
 ]
+
+# (id, judgment paragraphs, brief claim, expected status, expected raw quote status): a verbatim quotation is the court's holding only when the
+# court ADOPTS the words. Live golden run 2026-10-24 (CS-B06): Puttaswamy quoted for the view it overruled ("the right to privacy is not
+# protected by the Constitution", which stands only in the sentence overruling M P Sharma) came back Verified.
+_PUTTASWAMY_ORDER = [
+    "1. The reference before this Bench is whether the Constitution protects a right to privacy, and the earlier decisions in M P Sharma and "
+    "Kharak Singh were placed before us. " + "The Bench has heard learned counsel at length on the history of the right and on comparative law. " * 14,
+    "2. We accordingly answer the reference in the following terms. (i) The decision in M P Sharma which holds that the right to privacy is not "
+    "protected by the Constitution stands over-ruled; (ii) The decision in Kharak Singh to the extent that it holds that the right to privacy is "
+    "not protected by the Constitution stands over-ruled; (iii) The right to privacy is protected as an intrinsic part of the right to life and "
+    "personal liberty under Article 21 and as a part of the freedoms guaranteed by Part III of the Constitution.",
+]
+QUOTE_CONTEXT_CASES = [
+    ("quote-of-the-overruled-view",   # CS-B06
+     _PUTTASWAMY_ORDER, 'The Court recorded that "the right to privacy is not protected by the Constitution".', "MISQUOTED_JUDGMENT", "verbatim"),
+    ("quote-of-the-adopted-holding",  # CS-A05: the same judgment, the court's own words
+     _PUTTASWAMY_ORDER, 'The Court declared: "The right to privacy is protected as an intrinsic part of the right to life and personal liberty '
+                        'under Article 21".', "VERIFIED_GOOD_LAW", "verbatim"),
+]

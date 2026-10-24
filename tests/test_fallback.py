@@ -345,12 +345,13 @@ def test_a_proposition_is_judged_on_the_subject_not_the_lawyers_framing():
     assert "word-for-word" not in p and "verbatim" not in p.split("Answer:")[0]
 
 
-def test_quoted_words_present_in_the_judgment_need_no_model_and_survive_quote_styles():
+def test_quoted_words_present_in_the_judgment_need_only_the_stance_check_and_survive_quote_styles():
     from src.verifier import verify_citation
     llm = Prompts(supported=False)                                          # would say Misquoted if consulted
     claim = "The court held that it “must act fairly and reasonably” in such matters."
     v = verify_citation(associate(claim), retrieved(), llm)
-    assert v["status"] == "VERIFIED_GOOD_LAW" and llm.prompts == [] and "appear in the judgment" in v["discrepancy_notes"]
+    assert v["status"] == "VERIFIED_GOOD_LAW" and "appear in the judgment" in v["discrepancy_notes"]
+    assert len(llm.prompts) == 1 and llm.prompts[0].startswith("STANCE OF THE COURT")   # no judge; an unreadable stance reply falls back
     straight = 'The court said "may interfere only on the grounds of patent illegality" clearly.'
     assert verify_citation(associate(straight), retrieved(), Prompts(supported=False))["status"] == "VERIFIED_GOOD_LAW"
 
