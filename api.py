@@ -442,6 +442,13 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
             except Exception:
                 block = None
             verdict["authority_audit"], verdict["authority_audit_status"] = block, ("done" if block else "unavailable")
+            if block and not verdict.get("case_assist") and assist_qualifies(verdict, d):   # a weakening later treatment: a stronger authority
+                work = copy.deepcopy(verdict)
+                try:
+                    await asyncio.wait_for(run_in_threadpool(case_assist_for, work, d), 90)
+                    verdict.update({k: work.get(k) for k in ("case_assist", "case_assist_status", "case_assist_notice") if k in work})
+                except Exception:
+                    pass
     if run is not None:
         if old and old.get("brief_location"):   # a recheck keeps pointing at the same place in the brief
             verdict["brief_location"] = old["brief_location"]

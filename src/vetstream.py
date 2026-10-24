@@ -377,6 +377,8 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         if prop is not None:
             event["proposition"] = prop
         await emit(event)
+        if prop is None and block and not v.get("case_assist_status") and assist_qualifies(v, deps):
+            await finish_assist(v)   # a weakening later treatment: look for a stronger authority for the same proposition
 
     def judge_propositions(c: RawCitation, v: Dict, retrieval: Optional[Dict]) -> List[Dict]:
         """Each further proposition the brief cites this authority for, judged against the judgment text ALREADY read (one model call each,

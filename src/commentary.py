@@ -126,12 +126,30 @@ def add_commentary(v: Dict, web_search: Callable[[str], List[Dict]]) -> Dict:
         if found is None:
             found = find_commentary(name, web_search, v.get("reporter") or v.get("citation") or None)
             _CACHE[key] = found
-        ext["commentary_and_analysis"] = found
-        ext["commentary_status"] = "ok" if found else "none_found"
+        kept = [{k: x for k, x in r.items() if k != "snippet"} for r in found if on_subject(r, v.get("claim") or "")]
+        for i, r in enumerate(kept, start=1):
+            r["rank"] = i
+        ext["commentary_and_analysis"] = kept
+        ext["commentary_status"] = "ok" if kept else "none_found"
     except Exception:   # an outage is not an empty answer: nothing is shown, nothing is claimed
         ext["commentary_and_analysis"] = []
         ext["commentary_status"] = "unavailable"
     return v
+
+
+def on_subject(result: Dict, claim: str) -> bool:
+    """A page about the case must ALSO be about the brief's legal point (2026-10-24: a party name alone pulled M&A deals and celebrity suits):
+    at least two of the claim's subject words (one, when the claim has fewer than three) in its title or snippet, or a section the claim cites."""
+    from src.extractor import extract_sections
+    from src.verifier import _stems, distinctive_terms
+    text = f"{result.get('title') or ''} {result.get('snippet') or ''}"
+    terms = _stems(" ".join(distinctive_terms(claim)))
+    if not terms:
+        return False
+    if any(re.search(rf"\b(?:section|sec\.?|s\.)\s*{re.escape(sec.split()[-1])}\b", text, re.I) for sec in extract_sections(claim)):
+        return True
+    need = 2 if len(terms) >= 3 else 1
+    return len(terms & _stems(text)) >= need
 
 
 def _all_names(case_name: str, words: set) -> bool:
@@ -194,7 +212,8 @@ def find_commentary(case_name: str, web_search: Callable[[str], List[Dict]], rep
         else:
             continue
         seen.add(url)
-        out.append({"rank": len(out) + 1, "source_name": name, "title": title, "url": url, "relevance_type": kind, "badge_label": _LABEL[kind]})
+        out.append({"rank": len(out) + 1, "source_name": name, "title": title, "url": url, "relevance_type": kind, "badge_label": _LABEL[kind],
+                    "snippet": snippet})   # kept for the per-card subject test; never shown
         if len(out) == MAX_RESULTS:
             break
     return out

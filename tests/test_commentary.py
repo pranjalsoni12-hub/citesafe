@@ -111,15 +111,25 @@ def _fresh_cache():
 
 
 def _card(kind="VERIFIED_GOOD_LAW", **extra):
-    return attach({"verdict": kind, "citation": "(2009) 1 SCC 267", "case_name": CASE, "reporter": "(2009) 1 SCC 267", "claim": "Section 70 applies.",
+    return attach({"verdict": kind, "citation": "(2009) 1 SCC 267", "case_name": CASE, "reporter": "(2009) 1 SCC 267", "claim": "A discharge voucher signed under economic duress is not a valid accord and satisfaction.",
                    "reason": "r", "url": "https://indiankanoon.org/doc/1/", **extra})
 
 
 def test_the_links_are_embedded_in_the_card_payload_with_no_click():
     v = add_commentary(_card(), lambda q: RESULTS)
     ext = v["analysis"]["external_resources"]
-    assert len(ext["commentary_and_analysis"]) == 4 and ext["commentary_status"] == "ok"
-    assert ext["commentary_and_analysis"][0]["badge_label"] == "Case Analysis"
+    # 2026-10-24: only the pages about the brief's point (accord and satisfaction, economic duress) stay; 'a decade on' and a quarterly
+    # round-up that merely name the case are hidden
+    assert [x["url"] for x in ext["commentary_and_analysis"]] == ["https://www.livelaw.in/a1", "https://www.scconline.com/blog/a2"]
+    assert ext["commentary_status"] == "ok" and ext["commentary_and_analysis"][0]["badge_label"] == "Case Analysis"
+    assert [x["rank"] for x in ext["commentary_and_analysis"]] == [1, 2] and all("snippet" not in x for x in ext["commentary_and_analysis"])
+
+
+def test_a_card_whose_point_no_page_discusses_shows_no_commentary():
+    v = add_commentary(_card(claim="The limitation period for a money suit runs from the date of the last acknowledgement in writing."),
+                       lambda q: RESULTS)
+    ext = v["analysis"]["external_resources"]
+    assert ext["commentary_and_analysis"] == [] and ext["commentary_status"] == "none_found"
 
 
 def test_a_search_for_the_same_case_is_made_once():
@@ -149,7 +159,7 @@ def test_none_found_is_reported_as_such():
 def test_re_deriving_the_badges_keeps_the_fetched_links():
     v = add_commentary(_card(), lambda q: RESULTS)
     attach(v)
-    assert len(v["analysis"]["external_resources"]["commentary_and_analysis"]) == 4
+    assert len(v["analysis"]["external_resources"]["commentary_and_analysis"]) == 2
 
 
 def test_vet_all_embeds_links_in_every_resolved_card_except_a_fabricated_one(tmp_path):
@@ -165,7 +175,8 @@ def test_vet_all_embeds_links_in_every_resolved_card_except_a_fabricated_one(tmp
     def web(q):
         searches.append(q)
         return [r("Maneka Gandhi v. Union of India: personal liberty and travel", "https://www.livelaw.in/m1"),
-                r("Maneka Gandhi revisited", "https://www.scconline.com/blog/m2", "Maneka Gandhi v. Union of India, (1978) 1 SCC 248")]
+                r("Maneka Gandhi revisited", "https://www.scconline.com/blog/m2",
+                  "Maneka Gandhi v. Union of India, (1978) 1 SCC 248: the right to travel abroad as part of personal liberty")]
 
     deps = Deps(search_fn=search, client=Client(), db_path=tmp_path / "c.db", web_search_fn=web)
     good = RawCitation(id="c1", raw_text="(1978) 1 SCC 248", case_name="Maneka Gandhi v. Union of India", reporter="(1978) 1 SCC 248", year=1978,

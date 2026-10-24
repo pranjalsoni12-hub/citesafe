@@ -55,9 +55,29 @@ def _bench_rank(label: Optional[str]) -> int:
     return {"Constitution Bench": 0, "Three-Judge Bench": 1, "Division Bench": 2}.get(label or "", 3)
 
 
+_WEAKENED = ("CAUTION_DISTINGUISHED", "PARTIALLY_OVERRULED", "BENCH_CONFLICT", "NOT_BINDING")   # dead-on-point cards nest the current law instead
+
+
 def triggered(v: Dict) -> bool:
+    """A card that needs a corroborating or replacement authority (2026-10-24, wider than hard failures): Ratio Unconfirmed, Principle Not
+    Found, Pinpoint Not Confirmed (green only by corroboration), a Semi-Verified Record whose judgment text was not read (never one awaiting
+    counsel's typo decision), and any weakening later treatment."""
+    from src.extractor import MIN_CONTENT_WORDS, content_words
     sub = (((v.get("analysis") or {}).get("substance_verification") or {}).get("status"))
-    return v.get("verdict") in TRIGGER or sub == "PRINCIPLE_NOT_FOUND"
+    if v.get("verdict") in TRIGGER or sub == "PRINCIPLE_NOT_FOUND":
+        return True
+    if (v.get("discrepancy") or {}).get("kind") == "external":
+        return False   # counsel decides the typo first; nothing is audited until then
+    if v.get("verdict") == "UNVERIFIED_REFERENCE":
+        return len(content_words(v.get("claim") or "", v.get("case_name") or "")) >= MIN_CONTENT_WORDS   # a bare 'See X' asserts nothing to back
+    if v.get("verdict") == "VERIFIED_GOOD_LAW" and ((v.get("audit") or {}).get("reason") == "CORROBORATED"):
+        return True
+    return ((v.get("authority_audit") or {}).get("treatment_status") in _WEAKENED and v.get("verdict") in ("VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED"))
+
+
+def replacement_only(v: Dict) -> bool:
+    """No pinpoint search inside the cited record: its judgment text was not read (Semi-Verified) or a later court weakened it."""
+    return v.get("verdict") == "UNVERIFIED_REFERENCE" or (v.get("authority_audit") or {}).get("treatment_status") in _WEAKENED
 
 
 _DOC_ID = re.compile(r"indiankanoon\.org/doc/(\d+)", re.I)
@@ -397,7 +417,11 @@ def build_cards(v: Dict, *, doc_fn: Callable, search_fn: Callable, draft_fn: Opt
     raw = (v.get("claim") or "").strip()
     claim = proposition(raw) or raw
     match = match_text(raw) or raw
-    if not triggered(v) or not claim or not v.get("url"):
+    if not triggered(v) or not claim:
+        return []
+    if replacement_only(v):   # the record may be a citing order, or the case is weakened: look for another authority, never a pinpoint in it
+        return _scenario_b(v, claim, doc_fn, search_fn, draft_fn, terms_fn, match, raw)
+    if not v.get("url"):
         return []
     text = doc_fn(v["url"])
     if not text:

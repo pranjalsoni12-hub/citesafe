@@ -244,3 +244,62 @@ def test_the_card_and_the_pdf_show_the_case_number_and_decision_date_as_metadata
                          "discrepancy_notes": "ok", "source": "LIVE_SCRAPE", "court": "Delhi High Court"})
     assert v["docket"] == "ITA No. 1234/2006" and v["decided_on"] == "2009-09-11" and "1234/2006" not in v["claim"]
     assert _case_meta(v) == " &bull; ITA No. 1234/2006 &bull; decided 11 September 2009"
+
+
+# ---------- 7. recommended authorities whenever a card is vulnerable; commentary only when it is about the point ----------
+from src import case_assist, vetstream  # noqa: E402
+
+CLAIM7 = "A discharge voucher signed under economic duress is not a valid accord and satisfaction of the contract."
+
+
+@pytest.mark.parametrize("card,expected", [
+    ({"verdict": "UNVERIFIED_REFERENCE"}, True),                                                          # Semi-Verified: text never read
+    ({"verdict": "UNVERIFIED_REFERENCE", "claim": "See also"}, False),                                    # a bare reference asserts nothing
+    ({"verdict": "UNVERIFIED_REFERENCE", "discrepancy": {"kind": "external"}}, False),                    # counsel decides the typo first
+    ({"verdict": "VERIFIED_GOOD_LAW", "audit": {"reason": "CORROBORATED"}}, True),                        # Pinpoint Not Confirmed
+    ({"verdict": "VERIFIED_GOOD_LAW", "authority_audit": {"treatment_status": "CAUTION_DISTINGUISHED"}}, True),
+    ({"verdict": "VERIFIED_GOOD_LAW", "authority_audit": {"treatment_status": "BENCH_CONFLICT"}}, True),
+    ({"verdict": "VERIFIED_GOOD_LAW", "authority_audit": {"treatment_status": "OVERRULED"}}, False),       # nests the current law instead
+    ({"verdict": "VERIFIED_GOOD_LAW", "audit": {"reason": "ADOPTED"}}, False),                            # clean green: no friction
+    ({"verdict": "RATIO_UNCONFIRMED"}, True),
+])
+def test_case_assist_runs_whenever_a_card_is_vulnerable(card, expected):
+    assert case_assist.triggered({"claim": CLAIM7, "case_name": "A v. B", **card}) is expected
+
+
+def test_a_semi_verified_record_gets_a_replacement_search_never_a_pinpoint_inside_it(monkeypatch):
+    seen = []
+    monkeypatch.setattr(case_assist, "_scenario_b", lambda *a, **k: seen.append("B") or [{"id": "x"}])
+    monkeypatch.setattr(case_assist, "_scenario_a", lambda *a, **k: seen.append("A") or {"id": "y"})
+    v = {"verdict": "UNVERIFIED_REFERENCE", "claim": CLAIM7, "case_name": "A v. B", "url": "https://indiankanoon.org/doc/5/"}
+    cards = case_assist.build_cards(v, doc_fn=lambda u: "the order text " * 500, search_fn=lambda q: [])
+    assert cards == [{"id": "x"}] and seen == ["B"]
+
+
+def test_a_weakening_later_treatment_chains_a_search_for_a_stronger_authority(monkeypatch):
+    import asyncio as _asyncio
+    import json as _json
+
+    from src.graph import Deps
+    from src.types import RawCitation
+    good = {"citation_id": "c1", "status": "VERIFIED_GOOD_LAW", "confidence": 0.9, "canonical_title": "A vs B on 1 May, 2000", "source": "LIVE_SCRAPE",
+            "canonical_url": "https://indiankanoon.org/doc/7/", "discrepancy_notes": "ok", "court": "Supreme Court of India"}
+    monkeypatch.setattr(vetstream, "vet_entity", lambda c, cites, deps, fresh=False: ("verdict", good, {"snippet": "x"}))
+    monkeypatch.setattr(vetstream, "audit_eligible", lambda v, deps: True)
+    monkeypatch.setattr(vetstream, "authority_audit_for", lambda v, deps: {"treatment_status": "CAUTION_DISTINGUISHED", "treatment_label": "Distinguished"})
+    assisted = []
+
+    def assist(v, deps):
+        assisted.append(v["authority_audit"]["treatment_status"])
+        v.update(case_assist=[{"id": "k"}], case_assist_status="found")
+    monkeypatch.setattr(vetstream, "case_assist_for", assist)
+    monkeypatch.setattr(vetstream, "assist_qualifies", lambda v, deps: case_assist.triggered(v))
+    wire = []
+
+    async def emit(e):
+        wire.append(_json.loads(_json.dumps(e)))
+    c = RawCitation(id="c1", raw_text="(2000) 1 SCC 1", case_name="A v. B", reporter="(2000) 1 SCC 1", year=2000, court="Supreme Court of India",
+                    claimed_holding=CLAIM7, serial_no=1)
+    verdicts, _ = _asyncio.run(vetstream.vet_all([c], Deps(web_search_fn=None), emit))
+    assert assisted == ["CAUTION_DISTINGUISHED"] and verdicts[0]["case_assist_status"] == "found"
+    assert [e["type"] for e in wire].index("authority_audit") < [e["type"] for e in wire].index("case_assist")
