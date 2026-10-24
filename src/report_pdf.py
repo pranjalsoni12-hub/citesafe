@@ -732,14 +732,14 @@ def _fortifier(result: Optional[Dict[str, Any]]) -> List[Any]:
             Paragraph("<b>2. Why this helps your case</b>", S["cell"]), Paragraph(_t(b.get("strategic_impact") or b.get("proposition")), S["narr"])]
     if b.get("factual_anchor"):
         out.append(Paragraph(f"<i>From your draft:</i> &ldquo;{_t(b['factual_anchor'])}&rdquo;", S["small"]))
-    out += [Paragraph("<b>3. Supporting authority</b>", S["cell"]),
+    out += [Spacer(1, 4), Paragraph("<b>3. Supporting authority</b>", S["cell"]),
             Paragraph(f"{_t(b.get('recommended_authority_name'))}"
                       f"{', ' + _t(b['recommended_authority_citation']) if b.get('recommended_authority_citation') else ''}"
                       f"{' (' + _t(b['bench_metric']) + ')' if b.get('bench_metric') else ''}{_link(b.get('recommended_authority_url'))}", S["cell"])]
     ratio = b.get("authority_ratio") or b.get("authority_excerpt")
     if ratio:
         out.append(Paragraph(f"<b>Ratio:</b> &ldquo;{_t(ratio)}&rdquo;", S["narr"]))
-    out += [Paragraph("<b>4. Ready-to-insert pleading</b>", S["cell"]), Paragraph(f"<i>Insert:</i> {_t(b.get('insertion_point_in_draft'))}", S["small"]),
+    out += [Spacer(1, 4), Paragraph("<b>4. Ready-to-insert pleading</b>", S["cell"]), Paragraph(f"<i>Insert:</i> {_t(b.get('insertion_point_in_draft'))}", S["small"]),
             Spacer(1, 3), _draft_box(b.get("mogha_drafted_block") or "", "Copy-ready text")]
     if b.get("disclaimer"):
         out.append(Paragraph(_t(b["disclaimer"]), S["small"]))
