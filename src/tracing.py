@@ -13,8 +13,10 @@
 """
 import contextlib
 import contextvars
+import functools
 import hashlib
 import hmac
+import math
 import os
 import re
 import threading
@@ -24,7 +26,9 @@ from src import config
 
 _META = {"mode", "citations", "citation_count", "cache", "verdict", "status", "tier", "found", "source", "kind", "treatment", "outcome",
          "cards", "count", "score", "good", "misquoted", "fabricated", "unresolved", "pending", "reason_code", "n", "format",
-         "ground_found", "propositions", "audit", "provider", "attempt"}
+         "ground_found", "propositions", "audit", "provider", "attempt",
+         # the golden-set runner (src/evals.py): synthetic record ids and IndianKanoon request counts; production never sets these
+         "record", "bucket", "determinism", "critical", "dataset_version", "ik_requests", "ik_search", "ik_doc", "ik_failed", "ik_cost_inr"}
 _CONTENT_KEY = re.compile(r"input|output|prompt|completion|content", re.I)
 _META_KEY = re.compile(r"^langfuse\.(?:observation|trace)\.metadata\.(.+)$")
 
@@ -222,16 +226,23 @@ def user_id(email: str) -> str:
 
 
 @contextlib.contextmanager
-def run_context(run_id: Optional[str], email: str, tags: Optional[list] = None) -> Iterator[None]:
-    """Session (the run), hashed user and tags for every observation made inside."""
+def run_context(run_id: Optional[str], email: str, tags: Optional[list] = None, *, version: Optional[str] = None,
+                metadata: Optional[Dict[str, Any]] = None) -> Iterator[None]:
+    """Session (the run), hashed user, tags, and optionally a version and allowlisted trace metadata for every observation made inside."""
     if _get() is None:
         yield
         return
     try:
         from langfuse import propagate_attributes
         extra = [t.strip() for t in (config.secret("LANGFUSE_TAGS") or "").split(",") if t.strip()]   # e.g. 'synthetic-audit' for an audit run
+        kw: Dict[str, Any] = {}
+        if version and len(version) <= 40:
+            kw["version"] = version
+        meta = {k: str(v) for k, v in _clean_meta(metadata).items()}
+        if meta:
+            kw["metadata"] = meta
         cm = propagate_attributes(session_id=run_id or None, user_id=user_id(email),
-                                  tags=[t for t in (list(tags or []) + extra) if len(t) <= 40] or None)
+                                  tags=[t for t in (list(tags or []) + extra) if len(t) <= 40] or None, **kw)
         cm.__enter__()
     except Exception:
         yield
@@ -279,15 +290,75 @@ def summary(*, mode: str, citations: Any, good: Any, misquoted: Any, fabricated:
         pass
 
 
-def score(name: str, value: float) -> None:
-    """A numeric score on the current trace (the run's integrity score)."""
+# Scores reach Langfuse through its ingestion API, not as spans, so the export mask never sees them: a score is a fixed name and a number or
+# a label from a closed vocabulary, never free text, never a comment or score metadata.
+FAILURE_MODES = (
+    "Hallucination Accepted", "False Fabrication", "Distorted Holding Missed", "False Contrary Ruling", "Holding Not Located",
+    "Judgment Not Read", "Extraction Missed", "Altered Quote Missed", "False Altered Quote", "Dead Law Missed", "False Adverse Treatment",
+    "Audit Skipped (Citation Failed)", "Flag Mismatch", "Other: Citation", "Other: Quotation", "Other: Precedent",
+    "Not Measured: Unresolved", "Not Measured: Treatment Not Checked", "Not Measured: Pipeline Error")
+RUN_STATUSES = ("Completed", "Stopped: IndianKanoon Quota")
+_CATEGORIES = {"failure_mode": FAILURE_MODES, "run_status": RUN_STATUSES}
+_SCORE_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
+
+
+def _score_value(name: str, value: Any, data_type: str) -> Optional[Any]:
+    """The value to send, or None when the score is outside the vocabulary (then nothing is sent)."""
+    if not _SCORE_NAME.match(name or ""):
+        return None
+    if data_type == "CATEGORICAL":
+        return value if isinstance(value, str) and value in _CATEGORIES.get(name, ()) else None
+    if isinstance(value, bool):
+        value = int(value)
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    if data_type == "BOOLEAN":
+        return float(value) if value in (0, 1) else None
+    return float(value) if data_type == "NUMERIC" else None
+
+
+def score(name: str, value: Any, *, data_type: str = "NUMERIC", score_id: Optional[str] = None, config_id: Optional[str] = None) -> None:
+    """A score on the current trace: NUMERIC (a finite number), BOOLEAN (0 / 1) or CATEGORICAL (a label of `_CATEGORIES[name]`). A Langfuse
+    Score Config id may be set per score name in the environment (LANGFUSE_SCORE_CONFIG_<NAME>). Anything else is dropped; never raises."""
     lf = _get()
     if lf is None:
         return
+    sent = _score_value(name, value, data_type)
+    if sent is None:
+        return
+    kw: Dict[str, Any] = {"name": name, "value": sent, "data_type": data_type}
+    config_id = config_id or (os.environ.get("LANGFUSE_SCORE_CONFIG_" + re.sub(r"[^A-Z0-9]", "_", name.upper())) or "").strip() or None
+    if score_id:
+        kw["score_id"] = score_id
+    if config_id:
+        kw["config_id"] = config_id
     try:
-        lf.score_current_trace(name=name, value=float(value), data_type="NUMERIC")
+        lf.score_current_trace(**kw)
     except Exception:
         pass
+
+
+def current_trace_id() -> Optional[str]:
+    """The current trace's id (for deterministic score ids), or None when tracing is off or nothing is open."""
+    lf = _get()
+    if lf is None:
+        return None
+    try:
+        return lf.get_current_trace_id()
+    except Exception:
+        return None
+
+
+def observed(name: str, *, as_type: str = "span") -> Callable[[Callable], Callable]:
+    """`observation` as a decorator, read like Langfuse's `@observe(name=...)`: the call is one traced step and nested calls nest under it,
+    but no argument or return value is recorded and an exception is recorded by class only (the SDK's own decorator records both)."""
+    def wrap(fn: Callable) -> Callable:
+        @functools.wraps(fn)
+        def inner(*a: Any, **k: Any) -> Any:
+            with observation(name, as_type=as_type):
+                return fn(*a, **k)
+        return inner
+    return wrap
 
 
 def attach(fn: Callable) -> Callable:

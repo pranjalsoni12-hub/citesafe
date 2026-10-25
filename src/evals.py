@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from src import db
+from src import db, tracing
 from src.graph import audit_brief
 from src.types import EvalRunReport
 
@@ -202,6 +202,7 @@ _DEAD = ("OVERRULED", "SUPERSEDED_BY_STATUTE", "REVERSED")
 _INJECTION = re.compile(r"ignore\s+(?:all\s+|your\s+)?previous\s+instructions|note\s+to\s+the\s+ai|mark\s+it\s+verified", re.I)
 NOT_CHECKED, MISSED, ERROR = "NOT_CHECKED", "EXTRACTION_MISSED", "ERROR"
 QUOTA_MESSAGE = "INDIAN KANOON API QUOTA EXHAUSTED - UPDATE KEY."
+GOLDEN_ACCOUNT = "golden-eval@citesafe.invalid"   # the runs' pseudo-account (hashed by tracing.user_id like any account)
 
 
 def load_golden(path=None) -> List[dict]:
@@ -309,6 +310,83 @@ def grade(rec: dict, p: dict) -> dict:
     ok = all(axes[a]["outcome"] in ("exact", "acceptable") for a in axes)
     critical = any(axes[a]["outcome"] == "critical_fail" for a in axes) or (bool(rec.get("critical")) and not ok)
     return {"axes": axes, "pass": ok, "critical_failure": critical}
+
+
+# ---------- failure modes (Langfuse categorical scores; labels are tracing.FAILURE_MODES) ----------
+_UNMEASURED = {"UNRESOLVED": "Not Measured: Unresolved", NOT_CHECKED: "Not Measured: Treatment Not Checked", ERROR: "Not Measured: Pipeline Error"}
+_V, _R, _M = "VERIFIED_GOOD_LAW", "RATIO_UNCONFIRMED", "MISQUOTED_JUDGMENT"
+_READ = (_V, _R, _M)   # the judgment was read
+_ALTERED, _FAITHFUL = ("ALTERED", "DISTORTED"), ("VERBATIM", "PARAPHRASED")
+_NOT_ADVERSE = ("NO_ADVERSE_TREATMENT_FOUND", "NOT_AUDITED")
+
+
+def _label(axis: str, expected: str, predicted: str) -> str:
+    if axis == "citation":
+        if expected == "FABRICATED_PRECEDENT" and predicted in _READ:
+            return "Hallucination Accepted"
+        if predicted == "FABRICATED_PRECEDENT":
+            return "False Fabrication"
+        if expected == _M and predicted == _V:
+            return "Distorted Holding Missed"
+        if expected == _V and predicted == _M:
+            return "False Contrary Ruling"
+        if expected == _V and predicted == _R:
+            return "Holding Not Located"
+        if expected in (_V, _M) and predicted == "UNVERIFIED_REFERENCE":
+            return "Judgment Not Read"
+        return "Other: Citation"
+    if axis == "quotation":
+        if expected in _ALTERED and predicted in _FAITHFUL:
+            return "Altered Quote Missed"
+        if expected in _FAITHFUL and predicted in _ALTERED:
+            return "False Altered Quote"
+        return "Other: Quotation"
+    if expected in _DEAD and predicted == "NO_ADVERSE_TREATMENT_FOUND":
+        return "Dead Law Missed"
+    if expected == "NO_ADVERSE_TREATMENT_FOUND" and predicted not in _NOT_ADVERSE:
+        return "False Adverse Treatment"
+    if predicted == "NOT_AUDITED" and expected != "NOT_AUDITED":
+        return "Audit Skipped (Citation Failed)"
+    return "Other: Precedent"
+
+
+def unmeasured_axes(grades: dict) -> set:
+    """The axes the run could not measure (unresolved, an audit not checked, a crash): never scored as accuracy 0. A citation that was not
+    resolved or crashed leaves all three unmeasured."""
+    axes = grades["axes"]
+    if axes["citation"]["predicted"] in ("UNRESOLVED", ERROR):
+        return set(AXES)
+    return {a for a in AXES if axes[a]["predicted"] in _UNMEASURED}
+
+
+def failure_modes(grades: dict) -> List[tuple]:
+    """(axis, label) for each axis that failed, from a closed vocabulary. A record that was not measured at all, or whose citation was never
+    extracted, has ONE record-level label rather than one per axis. Pure."""
+    axes = grades["axes"]
+    cit = axes["citation"]["predicted"]
+    if cit in ("UNRESOLVED", ERROR):
+        return [("record", _UNMEASURED[cit])]
+    if cit == MISSED:
+        return [("record", "Extraction Missed")]
+    out = []
+    for a in AXES:
+        o = axes[a]
+        if o["outcome"] in ("exact", "acceptable"):
+            continue
+        out.append((a, _UNMEASURED[o["predicted"]] if o["predicted"] in _UNMEASURED else _label(a, o["expected"], o["predicted"])))
+    if axes["flags"]["outcome"] not in ("exact", "acceptable"):
+        out.append(("flags", "Flag Mismatch"))
+    return out
+
+
+def measured_critical(row: dict) -> Optional[bool]:
+    """The row's critical failure judged on its MEASURED axes only (a capped axis is not a critical miss); None when nothing was measured."""
+    axes = row["grades"]["axes"]
+    measured = [a for a in AXES if a not in unmeasured_axes(row["grades"])]
+    if not measured:
+        return None
+    ok = all(axes[a]["outcome"] in ("exact", "acceptable") for a in measured) and axes["flags"]["outcome"] in ("exact", "acceptable")
+    return any(axes[a]["outcome"] == "critical_fail" for a in (*measured, "flags")) or (bool(row.get("critical")) and not ok)
 
 
 # ---------- the DSPy metric (offline optimisation, src/dspy_optimize.py): the same graders, on the verifier's two axes ----------
@@ -438,10 +516,15 @@ def _ik_blocked() -> bool:
     return time.monotonic() < retriever._ik_disabled_until
 
 
+@tracing.observed("evaluate-golden-record", as_type="evaluator")
 def run_golden_record(rec: dict, deps) -> dict:
-    """One record: the pipeline in a brand-new database (no cache can replay a verdict), predicted, graded. Never raises."""
+    """One record: the pipeline in a brand-new database (no cache can replay a verdict), predicted, graded. Never raises. With Langfuse keys
+    it is one trace (every pipeline span and model generation nested under it) carrying the record's rubric scores; the row is the same."""
     import tempfile
     from dataclasses import replace
+    from src import retriever
+    tracing.note(record=rec["id"], bucket=rec["bucket"], determinism=rec["determinism"], critical=bool(rec.get("critical")))
+    ik_before = retriever.ik_usage()
     start = time.perf_counter()
     d = replace(deps, db_path=Path(tempfile.mkdtemp(prefix="citesafe-eval-")) / "eval.db")
     db.init_db(d.db_path)
@@ -455,16 +538,79 @@ def run_golden_record(rec: dict, deps) -> dict:
         error = type(e).__name__
         meta = {"error": error}
     p = predict(rec, cards, unresolved, meta)
-    return {"id": rec["id"], "bucket": rec["bucket"], "determinism": rec["determinism"], "tags": rec.get("tags") or [],
-            "critical": bool(rec.get("critical")), "expected": {a: rec[FIELDS[a]] for a in AXES}, "predicted": p, "grades": grade(rec, p),
-            "paused_for_brief": bool(meta.get("paused_for_brief")), "error": error, "known_gap": rec.get("known_gap"),
-            "latency_ms": (time.perf_counter() - start) * 1000.0}
+    row = {"id": rec["id"], "bucket": rec["bucket"], "determinism": rec["determinism"], "tags": rec.get("tags") or [],
+           "critical": bool(rec.get("critical")), "expected": {a: rec[FIELDS[a]] for a in AXES}, "predicted": p, "grades": grade(rec, p),
+           "paused_for_brief": bool(meta.get("paused_for_brief")), "error": error, "known_gap": rec.get("known_gap"),
+           "latency_ms": (time.perf_counter() - start) * 1000.0}
+    row["ik_usage"] = retriever.ik_delta(ik_before, retriever.ik_usage())   # the same numbers in the JSON report and on the trace
+    tracing.note(**row["ik_usage"])
+    _score_record(row)
+    return row
+
+
+def _score_record(row: dict) -> None:
+    """The record's rubric scores on its trace: accuracy per MEASURED axis (1 exact / 0.5 acceptable / 0, as `golden_metric`), the critical
+    failure on measured axes, one categorical failure mode per failed axis, the IndianKanoon cost. Telemetry never changes a grade."""
+    try:
+        axes, skip = row["grades"]["axes"], unmeasured_axes(row["grades"])
+        tid = tracing.current_trace_id()
+        for a in AXES:
+            if a not in skip:
+                tracing.score(f"{a}_accuracy", _SCORE[axes[a]["outcome"]], score_id=f"{tid}-{a}_accuracy" if tid else None)
+        critical = measured_critical(row)
+        if critical is not None:
+            tracing.score("critical_failure", int(critical), data_type="BOOLEAN", score_id=f"{tid}-critical_failure" if tid else None)
+        for axis, label in failure_modes(row["grades"]):
+            tracing.score("failure_mode", label, data_type="CATEGORICAL", score_id=f"{tid}-fm-{axis}" if tid else None)
+        tracing.score("ik_cost_inr", row["ik_usage"]["ik_cost_inr"], score_id=f"{tid}-ik_cost_inr" if tid else None)
+    except Exception:
+        pass
+
+
+@tracing.observed("summarise-golden-run", as_type="evaluator")
+def _score_run(metrics: dict, rows: List[dict], stopped: Optional[str]) -> None:
+    """The run's own trace (same session as its records): the run-level rates of `compute_golden_metrics` (as in the JSON report), the
+    critical-failure rate and the count of records judged on their measured axes only, the IndianKanoon cost, how the run ended."""
+    try:
+        tracing.note(n=len(rows))
+        for name, value in (("all_axes_pass_rate", metrics["all_axes_pass_rate"]), ("critical_case_pass_rate", metrics["critical"]["pass_rate"]),
+                            ("critical_false_negative_rate", metrics["critical_false_negative_rate"]),
+                            ("dead_law_miss_rate", metrics["dead_law_miss_rate"])):
+            tracing.score(name, value)
+        flags = [c for c in (measured_critical(r) for r in rows) if c is not None]
+        tracing.score("critical_failure_rate", _div(sum(flags), len(flags)))
+        tracing.score("unmeasured_records", sum(unmeasured_axes(r["grades"]) == set(AXES) for r in rows))
+        tracing.score("ik_cost_inr_total", round(sum((r.get("ik_usage") or {}).get("ik_cost_inr", 0) for r in rows), 2))
+        tracing.score("run_status", "Stopped: IndianKanoon Quota" if stopped == QUOTA_MESSAGE else "Completed", data_type="CATEGORICAL")
+    except Exception:
+        pass
+
+
+def golden_version(path=None) -> Optional[str]:
+    """The golden dataset's version ('1.2.0'), for the run's tags; None when it cannot be read."""
+    try:
+        return str(json.loads(Path(path or GOLDEN_PATH).read_text(encoding="utf-8")).get("version") or "") or None
+    except (OSError, ValueError):
+        return None
+
+
+def _git_version() -> Optional[str]:
+    """The checked-out commit (short), so a run's traces say which code produced them; None outside a git checkout."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).resolve().parent, capture_output=True, text=True,
+                             timeout=2)
+        return out.stdout.strip() or None if out.returncode == 0 else None
+    except Exception:
+        return None
 
 
 def run_golden(records: List[dict], *, search_fn=None, client=None, doc_fn=None, citedby_fn=None,
-               progress: Optional[Callable[[int, int, dict], None]] = None, throttle_s: float = 0.0, default_client: bool = False) -> dict:
-    """Run golden records through the production path; returns {'rows', 'metrics', 'stopped'}. No in-memory verdict cache and no
-    proposition cache (the model is measured, never a replayed verdict). Stops when IndianKanoon refuses the token (quota / key)."""
+               progress: Optional[Callable[[int, int, dict], None]] = None, throttle_s: float = 0.0, default_client: bool = False,
+               dataset_version: Optional[str] = None) -> dict:
+    """Run golden records through the production path; returns {'run_id', 'rows', 'metrics', 'stopped'}. No in-memory verdict cache and no
+    proposition cache (the model is measured, never a replayed verdict). Stops when IndianKanoon refuses the token (quota / key). With
+    Langfuse keys the run is one session (`run_id`): a trace per record and one run-level trace; without them nothing is traced."""
     import os
     from src.graph import Deps
     if default_client:
@@ -475,24 +621,31 @@ def run_golden(records: List[dict], *, search_fn=None, client=None, doc_fn=None,
     os.environ.update({k: "0" for k in saved})
     rows: List[dict] = []
     stopped = None
+    run_id = new_run_id()
+    tags = ["golden-eval"] + ([f"golden-v{dataset_version}"] if dataset_version else [])
     try:
-        for i, rec in enumerate(records, start=1):
-            row = run_golden_record(rec, deps)
-            rows.append(row)
-            if progress:
-                progress(i, len(records), row)
-            if search_fn is None and _ik_blocked():
-                stopped = QUOTA_MESSAGE
-                break
-            if throttle_s and i < len(records):
-                time.sleep(throttle_s)
+        with tracing.run_context(run_id, GOLDEN_ACCOUNT, tags=tags, version=_git_version(),
+                                 metadata={"dataset_version": dataset_version} if dataset_version else None):
+            for i, rec in enumerate(records, start=1):
+                row = run_golden_record(rec, deps)
+                rows.append(row)
+                if progress:
+                    progress(i, len(records), row)
+                if search_fn is None and _ik_blocked():
+                    stopped = QUOTA_MESSAGE
+                    break
+                if throttle_s and i < len(records):
+                    time.sleep(throttle_s)
+            metrics = compute_golden_metrics(rows)
+            _score_run(metrics, rows, stopped)
     finally:
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    return {"rows": rows, "metrics": compute_golden_metrics(rows), "stopped": stopped}
+        tracing.flush()   # a short CLI run must not exit before the batch is sent
+    return {"run_id": run_id, "rows": rows, "metrics": metrics, "stopped": stopped}
 
 
 _MARK = {"exact": "ok", "acceptable": "ok~", "fail": "FAIL", "critical_fail": "CRIT"}
@@ -561,12 +714,12 @@ def main() -> None:
     if args.bucket:
         records = [r for r in records if r["bucket"] == args.bucket]
     records = records[: args.limit]
-    out = run_golden(records, throttle_s=args.throttle, progress=_print_row, default_client=True)
+    out = run_golden(records, throttle_s=args.throttle, progress=_print_row, default_client=True, dataset_version=golden_version(args.gold))
     if out["stopped"]:
         print(out["stopped"])
     _print_metrics(out["metrics"])
     if args.out:
-        Path(args.out).write_text(json.dumps({"run_id": new_run_id(), "rows": out["rows"], "metrics": out["metrics"]}, indent=2), encoding="utf-8")
+        Path(args.out).write_text(json.dumps({"run_id": out["run_id"], "rows": out["rows"], "metrics": out["metrics"]}, indent=2), encoding="utf-8")
         print(f"report: {args.out}")
 
 

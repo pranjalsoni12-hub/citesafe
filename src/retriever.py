@@ -201,6 +201,42 @@ def _retry_after(headers) -> Optional[float]:
         return None  # missing, or an HTTP-date we don't parse
 
 
+# ---- the IndianKanoon request meter: every API request passes `_ik_request`; counts only, never a query or a document ----
+IK_PRICE_INR = {"search": 0.50, "doc": 0.20}   # api.indiankanoon.org/pricing (checked 2026-10-26); IK_PRICE_SEARCH_INR / IK_PRICE_DOC_INR override
+_IK_USAGE: Dict[str, int] = {}
+_ik_usage_lock = threading.Lock()
+
+
+def _ik_count(url: str, outcome: str) -> None:
+    endpoint = "search" if "/search/" in url else ("doc" if "/doc/" in url else "other")
+    with _ik_usage_lock:
+        key = f"{endpoint}_{outcome}"
+        _IK_USAGE[key] = _IK_USAGE.get(key, 0) + 1
+
+
+def ik_usage() -> Dict[str, int]:
+    """A snapshot of the process's IndianKanoon request counts ({'search_ok': n, 'doc_failed': n, ...})."""
+    with _ik_usage_lock:
+        return dict(_IK_USAGE)
+
+
+def ik_price(endpoint: str) -> float:
+    try:
+        return float(os.environ.get(f"IK_PRICE_{endpoint.upper()}_INR", "").strip() or IK_PRICE_INR[endpoint])
+    except ValueError:
+        return IK_PRICE_INR[endpoint]
+
+
+def ik_delta(before: Dict[str, int], after: Dict[str, int]) -> Dict[str, object]:
+    """Requests made between two snapshots and their estimated cost. Only served requests are costed (a refused or failed request is
+    counted, never billed). Pure apart from the price override."""
+    d = {k: after.get(k, 0) - before.get(k, 0) for k in set(after) | set(before)}
+    side = lambda e: d.get(f"{e}_ok", 0) + d.get(f"{e}_failed", 0)  # noqa: E731
+    cost = d.get("search_ok", 0) * ik_price("search") + d.get("doc_ok", 0) * ik_price("doc")
+    return {"ik_requests": sum(d.values()), "ik_search": side("search"), "ik_doc": side("doc"),
+            "ik_failed": sum(v for k, v in d.items() if k.endswith("_failed")), "ik_cost_inr": round(cost, 2)}
+
+
 def _ik_request(url: str, token: str, method: str) -> dict:
     req = urllib.request.Request(
         url, method=method, data=b"" if method == "POST" else None,
@@ -209,10 +245,17 @@ def _ik_request(url: str, token: str, method: str) -> dict:
     _pace()
     try:
         with urllib.request.urlopen(req, timeout=IK_TIMEOUT_S, context=_ssl_context()) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            body = resp.read()
     except urllib.error.HTTPError as e:
+        _ik_count(url, "failed")
         raise _IKError(f"IndianKanoon API HTTP {e.code}", e.code, _retry_after(e.headers)) from None
-    except Exception as e:  # timeout, DNS, bad JSON, ...
+    except Exception as e:  # timeout, DNS, ...
+        _ik_count(url, "failed")
+        raise _IKError(f"IndianKanoon API request failed ({type(e).__name__})") from None
+    _ik_count(url, "ok")   # served (and billed) even if the body then fails to parse
+    try:
+        return json.loads(body.decode("utf-8"))
+    except Exception as e:
         raise _IKError(f"IndianKanoon API request failed ({type(e).__name__})") from None
 
 
