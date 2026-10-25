@@ -311,6 +311,37 @@ def grade(rec: dict, p: dict) -> dict:
     return {"axes": axes, "pass": ok, "critical_failure": critical}
 
 
+# ---------- the DSPy metric (offline optimisation, src/dspy_optimize.py): the same graders, on the verifier's two axes ----------
+VERIFIER_AXES = ("citation", "quotation")       # the precedent axis is the auditor's, never the verifier program's
+_SCORE = {"exact": 1.0, "acceptable": 0.5, "fail": 0.0, "critical_fail": 0.0}
+
+
+def verifier_axes(result: dict) -> dict:
+    """The citation and quotation axes of one `verifier.verify_citation` result, read as the card built from it shows them
+    (`vetstream` copies status, quote checks, the direct-quote flag and the quotation badge onto the card). Pure."""
+    card = {"verdict": result.get("status"), "quote_checks": result.get("quote_checks"), "is_direct_quote": result.get("is_direct_quote"),
+            "evidence": {"quotation_accuracy": result.get("quotation_accuracy")}}
+    return {"citation": result.get("status"), "quotation": _quotation(card)}
+
+
+def _get(obj, name: str):
+    return obj[name] if isinstance(obj, dict) else getattr(obj, name)
+
+
+def golden_metric(example, pred, trace=None):
+    """DSPy metric over the golden graders (`_outcome`: must_not first, then exact, then also_acceptable). `example.record` is the golden
+    row; `pred` carries `citation` and `quotation`. Evaluating: 1.0 exact, 0.5 acceptable, 0.0 fail, and 0.0 for the whole example on any
+    critical fail. Bootstrapping (`trace` given): True only when every axis is exact or acceptable, so no demo comes from a wrong run. Pure."""
+    rec = _get(example, "record")
+    also, never = rec.get("also_acceptable") or {}, rec.get("must_not") or {}
+    outcomes = [_outcome(rec[FIELDS[a]], _get(pred, a), also.get(FIELDS[a], []), never.get(FIELDS[a], [])) for a in VERIFIER_AXES]
+    if trace is not None:
+        return all(o in ("exact", "acceptable") for o in outcomes)
+    if "critical_fail" in outcomes:
+        return 0.0
+    return sum(_SCORE[o] for o in outcomes) / len(outcomes)
+
+
 def compute_golden_metrics(rows: List[dict]) -> dict:
     """Per-axis strict / lenient accuracy, critical fails and confusion; all-axes pass rate; critical cases; critical false negatives
     (a fake shown as real); dead-law misses (overruled / superseded / reversed shown as no adverse treatment); slices; counts. Pure."""

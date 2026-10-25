@@ -330,9 +330,8 @@ interfere, decree upheld). Judge counsel's proposition against (a) only: the dis
 right on the law, and a passage that only records the outcome is not the opposite of a legal rule. If the court's analysis accepts, formulates or adopts the
 proposition as good law, it is supported whatever the final order was."""
 
-_PROMPT = _AUDITOR + """
-
-The brief states a PROPOSITION about this case. It is not a quotation, so the judgment does NOT have to repeat the
+# The framing paragraphs are named so the DSPy signatures (src/dspy_programs.py) are built from the same text as these prompts
+_PROPOSITION_FRAMING = """The brief states a PROPOSITION about this case. It is not a quotation, so the judgment does NOT have to repeat the
 brief's words. Lawyers frame citations with introductory language ("was reaffirmed in", "as held in", "it was
 observed", "governing", "the principle that"). Ignore that framing completely and extract the legal subject or
 ratio the brief attributes to the case (for example: "the scope of judicial review under Section 34").
@@ -341,13 +340,9 @@ LEGAL TESTS AND PRINCIPLES: when the brief states a legal test, statutory condit
 twin conditions for Section 263 are that the order is erroneous AND prejudicial to the interests of the Revenue"), judge ONLY
 whether the judgment states, applies or affirms that rule. Which party won on the facts, and whether the order was set aside,
 remanded or upheld, is irrelevant unless the brief itself claims an outcome. A rule that the judgment expressly rejects (for example
-that either condition alone suffices) is "inverted".
+that either condition alone suffices) is "inverted"."""
 
-""" + _PRINCIPLE_TEST + """
-
-""" + _DISPOSITION_RULE + """
-
-""" + _RUBRIC + """
+_PROMPT = _AUDITOR + "\n\n" + _PROPOSITION_FRAMING + "\n\n" + _PRINCIPLE_TEST + "\n\n" + _DISPOSITION_RULE + "\n\n" + _RUBRIC + """
 
 Answer:
 - finding: as above.
@@ -364,25 +359,20 @@ RETRIEVED TITLE: <<<{title}>>>
 RETRIEVED TEXT (excerpts of the judgment; [...] marks omitted passages): <<<{text}>>>
 """
 
-_PROMPT_QUOTE = _AUDITOR + """
-
-The brief puts the words below in quotation marks and attributes them to this judgment. They were not found
+_QUOTE_FRAMING = """The brief puts the words below in quotation marks and attributes them to this judgment. They were not found
 word-for-word. Advocates routinely condense, reword, drop statutory sub-clauses or section numbers, or lightly
 paraphrase inside quotation marks. That is NOT a misquotation. Judge the LEGAL SUBSTANCE: does the judgment hold the
 rule that the quoted words convey?
 
 Classify quotation_accuracy as exactly one of "verbatim" (the same words apart from trivial differences), "paraphrased" (the same
 legal rule in other words, condensed or applied; the ratio is rooted in the judgment) or "distorted" (ONLY a direct inversion or a
-false attribution, see below).
+false attribution, see below)."""
 
-""" + _RUBRIC + """
+_QUOTE_TESTS = """LEGAL TESTS AND PRINCIPLES: when the quoted words state a legal test or statutory condition, judge ONLY whether the judgment states,
+applies or affirms that rule; which party won on the facts is irrelevant."""
 
-LEGAL TESTS AND PRINCIPLES: when the quoted words state a legal test or statutory condition, judge ONLY whether the judgment states,
-applies or affirms that rule; which party won on the facts is irrelevant.
-
-""" + _PRINCIPLE_TEST + """
-
-""" + _DISPOSITION_RULE + """
+_PROMPT_QUOTE = (_AUDITOR + "\n\n" + _QUOTE_FRAMING + "\n\n" + _RUBRIC + "\n\n" + _QUOTE_TESTS + "\n\n" + _PRINCIPLE_TEST + "\n\n" + _DISPOSITION_RULE
+                 + """
 
 Answer:
 - quotation_accuracy: "verbatim", "paraphrased" or "distorted" ("distorted" only with finding "inverted" or "alien_subject").
@@ -397,7 +387,7 @@ CASE: <<<{case}>>>
 QUOTED WORDS NOT FOUND VERBATIM: <<<{quotes}>>>
 RETRIEVED TITLE: <<<{title}>>>
 RETRIEVED TEXT (excerpts of the judgment; [...] marks omitted passages): <<<{text}>>>
-"""
+""")
 
 # ---- the pipeline, not the model, decides whether a citation is Misquoted ----
 

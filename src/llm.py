@@ -7,7 +7,7 @@ import json
 import os
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from src import config, resilience, telemetry, tracing
 from src.resilience import is_json_validate_failed
@@ -115,8 +115,9 @@ _DAY = _DayBudget()
 
 
 class _Text:
-    def __init__(self, text: str):
+    def __init__(self, text: str, usage: Optional[dict] = None):
         self.text = text
+        self.usage = usage or {}   # prompt / completion token counts the provider reported (the DSPy engine reports them on)
 
 
 class _Models:
@@ -169,22 +170,25 @@ class OpenAICompatClient:
         self._json_failures: dict = {}   # prompt hash -> consecutive json_validate_failed count (varies the retry)
         self.models = _Models(self)
 
-    def complete(self, model: str, prompt: str, config: dict) -> _Text:
+    def complete(self, model: str, prompt: str, config: dict, messages: Optional[List[dict]] = None) -> _Text:
+        """One JSON completion. `messages` (a list of {role, content}; the offline DSPy engine, src/dspy_programs.py) replaces the single user
+        prompt; the daily cap, the per-minute window, tracing and usage reporting are the same either way."""
         schema = config.get("schema") or {}
         as_list = bool(config.get("as_list"))
-        key = hash(prompt)
+        body = messages if messages is not None else [{"role": "user", "content": prompt}]
+        key = hash(prompt) if messages is None else hash(json.dumps(messages, sort_keys=True))
         failures = self._json_failures.get(key, 0)
         instruction = ("Respond with ONE JSON object and nothing else"
-                       + (' of the form {"items": [ ... ]}, where each item matches this JSON schema: '
-                          if as_list else ", matching this JSON schema: ")
-                       + json.dumps(schema)
+                       + ("." if messages is not None and not schema and not as_list else
+                          (' of the form {"items": [ ... ]}, where each item matches this JSON schema: '
+                           if as_list else ", matching this JSON schema: ") + json.dumps(schema))
                        + ' Never output unescaped double quotes inside string fields; escape them with a backslash (\\") or use single quotes.'
                        + (" Your previous reply was not valid JSON: keep every string short and escape or avoid inner quotes." if failures else ""))
         extra = {}
         if model.startswith("openai/gpt-oss"):  # reasoning tokens count toward the per-minute limit
             extra["reasoning_effort"] = os.environ.get("GROQ_REASONING_EFFORT", "").strip() or "low"
         max_tokens = max(800, int(os.environ.get("GROQ_MAX_TOKENS", "").strip() or 1500))  # headroom: no cut-off JSON
-        estimate = int((len(instruction) + len(prompt)) / 3.2) + min(max_tokens, 900)
+        estimate = int((len(instruction) + sum(len(str(m.get("content") or "")) for m in body)) / 3.2) + min(max_tokens, 900)
         day = _DAY.reserve(estimate, provider_name(self))
         event = _WINDOW.reserve(estimate)
         if failures:   # a deterministic call would fail identically: vary the retry (a little temperature, no fixed seed)
@@ -201,7 +205,7 @@ class OpenAICompatClient:
                     model=model,
                     temperature=temperature,
                     response_format={"type": "json_object"},
-                    messages=[{"role": "system", "content": instruction}, {"role": "user", "content": prompt}],
+                    messages=[{"role": "system", "content": instruction}, *body],
                     max_tokens=max_tokens,
                     **extra,
                 )
@@ -218,10 +222,12 @@ class OpenAICompatClient:
             event[1] = day[1] = used  # the real usage replaces the estimate
         _report_usage(model, resp)
         text = resp.choices[0].message.content or ""
+        counts = {k: getattr(getattr(resp, "usage", None), k, None) for k in ("prompt_tokens", "completion_tokens")}
+        counts = {k: v for k, v in counts.items() if isinstance(v, int)}
         if as_list:  # callers parse a bare JSON list
             items = json.loads(text)["items"]
-            return _Text(json.dumps(items))
-        return _Text(text)
+            return _Text(json.dumps(items), counts)
+        return _Text(text, counts)
 
 
 def get_client():

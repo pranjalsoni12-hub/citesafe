@@ -1,0 +1,3 @@
+# Offline DSPy optimisation only (python -m src.dspy_optimize); never installed on a deployed host.
+# Install into the isolated environment: python3 -m venv --system-site-packages .venv-dspy && .venv-dspy/bin/pip install -r requirements-dspy.txt
+dspy==3.4.1

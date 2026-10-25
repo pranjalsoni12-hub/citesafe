@@ -245,3 +245,71 @@ def test_one_failing_record_becomes_an_error_row(monkeypatch):
     out = evals.run_golden([recs["CS-A01"]], search_fn=lambda q: [], client=None, doc_fn=lambda u: None, citedby_fn=lambda q: [])
     row = out["rows"][0]
     assert row["error"] == "RuntimeError" and row["predicted"]["citation"] == "ERROR"
+
+
+# ---------- the DSPy metric (src/evals.golden_metric) and the optimiser's dry run (src/dspy_optimize.py); neither needs dspy ----------
+
+class _Obj:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def _metric(rec, citation, quotation, trace=None):
+    return evals.golden_metric(_Obj(record=rec), _Obj(citation=citation, quotation=quotation), trace)
+
+
+def test_golden_metric_scores_exact_acceptable_and_fail():
+    rec = record(expected_citation_status=M, expected_quotation_accuracy="VERBATIM", also_acceptable={"expected_citation_status": [R]})
+    assert _metric(rec, M, "VERBATIM") == 1.0
+    assert _metric(rec, R, "VERBATIM") == 0.75                       # one axis acceptable (0.5), one exact (1.0)
+    assert _metric(rec, U, "VERBATIM") == 0.5                        # one axis failed
+
+
+def test_golden_metric_a_critical_fail_zeroes_the_example():
+    rec = record(expected_citation_status=M, must_not={"expected_citation_status": [V]})
+    assert _metric(rec, V, NA) == 0.0
+
+
+def test_golden_metric_in_trace_mode_passes_only_exact_or_acceptable():
+    rec = record(expected_citation_status=M, also_acceptable={"expected_citation_status": [R]}, must_not={"expected_citation_status": [V]})
+    assert _metric(rec, M, NA, trace=[]) is True and _metric(rec, R, NA, trace=[]) is True
+    assert _metric(rec, U, NA, trace=[]) is False and _metric(rec, V, NA, trace=[]) is False
+
+
+def test_verifier_axes_read_the_result_as_the_card_shows_it():
+    result = {"status": V, "quote_checks": [{"status": "verbatim", "ratio": 1.0}], "is_direct_quote": True, "quotation_accuracy": "paraphrased"}
+    assert evals.verifier_axes(result) == {"citation": V, "quotation": "PARAPHRASED"}       # a green card shows its badge
+    assert evals.verifier_axes({**result, "status": M}) == {"citation": M, "quotation": "VERBATIM"}   # any other card: the raw grounding
+    assert evals.verifier_axes({"status": V}) == {"citation": V, "quotation": NA}
+
+
+def test_the_dspy_dry_run_trains_on_the_model_dependent_records_only_and_never_imports_dspy(monkeypatch, tmp_path, capsys):
+    import sys
+    from src import dspy_optimize as do
+    monkeypatch.setitem(sys.modules, "dspy", None)            # any `import dspy` would now raise: no engine, no LM, no network
+    monkeypatch.setattr(do, "SNAPSHOTS", tmp_path / "snapshots.json")
+    assert do.main([]) == 0
+    plan = do.dry_run()
+    want = [r["id"] for r in load_golden() if r["determinism"] == "model_dependent"]
+    assert plan["train_ids"] == want and len(want) == 12 and "CS-B07" in want
+    assert plan["skipped"] == want and plan["ready"] == []
+    assert plan["bootstrap"]["max_labeled_demos"] == 0 and plan["estimated_tokens_per_pass"] > 0
+    assert "no network" in capsys.readouterr().out
+
+
+def test_a_record_without_a_snapshot_is_skipped_never_filled_in(tmp_path):
+    from src import dspy_optimize as do
+    recs = do.training_records()
+    ready, skipped = do.pair_snapshots(recs, {"CS-B07": {"citation": {}, "retrieval": {}}})
+    assert [r["id"] for r, _ in ready] == ["CS-B07"] and len(skipped) == 11 and "CS-B07" not in skipped
+
+
+def test_production_never_imports_dspy():
+    """DSPy is offline optimisation only: no production module (API, app, graph, vetting stream, verifier, auditor...) imports it."""
+    import re
+    from pathlib import Path
+    root = Path(evals.__file__).resolve().parent.parent
+    pattern = re.compile(r"^\s*(?:import\s+dspy|from\s+dspy\b|from\s+src(?:\.dspy_programs|\.dspy_optimize|\s+import\s+dspy_))", re.M)
+    files = [root / "api.py", root / "app.py", *sorted((root / "src").glob("*.py"))]
+    offenders = [p.name for p in files if p.exists() and p.name not in ("dspy_programs.py", "dspy_optimize.py") and pattern.search(p.read_text())]
+    assert offenders == []

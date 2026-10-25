@@ -24,6 +24,7 @@ __pycache__/
 
 # Environments / editors / OS
 .venv/
+.venv-dspy/
 venv/
 .idea/
 .vscode/
@@ -36,3 +37,6 @@ __pycache__/
 # Client documents and generated reports must never be published
 *.docx
 CiteSafe-Report-*.pdf
+
+# offline DSPy optimisation: frozen verifier inputs (public judgment text) and compiled programs
+data/dspy/
