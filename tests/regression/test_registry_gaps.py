@@ -7,7 +7,7 @@ import pytest
 
 from src import authority_auditor as aa
 from src import statutory_registry as sr
-from tests.regression.cases import (ASSOCIATE_BUILDERS, KATTA, KATTA_CLAIM, KATTA_DOC_ID, KATTA_REVIEW_TEXT, KATTA_REVIEW_TITLE, KATTA_TEXT,
+from tests.regression.cases import (ASSOCIATE_BUILDERS, CITED_BY_RANK_CASES, KATTA, KATTA_CLAIM, KATTA_DOC_ID, KATTA_REVIEW_TEXT, KATTA_REVIEW_TITLE, KATTA_TEXT,
                                     REGISTRY_CASES)
 
 SC = "Supreme Court of India"
@@ -183,6 +183,34 @@ def test_a_joined_spelling_names_the_case_and_the_case_as_object_is_the_window_r
     assert any("Golaknath is not correct" in w["text"] for w in ws)          # 'Golaknath' (one word) names it
     best = aa.best_window(ws, [["golak", "nath"]])
     assert "Golaknath is not correct and should be overruled" in best["text"]   # the case overruled, not the case overruling another
+
+
+def _served(cited_id, name, hits_by_query):
+    """IndianKanoon as it answered on 2026-10-25: the i-th cited-by query, then the title search, each gets its recorded hit list."""
+    queries = aa._queries(cited_id, name) + [f'title: "{name}" doctypes: supremecourt']
+
+    def search(q):
+        rows = hits_by_query[queries.index(q)] if q in queries else []
+        return [{"href": f"https://indiankanoon.org/doc/{d}/", "title": t, "docsource": court, "publishdate": date, "body": "overruled" if sig else ""}
+                for d, t, court, date, sig in rows]
+    return search
+
+
+@pytest.mark.parametrize("case", CITED_BY_RANK_CASES, ids=[c[0] for c in CITED_BY_RANK_CASES])
+def test_the_reserved_slots_use_the_combined_rank_across_the_three_searches(case):
+    """Live CS-C01 (2026-10-25): on IndianKanoon copy 21266288 Kesavananda is 3rd / 1st / 2nd, so query 0's top two alone dropped it. The
+    combined rank keeps it on both copies of Golak Nath and keeps Puttaswamy for ADM Jabalpur; five judgments are still read."""
+    _id, cited_id, cited_date, name, case_name, hits, must_read, slots = case
+    aa._CACHE.clear()
+    got = aa.citing_candidates(cited_id, cited_date, _served(cited_id, name, hits), lambda u: "", name, case_name=case_name, court=SC)
+    ids = [aa.doc_id(c["url"]) for c in got]
+    assert must_read <= set(ids) and len(ids) == aa.MAX_CITING
+    assert {aa.doc_id(c["url"]) for c in got if c.get("_slot")} == set(slots)
+
+
+def test_fused_rank_rewards_a_judgment_every_search_ranks_high():
+    assert aa.fused_rank({0: 2, 1: 0, 2: 1}) > aa.fused_rank({0: 0}) > aa.fused_rank({0: 1})
+    assert aa.fused_rank({}) == 0
 
 
 def test_a_joined_spelling_never_reaches_an_institutional_side():

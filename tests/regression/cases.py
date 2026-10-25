@@ -186,3 +186,140 @@ PARTY_COMMA_CASES = [
     ("lead-in-comma-is-not-a-party", "Before the Tribunal, Foo v. Bar, (1990) 1 SCC 1, was relied upon.", "Foo v. Bar"),
     ("plain-pair-unchanged", "In Foo v. Bar, (1990) 1 SCC 1, the Court held that x.", "Foo v. Bar"),
 ]
+
+# Cross-search rank (2026-10-25, live CS-C01 trace). Production resolved AIR 1967 SC 1643 to IndianKanoon doc 21266288, a second copy of Golak
+# Nath (the golden record points at 120358). On that copy Kesavananda is 3rd / 1st / 2nd in the three cited-by searches, so query 0's top two
+# kept Indra Sawhney and Karunakar, Kesavananda was never read and the audit said 'No adverse treatment found'. The exact live hit lists, per
+# query (`authority_auditor._queries` then the title search): (doc id, title, docsource, publishdate, 1 when the search headline carried
+# treatment wording; the headline text itself is not kept).
+_GOLAK_NATH_21266288_HITS = [
+    [
+        ('1363234', 'Indra Sawhney Etc. Etc vs Union Of India And Others, Etc. Etc. on 16 November, 1992', 'Supreme Court of India', '1992-11-16', 0),
+        ('1246653', 'Managing Director Ecil Hyderabad Etc. ... vs B. Karunakar Etc. Etc on 1 October, 1993', 'Supreme Court of India', '1993-10-01', 1),
+        ('257876', 'Kesavananda Bharati Sripadagalvaru ... vs State Of Kerala And Anr on 24 April, 1973', 'Supreme Court of India', '1973-04-24', 0),
+        ('936707', 'Indira Nehru Gandhi vs Shri Raj Narain & Anr on 7 November, 1975', 'Supreme Court of India', '1975-11-07', 0),
+        ('63489929', 'Ashoka Kumar Thakur vs Union Of India & Ors on 10 April, 2008', 'Supreme Court of India', '2008-04-10', 1),
+        ('66970168', 'Supreme Court Advocates-On-Record ... vs Union Of India on 16 October, 2015', 'Supreme Court of India', '2015-10-16', 0),
+        ('91938676', 'Justice K.S.Puttaswamy(Retd) And Anr. vs Union Of India And Ors. on 24 August, 2017', 'Supreme Court of India', '2017-08-24', 1),
+        ('753224', 'Supreme Court Advocates-On-Record ... vs Union Of India on 6 October, 1993', 'Supreme Court of India', '1993-10-06', 1),
+        ('496236', 'Madhu Limaye vs Sub-Divisional Magistrate, Monghyr & ... on 28 October, 1970', 'Supreme Court of India', '1970-10-28', 0),
+        ('1515136', 'Sh. Jilubhai Nanbhai Khachar Etc Etc vs State Of Gujarat And Anr. Etc. Etc on 20 July, 1994', 'Supreme Court of India', '1994-07-20', 0),
+    ],
+    [
+        ('257876', 'Kesavananda Bharati Sripadagalvaru ... vs State Of Kerala And Anr on 24 April, 1973', 'Supreme Court of India', '1973-04-24', 0),
+        ('66970168', 'Supreme Court Advocates-On-Record ... vs Union Of India on 16 October, 2015', 'Supreme Court of India', '2015-10-16', 1),
+        ('91938676', 'Justice K.S.Puttaswamy(Retd) And Anr. vs Union Of India And Ors. on 24 August, 2017', 'Supreme Court of India', '2017-08-24', 1),
+        ('753224', 'Supreme Court Advocates-On-Record ... vs Union Of India on 6 October, 1993', 'Supreme Court of India', '1993-10-06', 1),
+        ('496236', 'Madhu Limaye vs Sub-Divisional Magistrate, Monghyr & ... on 28 October, 1970', 'Supreme Court of India', '1970-10-28', 0),
+        ('101278772', 'State Of Gujarat vs Mirzapur Moti Kureshi Kassab Jamat & Ors on 26 October, 2005', 'Supreme Court of India', '2005-10-26', 1),
+        ('165099707', 'Additional District Magistrate, ... vs Shivakant Shukla on 28 April, 1976', 'Supreme Court of India', '1976-04-28', 0),
+        ('1903935', 'Kuldip Nayar vs Union Of India & Ors on 22 August, 2006', 'Supreme Court of India', '2006-08-22', 0),
+        ('1281413', 'Kuldip Nayar vs Union Of India & Ors on 22 August, 2006', 'Supreme Court of India', '2006-08-22', 0),
+        ('572205', 'Anil Sabharwal vs State Of Haryana And Ors. on 21 March, 1997', 'Punjab-Haryana High Court', '1997-03-21', 1),
+    ],
+    [
+        ('1246653', 'Managing Director Ecil Hyderabad Etc. ... vs B. Karunakar Etc. Etc on 1 October, 1993', 'Supreme Court of India', '1993-10-01', 1),
+        ('257876', 'Kesavananda Bharati Sripadagalvaru ... vs State Of Kerala And Anr on 24 April, 1973', 'Supreme Court of India', '1973-04-24', 0),
+        ('1130169', 'State Of Kerala & Anr vs N. M. Thomas & Ors on 19 September, 1975', 'Supreme Court of India', '1975-09-19', 0),
+        ('312106', 'Kailash Chand Sharma vs State Of Rajasthan & Ors on 30 July, 2002', 'Supreme Court of India', '2002-07-30', 0),
+        ('66970168', 'Supreme Court Advocates-On-Record ... vs Union Of India on 16 October, 2015', 'Supreme Court of India', '2015-10-16', 1),
+        ('91938676', 'Justice K.S.Puttaswamy(Retd) And Anr. vs Union Of India And Ors. on 24 August, 2017', 'Supreme Court of India', '2017-08-24', 1),
+        ('753224', 'Supreme Court Advocates-On-Record ... vs Union Of India on 6 October, 1993', 'Supreme Court of India', '1993-10-06', 1),
+        ('496236', 'Madhu Limaye vs Sub-Divisional Magistrate, Monghyr & ... on 28 October, 1970', 'Supreme Court of India', '1970-10-28', 0),
+        ('133983619', 'Ramesh Kumar Soni vs State Of Madhya Pradesh on 26 February, 2013', 'Supreme Court of India', '2013-02-26', 1),
+        ('101278772', 'State Of Gujarat vs Mirzapur Moti Kureshi Kassab Jamat & Ors on 26 October, 2005', 'Supreme Court of India', '2005-10-26', 0),
+    ],
+    [
+        ('21266288', 'I.C. Golak Nath And Ors. vs State Of Punjab And Anr. on 27 February, 1967', 'Supreme Court of India', '1967-02-27', 0),
+    ],
+]
+_GOLAK_NATH_120358_HITS = [
+    [
+        ('43475503', 'Mrs. Maneka Gandhi vs Union Of India (Uoi) And Anr. on 25 January, 1978', 'Supreme Court of India', '1978-01-25', 0),
+        ('257876', 'Kesavananda Bharati Sripadagalvaru ... vs State Of Kerala And Anr on 24 April, 1973', 'Supreme Court of India', '1973-04-24', 0),
+        ('897981', 'Ashok Kumar Gupta , Vidya Sagar Gupta & ... vs State Of U.P. & Ors on 21 March, 1997', 'Supreme Court of India', '1997-03-21', 0),
+        ('63489929', 'Ashoka Kumar Thakur vs Union Of India & Ors on 10 April, 2008', 'Supreme Court of India', '2008-04-10', 1),
+        ('1939993', 'Minerva Mills Ltd. & Ors vs Union Of India & Ors on 31 July, 1980', 'Supreme Court of India', '1980-07-31', 0),
+        ('165099707', 'Additional District Magistrate, ... vs Shivakant Shukla on 28 April, 1976', 'Supreme Court of India', '1976-04-28', 0),
+        ('1398781', 'R. S. Nayak vs A. R. Antulay on 16 February, 1984', 'Supreme Court of India', '1984-02-16', 0),
+        ('1524072', 'K.T. Plantation Pvt. Ltd. & Anr vs State Of Karnataka on 9 August, 2011', 'Supreme Court of India', '2011-08-09', 0),
+        ('1215719', 'Minerva Mills Ltd. And Ors. vs Union Of India (Uoi) And Ors. on 9 May, 1980', 'Supreme Court of India', '1980-05-09', 0),
+        ('68376', 'Tika Ram & Ors vs State Of U.P. & Ors on 9 September, 2009', 'Supreme Court of India', '2009-09-09', 1),
+    ],
+    [
+        ('43475503', 'Mrs. Maneka Gandhi vs Union Of India (Uoi) And Anr. on 25 January, 1978', 'Supreme Court of India', '1978-01-25', 0),
+        ('257876', 'Kesavananda Bharati Sripadagalvaru ... vs State Of Kerala And Anr on 24 April, 1973', 'Supreme Court of India', '1973-04-24', 0),
+        ('1939993', 'Minerva Mills Ltd. & Ors vs Union Of India & Ors on 31 July, 1980', 'Supreme Court of India', '1980-07-31', 0),
+        ('165099707', 'Additional District Magistrate, ... vs Shivakant Shukla on 28 April, 1976', 'Supreme Court of India', '1976-04-28', 0),
+        ('1215719', 'Minerva Mills Ltd. And Ors. vs Union Of India (Uoi) And Ors. on 9 May, 1980', 'Supreme Court of India', '1980-05-09', 1),
+        ('68376', 'Tika Ram & Ors vs State Of U.P. & Ors on 9 September, 2009', 'Supreme Court of India', '2009-09-09', 1),
+        ('1445953', 'T.S. Rabari vs Government Of Gujarat And Anr. on 5 August, 1991', 'Gujarat High Court', '1991-08-05', 0),
+        ('73973477', 'Income Tax Officer, Ward-1, Raigarh vs Gayatri Construction, Raigarh on 29 May, 2023', 'Income Tax Appellate Tribunal - Raipur', '2023-05-29', 0),
+        ('77771755', 'WP(C)/2131/2018 on 17 August, 2022', 'Gauhati High Court', '2022-08-17', 0),
+        ('135107635', 'Borgam Rajender vs State Of Ap, Rep By Public Prosecutor, ... on 9 April, 2013', 'Andhra HC (Pre-Telangana)', '2013-04-09', 0),
+    ],
+    [
+        ('1766147', 'Maneka Gandhi vs Union Of India on 25 January, 1978', 'Supreme Court of India', '1978-01-25', 0),
+        ('43475503', 'Mrs. Maneka Gandhi vs Union Of India (Uoi) And Anr. on 25 January, 1978', 'Supreme Court of India', '1978-01-25', 0),
+        ('257876', 'Kesavananda Bharati Sripadagalvaru ... vs State Of Kerala And Anr on 24 April, 1973', 'Supreme Court of India', '1973-04-24', 0),
+        ('897981', 'Ashok Kumar Gupta , Vidya Sagar Gupta & ... vs State Of U.P. & Ors on 21 March, 1997', 'Supreme Court of India', '1997-03-21', 1),
+        ('1939993', 'Minerva Mills Ltd. & Ors vs Union Of India & Ors on 31 July, 1980', 'Supreme Court of India', '1980-07-31', 0),
+        ('165099707', 'Additional District Magistrate, ... vs Shivakant Shukla on 28 April, 1976', 'Supreme Court of India', '1976-04-28', 0),
+        ('1215719', 'Minerva Mills Ltd. And Ors. vs Union Of India (Uoi) And Ors. on 9 May, 1980', 'Supreme Court of India', '1980-05-09', 1),
+        ('68376', 'Tika Ram & Ors vs State Of U.P. & Ors on 9 September, 2009', 'Supreme Court of India', '2009-09-09', 1),
+        ('649298', 'Heera Lal Umar Son Of Late Sri Moti Lal And ... vs State Of U.P. Through The Secretary, ... on 6 February, 2006', 'Allahabad High Court', '2006-02-06', 1),
+        ('849699', 'Employees State Insurance Corporation ... vs Jardine Henderson Staff Association & ... on 25 July, 2006', 'Supreme Court of India', '2006-07-25', 0),
+    ],
+    [
+        ('21266288', 'I.C. Golak Nath And Ors. vs State Of Punjab And Anr. on 27 February, 1967', 'Supreme Court of India', '1967-02-27', 0),
+    ],
+]
+_ADM_JABALPUR_HITS = [
+    [
+        ('90251163', 'P. Chidambaram vs Directorate Of Enforcement on 5 September, 2019', 'Supreme Court of India', '2019-09-05', 0),
+        ('1813801', 'Kartar Singh vs State Of Punjab on 11 March, 1994', 'Supreme Court of India', '1994-03-11', 0),
+        ('91938676', 'Justice K.S.Puttaswamy(Retd) And Anr. vs Union Of India And Ors. on 24 August, 2017', 'Supreme Court of India', '2017-08-24', 1),
+        ('174974', 'State Of Rajasthan & Ors. Etc. Etc vs Union Of India Etc. Etc on 6 May, 1977', 'Supreme Court of India', '1977-05-06', 0),
+        ('1371121', 'Shri Ravinder Kumar Sharma vs The State Of Assam And Ors on 14 September, 1999', 'Supreme Court of India', '1999-09-14', 1),
+        ('322504', 'I.R. Coelho (Dead) By Lrs vs State Of Tamil Nadu & Ors on 11 January, 2007', 'Supreme Court of India', '2007-01-11', 1),
+        ('1906027', 'I.R.Coelho (Dead) By Lrs vs State Of Tamil Nadu & Ors on 11 January, 2007', 'Supreme Court of India', '2007-01-11', 1),
+        ('68534005', 'The State Of Goa vs Fouziya Imtiaz Shaikh on 12 March, 2021', 'Supreme Court of India', '2021-03-12', 0),
+        ('662814', 'M/S. Girnar Traders vs State Of Maharashtra & Ors on 27 August, 2007', 'Supreme Court of India', '2007-08-27', 1),
+        ('103640961', 'Kaushal Kishor vs The State Of Uttar Pradesh Govt. Of U.P. ... on 3 January, 2023', 'Supreme Court of India', '2023-01-03', 0),
+    ],
+    [
+        ('91938676', 'Justice K.S.Puttaswamy(Retd) And Anr. vs Union Of India And Ors. on 24 August, 2017', 'Supreme Court of India', '2017-08-24', 1),
+        ('174974', 'State Of Rajasthan & Ors. Etc. Etc vs Union Of India Etc. Etc on 6 May, 1977', 'Supreme Court of India', '1977-05-06', 0),
+        ('68534005', 'The State Of Goa vs Fouziya Imtiaz Shaikh on 12 March, 2021', 'Supreme Court of India', '2021-03-12', 0),
+        ('1466674', 'Habu vs State Of Rajasthan on 5 December, 1986', 'Rajasthan High Court - Jaipur', '1986-12-05', 0),
+        ('252279', 'State Of Maharashtra vs Kusum Charudutt Bharma Upadhye on 17 November, 1980', 'Bombay High Court', '1980-11-17', 0),
+        ('155507368', 'Dinesh Kumar Pandey vs State Of U.P. Thru Secy. And Others on 25 July, 2012', 'Allahabad High Court', '2012-07-25', 1),
+        ('1656850', 'Ramdeo Chauhan @ Rajnath Chauhan vs Bani Kant Das & Ors on 19 November, 2010', 'Supreme Court of India', '2010-11-19', 0),
+        ('5313432', 'Vidur Impex And Traders Pvt Ltd And Ors. vs Pradeep Kumar Khanna And Ors. on 28 June, 2017', 'Delhi High Court', '2017-06-28', 0),
+        ('484930', 'Abdul Taiyab Abbasbhai Malik And Ors. vs The Union Of India (Uoi) And Ors. on 23 August, 1976', 'Madhya Pradesh High Court', '1976-08-23', 0),
+        ('41759331', 'M/S Standard Metalloys Pvt. Ltd. vs Union Of India And Ors. on 6 February, 2019', 'Delhi High Court', '2019-02-06', 0),
+    ],
+    [
+        ('91938676', 'Justice K.S.Puttaswamy(Retd) And Anr. vs Union Of India And Ors. on 24 August, 2017', 'Supreme Court of India', '2017-08-24', 1),
+        ('174974', 'State Of Rajasthan & Ors. Etc. Etc vs Union Of India Etc. Etc on 6 May, 1977', 'Supreme Court of India', '1977-05-06', 0),
+        ('583752', 'Commissioner Of Income-Tax vs Thana Electricity Supply Ltd. on 22 April, 1993', 'Bombay High Court', '1993-04-22', 1),
+        ('322504', 'I.R. Coelho (Dead) By Lrs vs State Of Tamil Nadu & Ors on 11 January, 2007', 'Supreme Court of India', '2007-01-11', 1),
+        ('1906027', 'I.R.Coelho (Dead) By Lrs vs State Of Tamil Nadu & Ors on 11 January, 2007', 'Supreme Court of India', '2007-01-11', 1),
+        ('68534005', 'The State Of Goa vs Fouziya Imtiaz Shaikh on 12 March, 2021', 'Supreme Court of India', '2021-03-12', 0),
+        ('1466674', 'Habu vs State Of Rajasthan on 5 December, 1986', 'Rajasthan High Court - Jaipur', '1986-12-05', 1),
+        ('252279', 'State Of Maharashtra vs Kusum Charudutt Bharma Upadhye on 17 November, 1980', 'Bombay High Court', '1980-11-17', 0),
+        ('155507368', 'Dinesh Kumar Pandey vs State Of U.P. Thru Secy. And Others on 25 July, 2012', 'Allahabad High Court', '2012-07-25', 1),
+        ('1656850', 'Ramdeo Chauhan @ Rajnath Chauhan vs Bani Kant Das & Ors on 19 November, 2010', 'Supreme Court of India', '2010-11-19', 0),
+    ],
+    [
+    ],
+]
+# (id, cited doc id, cited decision date, search name, case name, hits per query, must be read, the reserved slots in order or None)
+CITED_BY_RANK_CASES = [
+    ("golak-nath-21266288", "21266288", "1967-02-27", "I.C. Golak Nath", "I.C. Golak Nath v. State of Punjab", _GOLAK_NATH_21266288_HITS,
+     {"257876"}, ["257876", "66970168"]),
+    ("golak-nath-120358", "120358", "1967-02-27", "I.C. Golak Nath", "I.C. Golak Nath v. State of Punjab", _GOLAK_NATH_120358_HITS,
+     {"257876"}, ["43475503", "257876"]),
+    ("adm-jabalpur-165099707", "165099707", "1976-04-28", "Additional District Magistrate Jabalpur",
+     "Additional District Magistrate, Jabalpur v. Shivkant Shukla", _ADM_JABALPUR_HITS, {"91938676"}, ["91938676", "174974"]),
+]

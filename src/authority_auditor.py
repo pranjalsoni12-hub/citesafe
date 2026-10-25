@@ -42,7 +42,8 @@ PLAIN = {NO_ADVERSE: "No adverse treatment found", CAUTION: "Distinguished / con
 
 MAX_CITING = 5          # later judgments read per citation
 MAX_LLM = 3             # model calls per citation
-RELEVANCE_SLOTS = 2     # of the MAX_CITING read, kept for IndianKanoon's own top hits of the name + adverse-words query
+RELEVANCE_SLOTS = 2     # of the MAX_CITING read, kept for the name + adverse-words query's hits with the best combined rank
+RRF_K = 60              # reciprocal rank fusion constant: a hit's combined rank is the sum of 1 / (RRF_K + rank) over the cited-by searches
 CACHE_TTL_S = 30 * 24 * 3600
 TREATMENT_QUERY = ('overruled ORR "per incuriam" ORR "no longer good law" ORR "not good law" ORR doubted ORR "larger bench" ORR superseded ORR '
                    'distinguished ORR recalled ORR "review petition"')
@@ -570,6 +571,11 @@ def _queries(cited_id: str, name: str) -> List[str]:
     return qs
 
 
+def fused_rank(positions: Dict[int, int]) -> float:
+    """Reciprocal rank fusion of one hit's 0-based positions in the cited-by searches ({query index: position}). Pure."""
+    return sum(1.0 / (RRF_K + 1 + p) for p in positions.values())
+
+
 def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_fn: Callable, name: str = "", *, case_name: str = "",
                       court: str = "") -> List[Dict[str, Any]]:
     """The later judgments that cite the case and use treatment words, ranked: a later judgment in the SAME dispute first (an appeal or review:
@@ -580,6 +586,7 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
     if hit and time.time() - hit[0] < CACHE_TTL_S:
         return hit[1]
     seen: Dict[str, Dict[str, Any]] = {}
+    ranks: Dict[str, Dict[int, int]] = {}
     for qi, q in enumerate(_queries(cited_id, name)):
         try:
             hits = search_fn(q) or []
@@ -588,7 +595,10 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
         for pos, h in enumerate(hits):
             url = h.get("href") or ""
             did = doc_id(url)
-            if not did or did == cited_id or did in seen:
+            if not did or did == cited_id:
+                continue
+            ranks.setdefault(did, {}).setdefault(qi, pos)
+            if did in seen:
                 continue
             when = _iso(h.get("publishdate")) or title_date(h.get("title") or "")
             if cited_date and when and when <= cited_date:
@@ -615,12 +625,16 @@ def citing_candidates(cited_id: str, cited_date: str, search_fn: Callable, doc_f
             seen[did] = {"url": f"https://indiankanoon.org/doc/{did}/", "title": h.get("title") or "", "court": h.get("docsource") or "",
                          "date": when, "_signal": 2, "_rel": (99, 0)}
     by_rank = sorted(seen.values(), key=lambda c: (c["_signal"], court_tier(c["court"]) or 0, c["date"] or ""), reverse=True)
-    # IndianKanoon's own relevance order for the most decisive query (the case's name with adverse words, Supreme Court) keeps RELEVANCE_SLOTS
-    # places: a headline rarely shows the treatment words, and 'latest first' dropped Kesavananda (1973) for Golak Nath and Puttaswamy
-    # (2017) for ADM Jabalpur behind later judgments (root-cause pass 2026-10-25, CS-C01 / CS-B15)
+    # RELEVANCE_SLOTS places go to hits of the most decisive query (the case's name with adverse words, Supreme Court), ranked by their combined
+    # place across ALL the cited-by searches: a headline rarely shows the treatment words, and 'latest first' dropped Kesavananda (1973) for
+    # Golak Nath and Puttaswamy (2017) for ADM Jabalpur behind later judgments (root-cause pass 2026-10-25, CS-C01 / CS-B15); query 0's own top
+    # two alone then dropped Kesavananda on IndianKanoon's other copy of Golak Nath (doc 21266288: 3rd / 1st / 2nd; live CS-C01, 2026-10-25)
     floor = court_tier(court)
-    relevant = [c for c in sorted(seen.values(), key=lambda c: c["_rel"])
-                if c["_rel"][0] == 0 and c["_signal"] < 2 and (floor is None or (court_tier(c["court"]) or 0) >= floor)][:RELEVANCE_SLOTS]
+    relevant = sorted([c for c in sorted(seen.values(), key=lambda c: c["_rel"])
+                       if c["_rel"][0] == 0 and c["_signal"] < 2 and (floor is None or (court_tier(c["court"]) or 0) >= floor)],
+                      key=lambda c: -fused_rank(ranks.get(doc_id(c["url"]) or "", {})))[:RELEVANCE_SLOTS]
+    for c in relevant:
+        c["_slot"] = True
     chosen = {c["url"] for c in list({c["url"]: c for c in [c for c in by_rank if c["_signal"] == 2] + relevant + by_rank}.values())[:MAX_CITING]}
     ranked = [c for c in by_rank if c["url"] in chosen]   # which are read changes; the reading order (headline treatment words first) does not
     for c in ranked:
