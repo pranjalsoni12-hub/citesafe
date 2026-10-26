@@ -323,3 +323,35 @@ CITED_BY_RANK_CASES = [
     ("adm-jabalpur-165099707", "165099707", "1976-04-28", "Additional District Magistrate Jabalpur",
      "Additional District Magistrate, Jabalpur v. Shivkant Shukla", _ADM_JABALPUR_HITS, {"91938676"}, ["91938676", "174974"]),
 ]
+
+# Every AI-suggested authority (Fortifier ground support, Case Assist replacement, a weakened card's better alternative) says whether its later
+# treatment was checked, and an adversely treated one is never suggested (2026-10-27: the Fortifier accepted an authority whose audit could not
+# run and showed it as if checked; Case Assist replacements were never audited at all).
+# (id, producer, what the later-treatment audit answered: None = it could not run / a treatment label, expected: audit_status or 'dropped')
+SUGGESTION_GAP_CASES = [
+    ("fortifier-unaudited", "fortifier", None, "not_checked"),
+    ("fortifier-audited", "fortifier", "NO_ADVERSE_TREATMENT_FOUND", "checked"),
+    ("assist-replacement-overruled", "case_assist", "OVERRULED", "dropped"),
+    ("assist-replacement-unaudited", "case_assist", None, "not_checked"),
+    ("assist-replacement-audited", "case_assist", "CAUTION_DISTINGUISHED", "checked"),
+    ("supporting-unaudited", "supporting", None, "not_checked"),
+]
+
+# Model output shown to counsel (a Fortifier block, a Case Assist draft, a later-treatment summary) never carries a drafting tool's leftovers or
+# broken formatting (2026-10-27: nothing scanned model output; hygiene.scan reads only the brief). Text quoted verbatim from the judgment is exempt.
+# (id, generated text, the IndianKanoon excerpt it may quote, finding kinds that must be reported)
+GENERATED_LEAK_CASES = [
+    ("as-an-ai", "As an AI language model, I submit that the agreement is voidable for economic duress.", "", {"ai_artifact"}),
+    ("json-fence", '```json\n{"block": "THAT the agreement is voidable."}\n```', "", {"ai_artifact", "json_residue"}),
+    ("bold", "THAT the **Respondent** withheld the admitted dues.", "", {"ai_artifact"}),
+    ("literal-break", "THAT the agreement is voidable.\\n\\nBECAUSE the dues were withheld.", "", {"literal_break"}),
+    ("json-fragment", '{"gap": "The draft does not plead economic duress."}', "", {"json_residue"}),
+    ("doubled-word", "BECAUSE the the Respondent withheld the admitted dues.", "", {"doubled_word"}),
+    ("placeholder", "THAT on [insert date] the Respondent withheld the admitted dues.", "", {"placeholder"}),
+    ("bullet", "The draft should plead:\n- economic duress\n- coercion", "", {"markdown_list"}),
+    ("unbalanced-quote", 'BECAUSE the Court held "a person may have to succumb to pressure.', "", {"unbalanced_quote"}),
+    ("judgment-quote-exempt", 'BECAUSE the Court held: "the the contractor had no option but to sign the the agreement"',
+     "the the contractor had no option but to sign the the agreement", set()),
+    ("clean", 'BECAUSE the Court held: "a person may sometimes have to succumb to the pressure of the other party".',
+     "a person may sometimes have to succumb to the pressure of the other party", set()),
+]

@@ -26,6 +26,7 @@ def exporter(monkeypatch):
         lf = Langfuse(base_url="http://127.0.0.1:9", span_exporter=mem, flush_at=1, **kw)
         # scores go through the ingestion API, not the span exporter: keep them in memory so no test opens a socket (even to loopback)
         lf.score_current_trace = lambda **score: mem.__dict__.setdefault("scores", []).append(score)
+        lf.score_current_span = lambda **score: mem.__dict__.setdefault("scores", []).append({**score, "_span": True})
         return lf
     monkeypatch.setattr(tracing, "_build", build)
     tracing.reset()

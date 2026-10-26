@@ -109,6 +109,60 @@ def _statutes(text: str, out: List[Finding], seen: set) -> None:
             _add(out, seen, text, "statute_format", "low", m.start(), m.end(), f'Write "{fix(m)}".')
 
 
+# ---------- model output (a Fortifier block, a Case Assist draft, a later-treatment summary): leaks and broken formatting ----------
+_GENERATED = [
+    ("literal_break", re.compile(r"\\[nrt]"), "A literal line-break escape was left in the text."),
+    ("json_residue", re.compile(r"^\s*[{\[]|\{\s*\"\w+\"\s*:|\"\w+\"\s*:\s*[\"{\[]"), "Leftover JSON from the model's reply."),
+    ("markdown_list", re.compile(r"(?m)^[ \t]*[-*•][ \t]+\S"), "A markdown list marker; a pleading uses numbered paragraphs."),
+    ("doubled_word", re.compile(r"\b(?!(?:had|that)\b)([A-Za-z]+)\s+\1\b", re.I), "The same word twice in a row."),
+]
+_GENERATED_KINDS = ("ai_artifact", "placeholder") + tuple(k for k, _, _ in _GENERATED) + ("unbalanced_quote",)
+
+
+def _blank(text: str, spans) -> str:
+    """`text` with each span replaced by spaces (offsets kept)."""
+    out = list(text)
+    for a, b in spans:
+        out[a:b] = " " * (b - a)
+    return "".join(out)
+
+
+def scan_generated(text: Optional[str], *, exempt=()) -> List[Finding]:
+    """Findings in text a MODEL wrote for counsel: a drafting tool's leftovers ('As an AI model', fences, bold, headings), placeholders, a literal
+    '\\n', JSON residue, markdown lists, a doubled word, an unbalanced quotation mark. Text taken verbatim from the judgment (`exempt`, e.g. the
+    IndianKanoon excerpt) and anything inside quotation marks is never a finding (a judgment may say 'the the'). Deterministic; never raises."""
+    text = text or ""
+    if not text.strip():
+        return []
+    out: List[Finding] = []
+    seen: set = set()
+    try:
+        unbalanced = text.count('"') % 2 == 1 or text.count("“") != text.count("”")
+        spans = [(m.start(), m.end()) for e in exempt if (e or "").strip() for m in re.finditer(re.escape(e.strip()), text)]
+        judgment_free = _blank(text, spans)   # JSON keys are quoted by nature: residue is looked for outside the judgment's words only
+        clean = _blank(text, spans + [m.span() for m in _QUOTED.finditer(text)])
+        for rx in _ARTIFACTS:
+            for m in rx.finditer(clean):
+                _add(out, seen, text, "ai_artifact", "high", m.start(), m.end(), "Remove this leftover of a drafting tool.")
+        for rx in _PLACEHOLDERS:
+            for m in rx.finditer(clean):
+                _add(out, seen, text, "placeholder", "high", m.start(), m.end(), "Fill in or delete this placeholder.")
+        for kind, rx, why in _GENERATED:
+            for m in rx.finditer(judgment_free if kind == "json_residue" else clean):
+                _add(out, seen, text, kind, "high" if kind in ("literal_break", "json_residue") else "medium", m.start(), max(m.end(), m.start() + 1), why)
+        if unbalanced:
+            i = max(text.rfind('"'), text.rfind("“"))
+            _add(out, seen, text, "unbalanced_quote", "medium", max(i, 0), max(i, 0) + 1, "A quotation mark is opened and never closed.")
+    except Exception:
+        return out
+    return out
+
+
+def leaks(text: Optional[str], *, exempt=()) -> bool:
+    """True when model output must not be shown as written (any `scan_generated` finding): the caller falls back to its deterministic text."""
+    return bool(scan_generated(text, exempt=exempt))
+
+
 def scan(text: Optional[str]) -> List[Finding]:
     """All findings for a brief's text, in document order (at most MAX_FINDINGS). Never raises; never edits `text`."""
     text = text or ""

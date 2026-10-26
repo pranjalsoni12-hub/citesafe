@@ -296,8 +296,9 @@ def _drafted(claim: str, excerpt: str, target: Dict, draft_fn: Optional[Callable
         return base
     try:
         got = draft_fn(claim, excerpt, f'{target["case_name"]}, {target.get("reporter") or ""}'.strip(", ")) or {}
+        from src.hygiene import leaks
         f, d = str(got.get("formulation") or "").strip(), str(got.get("draft") or "").strip()
-        if f and d and _faithful(d, excerpt) and excerpt in d:
+        if f and d and _faithful(d, excerpt) and excerpt in d and not leaks(f) and not leaks(d, exempt=[excerpt]):
             return {"formulation": f, "draft": d}
     except Exception:
         pass

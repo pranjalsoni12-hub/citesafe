@@ -157,7 +157,9 @@ export interface RecommendationCard {
   disclaimer?: string;
   actions: { can_auto_replace: boolean; can_copy: boolean; recalculate_card_id?: string };
   /** Further authorities for the same proposition (collapsible drawer). */
-  alternates?: { target_citation: TargetCitation; operative_ratio_excerpt: string; ready_to_insert_draft_text: string }[];
+  alternates?: { target_citation: TargetCitation; operative_ratio_excerpt: string; ready_to_insert_draft_text: string; audit_status?: "checked" | "not_checked" }[];
+  /** A replacement authority: was its own later treatment checked? */
+  audit_status?: "checked" | "not_checked";
 }
 
 /** One read-only finding of the document hygiene pass (src/hygiene.py). */
@@ -442,6 +444,8 @@ export interface AlternativeCase {
   url: string;
   bench_metric: string;
   reason_to_substitute: string;
+  /** 'not_checked': this authority's own later-treatment check could not run. */
+  audit_status?: "checked" | "not_checked";
 }
 
 export interface CitationAuditBlock {
@@ -478,6 +482,8 @@ export interface CitationAuditBlock {
 
 export interface PremiumFortifierBlock {
   identified_missing_gap: string;
+  /** 'not_checked': the supporting authority's later-treatment check could not run. */
+  audit_status?: "checked" | "not_checked";
   legal_basis?: string;
   /** Set when a section number the model named was not found in the authority's judgment or the draft (it was dropped). */
   legal_basis_note?: string;

@@ -8,4 +8,5 @@ export const LABELS = {
   FORTIFIER: "Fortify Your Brief (Recommended Additional Grounds)",
   HYGIENE: "Brief Hygiene Notes",
   COMMENTARY: "Practice Notes & Articles",
+  NOT_CHECKED: "Later treatment not checked: confirm this authority is still good law before relying on it.",
 } as const;

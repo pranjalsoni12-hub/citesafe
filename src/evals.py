@@ -256,6 +256,20 @@ def _quotation(v: dict) -> str:
     return badge.upper() if badge in _QUOTE_LABELS else "NOT_APPLICABLE"
 
 
+UNRESOLVED_AXES = {"citation": "UNRESOLVED", "precedent": "NOT_AUDITED", "quotation": "NOT_APPLICABLE"}
+
+
+def card_axes(v: dict) -> dict:
+    """The three axes one card shows (a brief citation's, or an authority the product suggested, re-verified). Pure."""
+    verdict = v.get("verdict")
+    if verdict not in _AUDITED:
+        precedent = "NOT_AUDITED"
+    else:
+        label = (v.get("authority_audit") or {}).get("treatment_status")
+        precedent = label if label else NOT_CHECKED   # an audit that could not run is never 'no adverse treatment'
+    return {"citation": verdict, "precedent": precedent, "quotation": _quotation(v)}
+
+
 def predict(rec: dict, cards: List[dict], unresolved: List[dict], meta: dict) -> dict:
     """The three axes (and flags) the product produced for this record's target citation. Pure."""
     from src.vetstream import is_pending
@@ -268,16 +282,7 @@ def predict(rec: dict, cards: List[dict], unresolved: List[dict], meta: dict) ->
     if not found:
         return {"citation": MISSED, "precedent": MISSED, "quotation": MISSED, "flags": [], "matches": 0, "card_id": None}
     kind, v = found[0]
-    if kind == "unresolved":
-        out = {"citation": "UNRESOLVED", "precedent": "NOT_AUDITED", "quotation": "NOT_APPLICABLE"}
-    else:
-        verdict = v.get("verdict")
-        if verdict not in _AUDITED:
-            precedent = "NOT_AUDITED"
-        else:
-            label = (v.get("authority_audit") or {}).get("treatment_status")
-            precedent = label if label else NOT_CHECKED   # an audit that could not run is never 'no adverse treatment'
-        out = {"citation": verdict, "precedent": precedent, "quotation": _quotation(v)}
+    out = UNRESOLVED_AXES if kind == "unresolved" else card_axes(v)
     flags = []
     typo = kind == "card" and is_pending(v)
     if typo:
@@ -628,9 +633,11 @@ def _ik_blocked() -> bool:
 
 
 @tracing.observed("evaluate-golden-record", as_type="evaluator")
-def run_golden_record(rec: dict, deps) -> dict:
-    """One record: the pipeline in a brand-new database (no cache can replay a verdict), predicted, graded. Never raises. With Langfuse keys
-    it is one trace (every pipeline span and model generation nested under it) carrying the record's rubric scores; the row is the same."""
+def run_golden_record(rec: dict, deps, *, memo: Optional[dict] = None, judge=None) -> dict:
+    """One record: the pipeline in a brand-new database (no cache can replay a verdict), predicted, graded; then every authority the product
+    suggested for it, verified and graded the same way (`evaluate_generation`; the Fortifier runs only for a record that expects it). Never
+    raises. With Langfuse keys it is one trace (every pipeline span, model generation and suggestion nested under it) carrying the record's
+    rubric scores; the row is the same."""
     import tempfile
     from dataclasses import replace
     from src import retriever
@@ -656,14 +663,28 @@ def run_golden_record(rec: dict, deps) -> dict:
            "paused_for_brief": bool(meta.get("paused_for_brief")), "error": error, "known_gap": rec.get("known_gap"),
            "latency_ms": (time.perf_counter() - start) * 1000.0}
     # the same numbers and labels in the JSON report and on the trace
-    row["ik_usage"] = retriever.ik_delta(ik_before, retriever.ik_usage())
-    row["context_present"] = context_checks(rec, grades, texts)
+    row["context_present"] = context_checks(rec, grades, texts)   # before the suggestions are read: their texts are not the record's
     row["failure_modes"] = [list(m) for m in failure_modes(grades, context=row["context_present"])]
     row["alignment_quadrant"] = alignment_quadrant(row["expected"], p)
+    row["generation"] = _generation(rec, cards, d, memo if memo is not None else {}, judge) if error is None else None
+    row["ik_usage"] = retriever.ik_delta(ik_before, retriever.ik_usage())   # the suggestions' IndianKanoon requests included
     texts.clear()
     tracing.note(**row["ik_usage"])
     _score_record(row)
     return row
+
+
+def _generation(rec: dict, cards: List[dict], deps, memo: dict, judge) -> Optional[dict]:
+    """The record's generation step: the Fortifier when the record expects it (production runs it for admins only), then every suggestion
+    graded. Never raises (a failure leaves no generation block, never a guess)."""
+    try:
+        fortifier = None
+        if (rec.get("expected_generation") or {}).get("fortifier"):
+            from src.vetstream import fortifier_for
+            fortifier = fortifier_for(rec["input_text"], cards, deps)
+        return evaluate_generation(rec, cards, fortifier, deps, memo=memo, judge=judge)
+    except Exception:
+        return None
 
 
 def _score_record(row: dict) -> None:
@@ -690,6 +711,229 @@ def _score_record(row: dict) -> None:
         pass
 
 
+# ---------- generation metrics: every authority the product itself suggested, graded like a brief citation (src/suggestions.py) ----------
+MAX_SUGGESTIONS_SCORED = 3
+GENERATION_METRIC = {"fortifier": "ground_relevance", "case_assist": "recommended_case_relevance",
+                     "assist_alternate": "recommended_case_relevance", "alternative": "alternate_case_validity"}
+_EXPECT_KEY = {"fortifier": "fortifier", "case_assist": "case_assist", "assist_alternate": "case_assist", "alternative": "alternative"}
+_IRRELEVANT = {"ground_relevance": "Irrelevant Ground", "recommended_case_relevance": "Irrelevant Recommendation",
+               "alternate_case_validity": "Invalid Alternative"}
+_PRECHECK_LABEL = {"UNGROUNDED": "Ungrounded Suggestion", "EXCERPT_NOT_IN_JUDGMENT": "Ungrounded Suggestion",
+                   "IDENTITY_MISMATCH": "Unverified Suggestion", "CITATION_TYPO": "Suggestion Citation Typo"}
+# the brief-citation labels say who was wrong about a citation counsel chose; for an authority the PRODUCT chose they name its fault instead
+_AS_SUGGESTION = {"False Fabrication": "Ungrounded Suggestion", "False Contrary Ruling": "Ungrounded Suggestion",
+                  "False Adverse Treatment": "Adverse Suggestion", "Judgment Not Read": "Unverified Suggestion",
+                  "Audit Skipped (Citation Failed)": "Unverified Suggestion"}
+_LEAK_KINDS = ("ai_artifact", "placeholder", "json_residue", "literal_break")
+
+
+def suggestion_axes(s: dict, deps) -> dict:
+    """The three axes of one suggested authority from the PRODUCTION path (lookup, verify_citation, the quote rule, later treatment; no
+    further Case Assist or commentary), read off its card with `card_axes`. Nothing stated for it: an existence check, and later treatment
+    is 'not checked' (never a clean bill). {'axes', 'doc_id'}."""
+    import asyncio
+    from src.authority_auditor import doc_id
+    from src.suggestions import citation_of
+    from src.vetstream import vet_all
+
+    async def emit(e: dict) -> None:
+        return None
+    mode = "full" if s.get("proposition") else "existence_only"
+    verdicts, unresolved = asyncio.run(vet_all([citation_of(s)], deps, emit, mode=mode, follow_on_work="audit"))
+    if not verdicts:
+        return {"axes": dict(UNRESOLVED_AXES) if unresolved else {a: MISSED for a in AXES}, "doc_id": None}
+    v = verdicts[0]
+    axes = card_axes(v)
+    if mode == "existence_only":
+        axes["precedent"] = NOT_CHECKED
+    return {"axes": axes, "doc_id": doc_id(v.get("url"))}
+
+
+def suggestion_failure_modes(grades: dict, routing_status: str) -> List[tuple]:
+    """(axis, label) per failed axis of a suggestion: one record-level label when the precheck failed, else the brief-citation labels with
+    those that blame counsel's choice renamed for the product's own choice. Pure."""
+    if routing_status in _PRECHECK_LABEL:
+        return [("record", _PRECHECK_LABEL[routing_status])]
+    return [(a, _AS_SUGGESTION.get(label, label)) for a, label in failure_modes(grades)]
+
+
+def format_findings(s: dict) -> List[str]:
+    """Kinds of leak / formatting finding in the text the product generated around this authority (the judgment's own excerpt exempt)."""
+    from src.hygiene import scan_generated
+    return sorted({f["kind"] for g in s.get("generated") or [] for f in scan_generated(g, exempt=[s.get("excerpt") or ""]) if f.get("kind")})
+
+
+def _judge_inputs(rec: dict, s: dict, fortifier: Optional[dict], v: Optional[dict], text_fn: Callable) -> dict:
+    """What the judge reads: the synthetic brief, the product's suggestion and IndianKanoon text only."""
+    from src.retrieval import best_paragraph
+    excerpt = s.get("excerpt") or ""
+    if not excerpt and s.get("source") == "alternative":   # the overruling judgment is shown without a passage: its closest one to the point
+        text = text_fn(s.get("url")) or ""
+        point = (v or {}).get("claim") or s.get("proposition") or ""
+        best = best_paragraph(text, point) if text and point else None
+        excerpt = str((best or {}).get("snippet") or "")
+    b = (fortifier or {}).get("block") or {}
+    audit = (v or {}).get("authority_audit") or {}
+    return {"draft": rec.get("input_text") or "", "ground": b.get("identified_missing_gap") or "", "fact": b.get("factual_anchor") or "",
+            "proposition": ((v or {}).get("claim") if s.get("source") == "alternative" else s.get("proposition")) or s.get("proposition") or "",
+            "excerpt": excerpt, "treatment": audit.get("treatment_status") or ""}
+
+
+@tracing.observed("verify-suggestion", as_type="evaluator")
+def verify_suggestion(rec: dict, s: dict, deps, *, memo: dict, judge=None, fortifier: Optional[dict] = None,
+                      card: Optional[dict] = None) -> dict:
+    """One suggested authority: the routing door, then the production path, graded by `grade` on the three axes against what any suggestion
+    must be (`suggestions.expected`); its generation metric (the Groq judge, 0 without a call when the precheck or a graded axis failed) and its
+    format check. Scores on this span, under the brief citations' own names. Never raises; metadata only."""
+    import hashlib
+    from src import retriever, suggestions
+    tracing.note(suggestion_source=s["source"], kind=str(s.get("kind") or "")[:40])
+    expected_rec = suggestions.expected(s, rec["id"])
+    exp = ((rec.get("expected_generation") or {}).get(_EXPECT_KEY[s["source"]]) or {})
+    doc_fn = deps.doc_fn or retriever.fetch_doc_text
+    key = (s["source"], s.get("url"), hashlib.sha256((s.get("proposition") or "").encode()).hexdigest()[:16])
+    try:
+        if key in memo:
+            routing, axes, matched = memo[key]
+        else:
+            routing = suggestions.route(s, doc_fn)
+            if routing["status"] == suggestions.ROUTED:
+                got = suggestion_axes(s, deps)
+                axes, matched = got["axes"], got["doc_id"]
+                if matched and routing["doc_id"] and matched != routing["doc_id"]:
+                    routing = {**routing, "status": suggestions.MISMATCH}   # the name / citation shown lead to a different judgment
+                    axes = suggestions.precheck_axes(s, suggestions.MISMATCH)
+            else:
+                axes, matched = suggestions.precheck_axes(s, routing["status"]), routing.get("doc_id")
+            memo[key] = (routing, axes, matched)
+    except Exception as e:   # one bad suggestion never aborts the record; the class only
+        routing, axes, matched = {"status": "ERROR", "doc_id": None, "checks": {}}, {a: ERROR for a in AXES}, None
+        tracing.note(reason_code=type(e).__name__)
+    allowed = [str(x) for x in exp.get("acceptable_ik_ids") or []]
+    if allowed and routing["status"] == suggestions.ROUTED and (matched or routing.get("doc_id")) not in allowed:
+        axes = {**axes, "citation": "UNVERIFIED_REFERENCE"}   # a real authority, but not one the golden record accepts for this point
+    grades = grade(expected_rec, {**axes, "flags": []})
+    modes = suggestion_failure_modes(grades, routing["status"])
+    metric = GENERATION_METRIC[s["source"]]
+    skip = unmeasured_axes(grades)
+    value, label, word = None, None, None
+    failed = any(grades["axes"][a]["outcome"] in ("fail", "critical_fail") for a in ("citation", "precedent") if a not in skip)
+    if routing["status"] in suggestions.PRECHECK_FAILED or failed:
+        value = 0.0   # failed IndianKanoon existence / identity or a graded axis: zero, without asking the judge
+    elif "citation" not in skip and judge is not None:
+        ans = judge(metric, _judge_inputs(rec, s, fortifier, card, doc_fn))
+        if ans is not None:
+            value, label, word = ans.get("value"), ans.get("label"), ans.get("grade")
+    if value == 0.0 and routing["status"] not in suggestions.PRECHECK_FAILED and not failed:
+        modes.append(("generation", _IRRELEVANT[metric]))
+    if label:
+        modes.append(("generation", label))
+    found = format_findings(s)
+    if any(k in _LEAK_KINDS for k in found):
+        modes.append(("format", "AI Leak"))
+    if any(k not in _LEAK_KINDS for k in found):
+        modes.append(("format", "Formatting Error"))
+    human = exp.get(metric)
+    result = {"source": s["source"], "kind": s.get("kind"), "routing_status": routing["status"], "doc_id": matched or routing.get("doc_id"),
+              "expected": {a: expected_rec[FIELDS[a]] for a in AXES}, "predicted": axes, "grades": grades,
+              "failure_modes": [list(m) for m in modes], "metric": metric, "generation_score": value, "judge_grade": word,
+              "judge_agreement": (None if value is None or human is None else float(value) == float(human)),
+              "format_findings": found, "format_clean": not found}
+    tracing.note(suggestion_status=routing["status"], grade=word or ("zero" if value == 0.0 else "none"))
+    _score_suggestion(result)
+    return result
+
+
+def _score_suggestion(r: dict) -> None:
+    """A suggestion's scores on its own `verify-suggestion` span: the three axis accuracies and the critical failure under the brief
+    citations' names (the dashboard's widgets read both), its failure modes, its generation metric and its format check."""
+    try:
+        tid, oid = tracing.current_trace_id(), tracing.current_observation_id()
+        sid = (lambda n: f"{tid}-{oid}-{n}" if tid and oid else None)   # noqa: E731
+        skip = unmeasured_axes(r["grades"])
+        for a in AXES:
+            if a not in skip:
+                tracing.score_span(f"{a}_accuracy", _SCORE[r["grades"]["axes"][a]["outcome"]], score_id=sid(f"{a}_accuracy"))
+        if skip != set(AXES):
+            row = {"grades": r["grades"], "critical": True}
+            critical = measured_critical(row)
+            if critical is not None:
+                tracing.score_span("critical_failure", int(critical), data_type="BOOLEAN", score_id=sid("critical_failure"))
+        for i, (axis, label) in enumerate(r["failure_modes"]):
+            tracing.score_span("failure_mode", label, data_type="CATEGORICAL", score_id=sid(f"fm-{axis}-{i}"))
+        if r["generation_score"] is not None:
+            tracing.score_span(r["metric"], r["generation_score"], score_id=sid(r["metric"]))
+        tracing.score_span("generation_format_clean", int(r["format_clean"]), data_type="BOOLEAN", score_id=sid("generation_format_clean"))
+    except Exception:
+        pass
+
+
+def expectation_modes(rec: dict, found: List[dict], fortifier: Optional[dict]) -> List[tuple]:
+    """What the golden record expected the product to suggest, against what it did: a missing suggestion, one it must not make (a ground
+    already pleaded is 'Redundant Ground'; Case Assist while a typo awaits counsel). Pure."""
+    exp = rec.get("expected_generation") or {}
+    sources = {s["source"] for s in found}
+    out = []
+    f = exp.get("fortifier") or {}
+    if f.get("expect") == "none" and "fortifier" in sources:
+        out.append(("fortifier", "Redundant Ground"))
+    if f.get("expect") == "found" and "fortifier" not in sources and (fortifier or {}).get("status") is not None:
+        out.append(("fortifier", "Missing Suggestion"))
+    c = exp.get("case_assist") or {}
+    if c.get("expect") == "none" and "case_assist" in sources:
+        out.append(("case_assist", "Unexpected Suggestion"))
+    if c.get("expect") == "card" and "case_assist" not in sources:
+        out.append(("case_assist", "Missing Suggestion"))
+    a = exp.get("alternative") or {}
+    if a.get("expect") == "found" and "alternative" not in sources:
+        out.append(("alternative", "Missing Suggestion"))
+    return out
+
+
+@tracing.observed("evaluate-generation", as_type="evaluator")
+def evaluate_generation(rec: dict, cards: List[dict], fortifier: Optional[dict], deps, *, memo: dict, judge=None) -> dict:
+    """The record's generation metrics, nested in its own trace: every suggested authority verified (at most MAX_SUGGESTIONS_SCORED), and what
+    the record expected the product to suggest. {'fortifier', 'suggestions', 'failure_modes'}: metadata and grades only, no names or text."""
+    from src import suggestions
+    found = suggestions.collect(cards, fortifier)
+    by_card = {c.get("id"): c for c in cards}
+    tracing.note(suggestions=len(found), generation="fortifier" if fortifier else "verification")
+    results = [verify_suggestion(rec, s, deps, memo=memo, judge=judge, fortifier=fortifier, card=by_card.get(s.get("card_id")))
+               for s in found[:MAX_SUGGESTIONS_SCORED]]
+    modes = expectation_modes(rec, found, fortifier)
+    try:
+        tid, oid = tracing.current_trace_id(), tracing.current_observation_id()
+        for i, (kind, label) in enumerate(modes):
+            tracing.score_span("failure_mode", label, data_type="CATEGORICAL", score_id=f"{tid}-{oid}-fm-{kind}-{i}" if tid and oid else None)
+    except Exception:
+        pass
+    return {"fortifier": (fortifier or {}).get("status"), "suggestions": results, "failure_modes": [list(m) for m in modes]}
+
+
+def compute_generation_metrics(rows: List[dict]) -> dict:
+    """The run's generation metrics: the suggestions' three axes through `compute_golden_metrics` (the same code as the brief citations),
+    each generation metric's mean and the judge's agreement with the golden record's human label, the format check. Pure."""
+    sug = [(r["id"], s) for r in rows for s in (r.get("generation") or {}).get("suggestions") or []]
+    pseudo = [{"id": f"{rid}:{i}", "bucket": s["source"], "determinism": str(s.get("kind") or ""), "tags": [s["source"]], "critical": True,
+               "expected": s["expected"], "grades": s["grades"], "latency_ms": 0.0} for i, (rid, s) in enumerate(sug)]
+    rel = {}
+    for m in ("ground_relevance", "recommended_case_relevance", "alternate_case_validity"):
+        vals = [s["generation_score"] for _, s in sug if s["metric"] == m and s["generation_score"] is not None]
+        agree = [s["judge_agreement"] for _, s in sug if s["metric"] == m and s["judge_agreement"] is not None]
+        rel[m] = {"n": len(vals), "mean": _div(sum(vals), len(vals)), "labelled": len(agree), "agreement": _div(sum(agree), len(agree))}
+    clean = [s["format_clean"] for _, s in sug]
+    leaks = [any(k in _LEAK_KINDS for k in s["format_findings"]) for _, s in sug]
+    labels: Dict[str, int] = {}
+    for r in rows:
+        g = r.get("generation") or {}
+        for _, label in [tuple(m) for s in g.get("suggestions") or [] for m in s["failure_modes"]] + [tuple(m) for m in g.get("failure_modes") or []]:
+            labels[label] = labels.get(label, 0) + 1
+    return {"suggestions": len(sug), "by_source": {src: sum(s["source"] == src for _, s in sug) for src in GENERATION_METRIC},
+            "axes": compute_golden_metrics(pseudo) if pseudo else None, "relevance": rel,
+            "format": {"n": len(clean), "clean_rate": _div(sum(clean), len(clean)), "ai_leak_rate": _div(sum(leaks), len(leaks))},
+            "failure_modes": labels}
+
+
 @tracing.observed("summarise-golden-run", as_type="evaluator")
 def _score_run(metrics: dict, rows: List[dict], stopped: Optional[str]) -> None:
     """The run's own trace (same session as its records): the run-level rates of `compute_golden_metrics` (as in the JSON report), the
@@ -706,6 +950,17 @@ def _score_run(metrics: dict, rows: List[dict], stopped: Optional[str]) -> None:
         tracing.score("unmeasured_records", sum(unmeasured_axes(r["grades"]) == set(AXES) for r in rows))
         tracing.score("ik_cost_inr_total", round(sum((r.get("ik_usage") or {}).get("ik_cost_inr", 0) for r in rows), 2))
         tracing.score("run_status", "Stopped: IndianKanoon Quota" if stopped == QUOTA_MESSAGE else "Completed", data_type="CATEGORICAL")
+        g = metrics.get("generation") or {}
+        if g.get("axes"):   # the suggested authorities, through the same rates as the brief citations
+            tracing.score("suggestion_all_axes_pass_rate", g["axes"]["all_axes_pass_rate"])
+            tracing.score("suggestion_critical_failure_rate", _div(len(g["axes"]["critical"]["failures"]), g["suggestions"]))
+            tracing.score("generation_format_clean_rate", g["format"]["clean_rate"])
+            tracing.score("ai_leak_rate", g["format"]["ai_leak_rate"])
+        for m, x in (g.get("relevance") or {}).items():
+            if x["n"]:
+                tracing.score(f"{m}_mean", x["mean"])
+            if x["labelled"]:
+                tracing.score(f"agreement_{m}", x["agreement"])
     except Exception:
         pass
 
@@ -741,6 +996,8 @@ def run_golden(records: List[dict], *, search_fn=None, client=None, doc_fn=None,
         from src.llm import get_client
         client = get_client()
     deps = Deps(search_fn=search_fn, client=client, doc_fn=doc_fn, citedby_fn=citedby_fn, use_proposition_cache=False)
+    from src.generation_judge import make_judge
+    judge, memo = make_judge(client), {}   # one judge and one suggestion memo per run (a suggestion repeated across records is checked once)
     saved = {k: os.environ.get(k) for k in ("CITESAFE_VERDICT_CACHE", "CITESAFE_PROPOSITION_CACHE")}
     os.environ.update({k: "0" for k in saved})
     rows: List[dict] = []
@@ -751,7 +1008,7 @@ def run_golden(records: List[dict], *, search_fn=None, client=None, doc_fn=None,
         with tracing.run_context(run_id, GOLDEN_ACCOUNT, tags=tags, version=_git_version(),
                                  metadata={"dataset_version": dataset_version} if dataset_version else None):
             for i, rec in enumerate(records, start=1):
-                row = run_golden_record(rec, deps)
+                row = run_golden_record(rec, deps, memo=memo, judge=judge)
                 rows.append(row)
                 if progress:
                     progress(i, len(records), row)
@@ -761,6 +1018,7 @@ def run_golden(records: List[dict], *, search_fn=None, client=None, doc_fn=None,
                 if throttle_s and i < len(records):
                     time.sleep(throttle_s)
             metrics = compute_golden_metrics(rows)
+            metrics["generation"] = compute_generation_metrics(rows)
             _score_run(metrics, rows, stopped)
     finally:
         for k, v in saved.items():
@@ -793,6 +1051,11 @@ def _print_metrics(m: dict) -> None:
     buckets = ", ".join(f"{k} {v['pass_rate']:.0%} ({v['n']})" for k, v in m["by_bucket"].items())
     print(f"  by bucket: {buckets}")
     print(f"  counts: {m['counts']}; avg latency {m['avg_latency_ms'] / 1000:.1f}s")
+    g = m.get("generation") or {}
+    if g.get("axes"):
+        rel = ", ".join(f"{k} {v['mean']:.2f} ({v['n']})" for k, v in g["relevance"].items() if v["n"])
+        print(f"  suggestions: {g['suggestions']} {g['by_source']}; all axes pass {g['axes']['all_axes_pass_rate']:.0%}; "
+              f"format clean {g['format']['clean_rate']:.0%}{'; ' + rel if rel else ''}")
 
 
 def _preflight() -> Optional[str]:

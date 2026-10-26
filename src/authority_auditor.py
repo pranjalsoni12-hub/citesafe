@@ -447,14 +447,15 @@ def _faithful_to(sentence: str, excerpt: str, share: float = 0.5) -> bool:
 def later_treatment(label: str, ans: Dict[str, Any]) -> Optional[Dict[str, str]]:
     """What the later court held about the cited case and what it means for the reader (from the same per-window call), or None when the
     model gave nothing the excerpt backs."""
+    from src.hygiene import leaks
     from src.textfmt import clip_sentence
     if label == NO_ADVERSE:
         return None
     held = clip_sentence((ans.get("later_court_held") or "").strip(), 320)
     effect = clip_sentence((ans.get("effect_on_you") or "").strip(), 320)
-    if not held or not _faithful_to(held, ans.get("_excerpt") or ""):
+    if not held or not _faithful_to(held, ans.get("_excerpt") or "") or leaks(held, exempt=[ans.get("_excerpt") or ""]):
         return None
-    return {"held": held, "effect": effect}
+    return {"held": held, "effect": "" if leaks(effect) else effect}
 
 
 _QUOTED_SPAN = re.compile(r"\"[^\"]*\"|“[^”]*”")
@@ -910,7 +911,9 @@ def _supporting(v, claim, support_fn, *, doc_fn, search_fn, judge_fn, today, exc
             return {"case_name": t.get("case_name") or "", "citation": t.get("reporter") or "", "url": t.get("url") or "",
                     "bench_metric": f"{t.get('court') or ''}{', ' + t['bench_strength'] if t.get('bench_strength') else ''}",
                     "reason_to_substitute": "A more recent, larger-bench Supreme Court judgment that itself states this proposition"
-                                            + ("; no adverse treatment found for it." if check else ".")}
+                                            + ("; no adverse treatment found for it." if check else "."),
+                    "excerpt": cand.get("excerpt") or "",
+                    "audit_status": "checked" if check is not None else "not_checked"}   # an audit that could not run is shown as such
     return None
 
 

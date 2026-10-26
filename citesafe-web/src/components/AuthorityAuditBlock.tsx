@@ -2,6 +2,7 @@
 
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { LABELS } from "@/lib/labels";
 import type { AlternativeCase, CitationAuditBlock, TreatmentStatus } from "@/lib/types";
 import { InfoTip } from "./InfoTip";
 
@@ -38,6 +39,7 @@ function Alternative({ a, dead }: { a: AlternativeCase; dead: boolean }) {
       </p>
       <p className="text-xs text-stone-600">{a.bench_metric}</p>
       <p className="mt-1 text-sm text-stone-700">{a.reason_to_substitute}</p>
+      {a.audit_status === "not_checked" && <p className="mt-1 text-xs font-medium text-amber-800" data-testid="not-checked">{LABELS.NOT_CHECKED}</p>}
       {a.url && (
         <a href={a.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-0.5 text-xs font-medium text-ink underline underline-offset-2">
           View on IndianKanoon <ExternalLink size={11} aria-hidden />

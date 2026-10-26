@@ -647,13 +647,20 @@ def _status_badge(status: str, label: str) -> Table:
     return t
 
 
+def _not_checked() -> Paragraph:
+    """The amber line under a suggested authority whose own later-treatment check could not run."""
+    from src.report_labels import NOT_CHECKED
+    return Paragraph(f'<font color="#92400E">{_t(NOT_CHECKED)}</font>', S["small"])
+
+
 def _alternative_box(alt: Dict[str, Any], dead: bool) -> Table:
     """The nested alternative: indented, boxed, with a coloured rule on its left (red: current law; green: a better authority)."""
     rule = colors.HexColor("#DC2626") if dead else colors.HexColor("#15803D")
     t = Table([[Paragraph(f"<b>{'CURRENT LAW ON THIS POINT' if dead else 'BETTER ALTERNATIVE'}</b>", S["label"])],
                [Paragraph(f"{_t(alt['case_name'])}{', ' + _t(alt['citation']) if alt.get('citation') else ''} | {_t(alt.get('bench_metric'))}"
                           f"{_link(alt.get('url'))}", S["cell"])],
-               [Paragraph(_t(alt.get("reason_to_substitute")), S["small"])]], colWidths=[166 * mm], hAlign="RIGHT")
+               [Paragraph(_t(alt.get("reason_to_substitute")), S["small"])]]
+              + ([[_not_checked()]] if alt.get("audit_status") == "not_checked" else []), colWidths=[166 * mm], hAlign="RIGHT")
     t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, RULE), ("LINEBEFORE", (0, 0), (0, -1), 3, rule), ("BACKGROUND", (0, 0), (-1, -1), colors.white),
                            ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9), ("TOPPADDING", (0, 0), (-1, -1), 3),
                            ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
@@ -739,6 +746,8 @@ def _fortifier(result: Optional[Dict[str, Any]]) -> List[Any]:
     ratio = b.get("authority_ratio") or b.get("authority_excerpt")
     if ratio:
         out.append(Paragraph(f"<b>Ratio:</b> &ldquo;{_t(ratio)}&rdquo;", S["narr"]))
+    if b.get("audit_status") == "not_checked":
+        out.append(_not_checked())
     out += [Spacer(1, 4), Paragraph("<b>4. Ready-to-insert pleading</b>", S["cell"]), Paragraph(f"<i>Insert:</i> {_t(b.get('insertion_point_in_draft'))}", S["small"]),
             Spacer(1, 3), _draft_box(b.get("mogha_drafted_block") or "", "Copy-ready text")]
     if b.get("disclaimer"):
@@ -776,6 +785,8 @@ def _case_assist(v: Dict) -> List:
         if c.get("advocate_style_formulation"):
             card += [Spacer(1, 2), Paragraph(f"<b>Advocate-style formulation:</b> {_t(c['advocate_style_formulation'])}", S["narr"])]
         card += [Paragraph(_target_line(t), S["cell"]), Paragraph(f'"{_t(c.get("operative_ratio_excerpt"))}"', S["narr"]), Spacer(1, 3)]
+        if c.get("audit_status") == "not_checked":
+            card.append(_not_checked())
         if c.get("ready_to_insert_draft_text"):
             card.append(_draft_box(c["ready_to_insert_draft_text"]))
         if c.get("disclaimer"):

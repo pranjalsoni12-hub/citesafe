@@ -28,7 +28,9 @@ _META = {"mode", "citations", "citation_count", "cache", "verdict", "status", "t
          "cards", "count", "score", "good", "misquoted", "fabricated", "unresolved", "pending", "reason_code", "n", "format",
          "ground_found", "propositions", "audit", "provider", "attempt",
          # the golden-set runner (src/evals.py): synthetic record ids and IndianKanoon request counts; production never sets these
-         "record", "bucket", "determinism", "critical", "dataset_version", "ik_requests", "ik_search", "ik_doc", "ik_failed", "ik_cost_inr"}
+         "record", "bucket", "determinism", "critical", "dataset_version", "ik_requests", "ik_search", "ik_doc", "ik_failed", "ik_cost_inr",
+         # its generation metrics: which producer suggested an authority, how the routing door classed it, the judge's fixed grade word
+         "suggestions", "suggestion_source", "suggestion_status", "grade", "generation"}
 _CONTENT_KEY = re.compile(r"input|output|prompt|completion|content", re.I)
 _META_KEY = re.compile(r"^langfuse\.(?:observation|trace)\.metadata\.(.+)$")
 
@@ -297,7 +299,11 @@ FAILURE_MODES = (
     "Judgment Not Read", "Extraction Missed", "Altered Quote Missed", "False Altered Quote", "Dead Law Missed", "False Adverse Treatment",
     "Audit Skipped (Citation Failed)", "Flag Mismatch", "Other: Citation", "Other: Quotation", "Other: Precedent",
     "Not Measured: Unresolved", "Not Measured: Treatment Not Checked", "Not Measured: Pipeline Error",
-    "Context Loss")   # the passage that decides the point never came back from IndianKanoon: a retrieval failure, not the model's
+    "Context Loss",   # the passage that decides the point never came back from IndianKanoon: a retrieval failure, not the model's
+    # generation metrics (an authority or ground the product itself suggested; src/suggestions.py, src/generation_judge.py)
+    "Unverified Suggestion", "Adverse Suggestion", "Ungrounded Suggestion", "Suggestion Citation Typo", "Irrelevant Ground",
+    "Irrelevant Recommendation", "Invalid Alternative", "Redundant Ground", "Missing Suggestion", "Unexpected Suggestion", "AI Leak",
+    "Formatting Error", "Not Measured: Judge Ungrounded")
 # the Human-AI alignment matrix: human ground truth (Good = cleared to cite) against the product's call
 QUADRANTS = ("Q1_Aligned_Success", "Q2_False_Negative", "Q3_False_Positive", "Q4_Aligned_Failure")
 RUN_STATUSES = ("Completed", "Stopped: IndianKanoon Quota")
@@ -323,6 +329,16 @@ def _score_value(name: str, value: Any, data_type: str) -> Optional[Any]:
 def score(name: str, value: Any, *, data_type: str = "NUMERIC", score_id: Optional[str] = None, config_id: Optional[str] = None) -> None:
     """A score on the current trace: NUMERIC (a finite number), BOOLEAN (0 / 1) or CATEGORICAL (a label of `_CATEGORIES[name]`). A Langfuse
     Score Config id may be set per score name in the environment (LANGFUSE_SCORE_CONFIG_<NAME>). Anything else is dropped; never raises."""
+    _send("score_current_trace", name, value, data_type, score_id, config_id)
+
+
+def score_span(name: str, value: Any, *, data_type: str = "NUMERIC", score_id: Optional[str] = None, config_id: Optional[str] = None) -> None:
+    """`score` on the current OBSERVATION instead of the trace (same names, vocabulary and config ids): one suggested authority's scores
+    on its own `verify-suggestion` span, beside the brief citation's trace-level scores."""
+    _send("score_current_span", name, value, data_type, score_id, config_id)
+
+
+def _send(method: str, name: str, value: Any, data_type: str, score_id: Optional[str], config_id: Optional[str]) -> None:
     lf = _get()
     if lf is None:
         return
@@ -336,7 +352,7 @@ def score(name: str, value: Any, *, data_type: str = "NUMERIC", score_id: Option
     if config_id:
         kw["config_id"] = config_id
     try:
-        lf.score_current_trace(**kw)
+        getattr(lf, method)(**kw)
     except Exception:
         pass
 
@@ -348,6 +364,17 @@ def current_trace_id() -> Optional[str]:
         return None
     try:
         return lf.get_current_trace_id()
+    except Exception:
+        return None
+
+
+def current_observation_id() -> Optional[str]:
+    """The current observation's id (for deterministic span-score ids), or None when tracing is off or nothing is open."""
+    lf = _get()
+    if lf is None:
+        return None
+    try:
+        return lf.get_current_observation_id()
     except Exception:
         return None
 

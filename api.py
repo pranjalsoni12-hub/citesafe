@@ -339,6 +339,21 @@ def _run_lock(run_id: Optional[str]) -> asyncio.Lock:
     return _RUN_LOCKS.setdefault(run_id or "", asyncio.Lock())
 
 
+async def _assist_checked(work: dict, d) -> dict:
+    """Case Assist on `work` (90 s), then each replacement authority's later treatment (120 s). A check that runs out of time leaves the cards
+    in hand, each saying its later treatment was not checked."""
+    from src import vetstream
+    from src.vetstream import AUDIT_TIMEOUT_S, CASE_ASSIST_TIMEOUT_S, check_replacements, mark_unchecked
+    await asyncio.wait_for(run_in_threadpool(vetstream.case_assist_for, work, d), CASE_ASSIST_TIMEOUT_S)   # module lookup: tests stub it
+    mark_unchecked(work)
+    checked = copy.deepcopy(work)
+    try:
+        await asyncio.wait_for(run_in_threadpool(check_replacements, checked, d), AUDIT_TIMEOUT_S)
+        return checked
+    except Exception:
+        return work
+
+
 @app.post("/api/vet-citation")
 async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dict = Depends(get_deps)) -> dict:
     """Human in the loop: re-verify ONE citation after the advocate corrected its name, citation or claim.
@@ -419,11 +434,11 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
             if ws is not None:
                 await run_in_threadpool(add_commentary, verdict, ws)   # one search for the case; never fails the verdict
     if not existence:
-        from src.vetstream import assist_qualifies, case_assist_for
+        from src.vetstream import assist_qualifies
         if assist_qualifies(verdict, d):   # a recheck resolves the card inline (cards or the uniform notice); a failure is a notice, never blank
             work = copy.deepcopy(verdict)
             try:
-                await asyncio.wait_for(run_in_threadpool(case_assist_for, work, d), 90)
+                work = await _assist_checked(work, d)
                 verdict.update({k: work.get(k) for k in ("case_assist", "case_assist_status", "case_assist_notice") if k in work})
             except Exception:
                 verdict.update({"case_assist": [], "case_assist_status": "none", "case_assist_notice": "The authority search could not be completed for this proposition. Manual primary-record review required."})
@@ -446,7 +461,7 @@ async def vet_one(body: RecheckIn, user: User = Depends(current_user), deps: dic
             if block and not verdict.get("case_assist") and assist_qualifies(verdict, d):   # a weakening later treatment: a stronger authority
                 work = copy.deepcopy(verdict)
                 try:
-                    await asyncio.wait_for(run_in_threadpool(case_assist_for, work, d), 90)
+                    work = await _assist_checked(work, d)
                     verdict.update({k: work.get(k) for k in ("case_assist", "case_assist_status", "case_assist_notice") if k in work})
                 except Exception:
                     pass

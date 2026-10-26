@@ -271,10 +271,13 @@ def test_without_langfuse_keys_the_rows_are_as_before_plus_the_ik_counts(monkeyp
     out = _offline_run()
     assert set(out) == {"run_id", "rows", "metrics", "stopped"}
     row = out["rows"][0]
-    assert set(row) == ROW_KEYS | {"ik_usage", "alignment_quadrant", "failure_modes", "context_present"}
+    assert set(row) == ROW_KEYS | {"ik_usage", "alignment_quadrant", "failure_modes", "context_present", "generation"}
     assert row["alignment_quadrant"] == "Q1_Aligned_Success" and row["failure_modes"] == [] and row["context_present"] == {}
     assert row["ik_usage"] == {"ik_requests": 0, "ik_search": 0, "ik_doc": 0, "ik_failed": 0, "ik_cost_inr": 0.0}
-    assert out["metrics"] == evals.compute_golden_metrics(out["rows"])
+    assert row["generation"] == {"fortifier": None, "suggestions": [], "failure_modes": []}   # CS-A01 suggests nothing
+    m = dict(out["metrics"])
+    assert m.pop("generation") == evals.compute_generation_metrics(out["rows"])   # an added block; every earlier metric is unchanged
+    assert m == evals.compute_golden_metrics(out["rows"])
 
 
 def test_the_json_report_carries_the_same_run_id_as_the_langfuse_session(monkeypatch, tmp_path):

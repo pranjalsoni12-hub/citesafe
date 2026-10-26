@@ -61,6 +61,7 @@ export function FortifierBlock({ result }: { result?: FortifierResult | null }) 
               )}
             </p>
             {(b.authority_ratio || b.authority_excerpt) && <p className="mt-1 italic">Ratio: “{b.authority_ratio || b.authority_excerpt}”</p>}
+            {b.audit_status === "not_checked" && <p className="mt-1 text-xs font-medium text-amber-800" data-testid="not-checked">{LABELS.NOT_CHECKED}</p>}
           </Part>
           <Part n={4} title="Ready-to-insert pleading">
             <p className="text-xs text-stone-600">Insert: {b.insertion_point_in_draft}</p>

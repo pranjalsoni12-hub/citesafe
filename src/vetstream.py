@@ -50,8 +50,69 @@ def assist_qualifies(v: Dict, deps: Deps) -> bool:
 
 
 def case_assist_for(v: Dict, deps: Deps) -> Dict:
-    """Resolve Case Assist on `v` (found cards, or the uniform notice). Runs in a worker thread on a COPY of the card (see `vet_all`)."""
+    """Resolve Case Assist on `v` (found cards, or the uniform notice). Runs in a worker thread on a COPY of the card (see `vet_all`); each
+    replacement's later treatment is checked next (`check_replacements`, its own time limit)."""
     return resolve_assist(v, doc_fn=deps.doc_fn, search_fn=deps.search_fn, draft_fn=make_draft_fn(deps.client), terms_fn=make_terms_fn(deps.client))
+
+
+def assist_checked(v: Dict, deps: Deps) -> Dict:
+    """Case Assist and then each replacement authority's later treatment, in one call (no time limits: tests and offline callers)."""
+    return check_replacements(case_assist_for(v, deps), deps)
+
+
+# A replacement may carry these later treatments (shown in its own Good Law line); anything else is never recommended.
+REPLACEMENT_OK = ("NO_ADVERSE_TREATMENT_FOUND", "CAUTION_DISTINGUISHED", "NOT_BINDING")
+
+
+def mark_unchecked(v: Dict) -> Dict:
+    """Every replacement authority on the card says its later treatment was not checked (the default until an audit answers)."""
+    for c in v.get("case_assist") or []:
+        if c.get("type") == "SCENARIO_B_REPLACEMENT":
+            c.setdefault("audit_status", "not_checked")
+            for a in c.get("alternates") or []:
+                a.setdefault("audit_status", "not_checked")
+    return v
+
+
+def check_replacements(v: Dict, deps: Deps) -> Dict:
+    """The later treatment of each Case Assist REPLACEMENT authority (a pinpoint in the cited judgment is the card's own audit): an adversely
+    treated replacement gives way to its first checked alternate, or the card is dropped (the uniform notice); an audit that could not run
+    leaves 'not_checked', never a clean bill. One audit per authority, no recursion."""
+    from src import authority_auditor, retriever
+    mark_unchecked(v)
+    citedby = deps.citedby_fn or (retriever.ik_search_with_dates if deps.search_fn is None and retriever.get_ik_token() else None)
+    if citedby is None:
+        return v
+    doc_fn = deps.doc_fn or retriever.fetch_doc_text
+    judge_fn = authority_auditor.make_judge_fn(deps.client)
+
+    def treatment(t: Dict) -> Optional[str]:
+        alt = {"verdict": "VERIFIED_GOOD_LAW", "url": t.get("url"), "court": t.get("court"), "case_name": t.get("case_name"),
+               "citation": t.get("reporter"), "claim": v.get("claim") or "", "id": "case-assist"}
+        block = authority_auditor.audit(alt, doc_fn=doc_fn, search_fn=citedby, judge_fn=judge_fn, recurse=False)
+        return (block or {}).get("treatment_status")
+
+    kept = []
+    for c in v.get("case_assist") or []:
+        if c.get("type") != "SCENARIO_B_REPLACEMENT":
+            kept.append(c)
+            continue
+        status = treatment(c.get("target_citation") or {})
+        if status is None or status in REPLACEMENT_OK:
+            c["audit_status"] = "not_checked" if status is None else "checked"
+            kept.append(c)
+            continue
+        for i, a in enumerate(c.get("alternates") or []):   # the top authority is adversely treated: its alternate takes its place, if clean
+            alt_status = treatment(a.get("target_citation") or {})
+            if alt_status in REPLACEMENT_OK:
+                c.update(target_citation=a["target_citation"], operative_ratio_excerpt=a["operative_ratio_excerpt"],
+                         ready_to_insert_draft_text=a["ready_to_insert_draft_text"], audit_status="checked", alternates=[])
+                kept.append(c)
+                break
+    v["case_assist"] = kept
+    if not kept and v.get("case_assist_status") == "found":
+        v["case_assist_status"], v["case_assist_notice"] = "none", NO_AUTHORITY_NOTICE
+    return v
 
 
 AUDIT_TIMEOUT_S = 120
@@ -321,16 +382,17 @@ def _exists_any(c: RawCitation, cites: List[str], deps: Deps) -> Tuple[str, obje
 async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                   concurrency: Optional[int] = None, mode: str = "full", locations: Optional[Dict[str, object]] = None,
                   variants: Optional[Dict[str, List[Dict]]] = None,
-                  propositions: Optional[Dict[str, List[Dict]]] = None) -> Tuple[List[Dict], List[Dict]]:
+                  propositions: Optional[Dict[str, List[Dict]]] = None, follow_on_work: str = "all") -> Tuple[List[Dict], List[Dict]]:
     """Vet every citation under a semaphore; emit progress / citation_resolved / citation_unresolved events.
-    Returns (verdict dicts, unresolved dicts)."""
+    Returns (verdict dicts, unresolved dicts). `follow_on_work="audit"`: later treatment only, no Case Assist and no commentary (the golden
+    runner re-verifying an authority the product itself suggested: nothing new is suggested about a suggestion)."""
     total = len(citations)
     sem = asyncio.Semaphore(max(1, concurrency or CONCURRENCY))
     started = 0
     verdicts: List[Dict] = []
     unresolved: List[Dict] = []
 
-    ws = _web_search(deps) if mode != "existence_only" else None   # commentary needs a search service; none configured means none shown
+    ws = _web_search(deps) if mode != "existence_only" and follow_on_work == "all" else None   # commentary needs a search service
 
     assists: List[asyncio.Task] = []
     follow_on = asyncio.Semaphore(max(1, FOLLOW_ON_CONCURRENCY))
@@ -353,6 +415,15 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                     if limit <= 0:
                         raise TimeoutError("run budget spent")
                     await asyncio.wait_for(asyncio.to_thread(case_assist_for, work, deps), limit)
+                    mark_unchecked(work)
+                    checked = copy.deepcopy(work)   # a check that outlives its limit must never touch the cards already in hand
+                    limit = time_left(AUDIT_TIMEOUT_S) if any(c.get("type") == "SCENARIO_B_REPLACEMENT" for c in work.get("case_assist") or []) else 0
+                    if limit > 0:
+                        try:
+                            await asyncio.wait_for(asyncio.to_thread(check_replacements, checked, deps), limit)
+                            work = checked
+                        except Exception as e:   # not checked in time: the cards stay, each saying its later treatment was not checked
+                            obs.update(level="WARNING", status_message=type(e).__name__)
                 cards, status, notice = work.get("case_assist") or [], work.get("case_assist_status") or "none", work.get("case_assist_notice")
             except Exception as e:
                 cards, status, notice = [], "none", UNAVAILABLE_NOTICE
@@ -394,7 +465,7 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
         if prop is not None:
             event["proposition"] = prop
         await emit(event)
-        if prop is None and block and not v.get("case_assist_status") and assist_qualifies(v, deps):
+        if prop is None and block and follow_on_work == "all" and not v.get("case_assist_status") and assist_qualifies(v, deps):
             await finish_assist(v)   # a weakening later treatment: look for a stronger authority for the same proposition
 
     def judge_propositions(c: RawCitation, v: Dict, retrieval: Optional[Dict]) -> List[Dict]:
@@ -466,7 +537,7 @@ async def vet_all(citations: List[RawCitation], deps: Deps, emit: Emit, *,
                 except Exception:
                     pass
             v.setdefault("case_assist", [])
-            qualifies = mode != "existence_only" and assist_qualifies(v, deps)
+            qualifies = mode != "existence_only" and follow_on_work == "all" and assist_qualifies(v, deps)
             audit_ok = mode != "existence_only" and audit_eligible(v, deps)   # even under the daily cap: the cache may answer
             if audit_ok:
                 v["authority_audit_status"] = "pending"   # later treatment follows as an `authority_audit` event

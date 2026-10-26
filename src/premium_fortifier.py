@@ -424,15 +424,16 @@ def _fortify(text, verdicts, *, ground_fn, draft_fn, support_fn, audit_fn, doc_f
     snippet = clip_words(g.get("insertion_after") if at_insert >= 0 else g.get("factual_anchor"), 120)   # never cut mid-word
     insertion = f"After {where} (“{snippet}”)" if where else f"After “{snippet}”"
     cited = [v.get("url") for v in verdicts if v.get("url")]
-    authority = None
+    authority, audit_status = None, "not_checked"
     for cand in support_fn(g["proposition"], "", cited, list(g.get("search_terms") or [])) or []:
         t = cand.get("target") or {}
+        check = None
         if audit_fn is not None:
             check = audit_fn({"verdict": "VERIFIED_GOOD_LAW", "url": t.get("url"), "court": t.get("court"), "case_name": t.get("case_name"),
                               "citation": t.get("reporter"), "claim": g["proposition"], "id": "fortifier"})
             if check is not None and check.get("treatment_status") not in ("NO_ADVERSE_TREATMENT_FOUND", "CAUTION_DISTINGUISHED"):
                 continue
-        authority = cand
+        authority, audit_status = cand, ("checked" if check is not None else "not_checked")   # an audit that could not run is shown as such
         break
     if authority is None:
         return {"status": "none", "note": f"A possible ground ({g['missing_ground']}) was considered, but no Supreme Court judgment stating it, with no "
@@ -461,13 +462,15 @@ def _fortify(text, verdicts, *, ground_fn, draft_fn, support_fn, audit_fn, doc_f
             block = unescape_breaks(draft_fn(fmt, g, authority) or "").strip()
         except Exception:
             block = ""
-    if not (block and format_ok(block, fmt) and _faithful(block, authority["excerpt"])):
+    from src.hygiene import leaks
+    if not (block and format_ok(block, fmt) and _faithful(block, authority["excerpt"]) and not leaks(block, exempt=[authority["excerpt"]])):
         block = template(fmt, g, authority)
     block = "\n\n".join(paragraphs(block))   # one blank line between paragraphs, never a literal escape
     where_forum = forum or "the court"
-    gap = (g.get("gap") or "").strip() or f"The draft does not plead {_lower_first(g['missing_ground'])}, although its own facts support it."
-    impact = (g.get("strategic_impact") or "").strip() or (f"If {where_forum} accepts it, the draft gains an independent ground: "
-                                                         f"{_lower_first(g['proposition'])}.")
+    gap, impact = (g.get("gap") or "").strip(), (g.get("strategic_impact") or "").strip()
+    gap = gap if gap and not leaks(gap) else f"The draft does not plead {_lower_first(g['missing_ground'])}, although its own facts support it."
+    impact = impact if impact and not leaks(impact) else (f"If {where_forum} accepts it, the draft gains an independent ground: "
+                                                          f"{_lower_first(g['proposition'])}.")
     return {"status": "found", "block": {
         "gap": clip_sentence(gap, 400),
         "strategic_impact": clip_sentence(impact, 400),
@@ -485,6 +488,7 @@ def _fortify(text, verdicts, *, ground_fn, draft_fn, support_fn, audit_fn, doc_f
         "recommended_authority_url": t.get("url") or "",
         "bench_metric": f"{t.get('court') or ''}{', ' + t['bench_strength'] if t.get('bench_strength') else ''}",
         "authority_excerpt": authority["excerpt"],
+        "audit_status": audit_status,
         "insertion_point_in_draft": insertion,
         "drafting_format": fmt,
         "mogha_drafted_block": block,

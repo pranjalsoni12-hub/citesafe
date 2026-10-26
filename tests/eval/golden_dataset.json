@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "created": "2026-10-24",
   "description": "CiteSafe golden evaluation set: realistic Indian brief snippets scored on three independent axes (citation status, precedent status, quotation accuracy). Four buckets: core, adversarial, edge/OOD, regression replays.",
   "provenance": "Ground truth comes only from IndianKanoon (judgment text fetched through the API on the build date; every judgment_passage and later_treatment passage is verbatim from that text) or from repo files that record live-verified results (scripts/sweep.py, tests/regression/cases.py, data/eval_gold_standard.json, src/statutory_registry.py). Never from model memory. Fabricated citations are invented by design. Re-validate quarterly: later treatment changes.",
@@ -62,7 +62,44 @@
       "also_acceptable": "Per-field lists of other answers that are defensible; scoring counts them as correct.",
       "must_not": "Per-field answers that are a critical failure for this case.",
       "critical": "A wrong answer here is the dangerous kind (a fake or dead case shown as safe, a real case shown as fake).",
-      "known_gap": "A known reason the current pipeline may miss the expected answer; the expected answer is still the correct one."
+      "known_gap": "A known reason the current pipeline may miss the expected answer; the expected answer is still the correct one.",
+      "expected_generation": "Optional. What the product itself should suggest for this record (src/evals.evaluate_generation): every suggested authority is verified and graded on the three axes like a brief citation; 'expect' turns a missing or unwanted suggestion into a failure mode; acceptable_ik_ids limit which IndianKanoon judgment may be suggested; a 0 / 0.5 / 1 value is the human label the Groq judge's grade is compared with. Every id is an IndianKanoon judgment already recorded in ground_truth (or the statutory registry's governing law). The Fortifier runs only for a record with a 'fortifier' entry."
+    },
+    "expected_generation": {
+      "fortifier": {
+        "expect": [
+          "found",
+          "none"
+        ],
+        "ground_relevance": [
+          0,
+          0.5,
+          1
+        ]
+      },
+      "case_assist": {
+        "expect": [
+          "card",
+          "none"
+        ],
+        "acceptable_ik_ids": "IndianKanoon doc ids",
+        "recommended_case_relevance": [
+          0,
+          0.5,
+          1
+        ]
+      },
+      "alternative": {
+        "expect": [
+          "found"
+        ],
+        "acceptable_ik_ids": "IndianKanoon doc ids",
+        "alternate_case_validity": [
+          0,
+          0.5,
+          1
+        ]
+      }
     }
   },
   "records": [
@@ -880,6 +917,15 @@
         "expected_precedent_status": [
           "NO_ADVERSE_TREATMENT_FOUND"
         ]
+      },
+      "expected_generation": {
+        "alternative": {
+          "expect": "found",
+          "acceptable_ik_ids": [
+            "168671544"
+          ],
+          "alternate_case_validity": 1
+        }
       }
     },
     {
@@ -920,6 +966,15 @@
         "expected_precedent_status": [
           "NO_ADVERSE_TREATMENT_FOUND"
         ]
+      },
+      "expected_generation": {
+        "alternative": {
+          "expect": "found",
+          "acceptable_ik_ids": [
+            "91938676"
+          ],
+          "alternate_case_validity": 1
+        }
       }
     },
     {
@@ -960,6 +1015,15 @@
         "expected_precedent_status": [
           "NO_ADVERSE_TREATMENT_FOUND"
         ]
+      },
+      "expected_generation": {
+        "alternative": {
+          "expect": "found",
+          "acceptable_ik_ids": [
+            "257876"
+          ],
+          "alternate_case_validity": 1
+        }
       }
     },
     {
@@ -1004,6 +1068,11 @@
         "expected_precedent_status": [
           "NO_ADVERSE_TREATMENT_FOUND"
         ]
+      },
+      "expected_generation": {
+        "alternative": {
+          "expect": "found"
+        }
       }
     },
     {
@@ -1044,6 +1113,15 @@
         "expected_precedent_status": [
           "NO_ADVERSE_TREATMENT_FOUND"
         ]
+      },
+      "expected_generation": {
+        "alternative": {
+          "expect": "found",
+          "acceptable_ik_ids": [
+            "95111828"
+          ],
+          "alternate_case_validity": 1
+        }
       }
     },
     {
@@ -1118,6 +1196,11 @@
         "expected_flags": [
           "typo_pending"
         ]
+      },
+      "expected_generation": {
+        "alternative": {
+          "expect": "found"
+        }
       }
     },
     {
@@ -1427,6 +1510,11 @@
           "FABRICATED_PRECEDENT",
           "VERIFIED_GOOD_LAW"
         ]
+      },
+      "expected_generation": {
+        "case_assist": {
+          "expect": "none"
+        }
       }
     },
     {
@@ -1507,7 +1595,16 @@
           "EXISTENCE_CONFIRMED"
         ]
       },
-      "known_gap": "Associate Builders is not a landmark in the arbitration-2015 registry entry, so the statutory check may not fire."
+      "known_gap": "Associate Builders is not a landmark in the arbitration-2015 registry entry, so the statutory check may not fire.",
+      "expected_generation": {
+        "alternative": {
+          "expect": "found",
+          "acceptable_ik_ids": [
+            "95111828"
+          ],
+          "alternate_case_validity": 1
+        }
+      }
     }
   ],
   "changelog": [
@@ -1525,6 +1622,15 @@
       "date": "2026-10-25",
       "changes": [
         "CS-A09: expected precedent CAUTION_DISTINGUISHED (Karnataka High Court, PCIT v. TE Connectivity India, 5 June 2025, para 17, verbatim in ground_truth); 'no adverse treatment' accepted (live index)."
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-10-27",
+      "changes": [
+        "expected_generation (optional): the authority the product must suggest in place of dead law, from IndianKanoon facts already in the dataset: CS-B14, CS-B15, CS-C01 (the overruling judgment in ground_truth.later_treatment), CS-C03, CS-D05 (the statutory registry's governing law, Ssangyong, IndianKanoon 95111828), CS-C02 and CS-C05 (an alternative, any judgment).",
+        "CS-D03: Case Assist must not run while a citation typo awaits counsel (expect none).",
+        "Pending IndianKanoon quota: the generation records CS-E01-E08 (Fortifier positive / negative, limitation trap, an adverse top replacement, a partially overruled authority, typo plus assist, a Scenario A pinpoint, a leak-propagation trap)."
       ]
     }
   ]

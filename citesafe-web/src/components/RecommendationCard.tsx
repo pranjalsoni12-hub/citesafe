@@ -75,6 +75,7 @@ export function RecommendationCard({ card }: { card: Card }) {
       <AuthorityLine t={card.target_citation} extra={card.target_citation.bench_strength} />
       <blockquote className="mt-1 border-l-2 border-amber-400 pl-3 text-stone-800">{card.operative_ratio_excerpt}</blockquote>
       {card.actions.can_copy && <Draft text={card.ready_to_insert_draft_text} />}
+      {card.audit_status === "not_checked" && <p className="mt-2 text-xs font-medium text-amber-800" data-testid="not-checked">{LABELS.NOT_CHECKED}</p>}
       {card.disclaimer && <p className="mt-2 text-[11px] text-stone-500">{card.disclaimer}</p>}
       {card.alternates && card.alternates.length > 0 && (
         <details className="mt-2">
