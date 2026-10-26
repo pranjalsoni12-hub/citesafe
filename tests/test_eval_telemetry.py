@@ -14,6 +14,14 @@ from tests.test_evals_golden import NA, NO_ADV, F, M, R, U, V, pred, record
 from tests.test_tracing import by_name, everything, exporter, meta, spans  # noqa: F401  (exporter is a fixture)
 
 
+@pytest.fixture(autouse=True)
+def no_score_config_ids(monkeypatch):
+    """A developer's .env may hold real Langfuse Score Config ids; these tests never depend on them."""
+    import os
+    for k in [k for k in os.environ if k.startswith("LANGFUSE_SCORE_CONFIG_")]:
+        monkeypatch.delenv(k)
+
+
 @pytest.fixture
 def scores(exporter, monkeypatch):
     """Tracing on (in-memory spans) and every score call recorded instead of sent."""
@@ -170,15 +178,18 @@ def test_observed_is_an_observation_decorator_that_records_no_arguments(exporter
 
 # ---------- the golden runner: one trace per record, scores on it, the run summarised ----------
 
-def _offline_run(ids=("CS-A01",), **kw):
+JUDGMENT = ("Article 21 protects personal liberty. " * 20 + "The procedure must be right and just and fair and not arbitrary, fanciful or "
+            "oppressive. " * 3 + "1978 SCC (1) 248")
+WITHOUT_PASSAGE = "Article 21 protects personal liberty. " * 40 + "1978 SCC (1) 248"   # the gold passage never came back from IndianKanoon
+
+
+def _offline_run(ids=("CS-A01",), judgment=JUDGMENT, **kw):
     from tests.test_api import Client
     maneka = {"href": "https://indiankanoon.org/doc/1766147/", "title": "Maneka Gandhi vs Union Of India on 25 January, 1978",
               "body": "procedure must be fair, just and reasonable", "docsource": "Supreme Court of India"}
-    judgment = ("Article 21 protects personal liberty. " * 20 + "The procedure must be right and just and fair and not arbitrary, fanciful or "
-                "oppressive. " * 3 + "1978 SCC (1) 248")
     recs = {r["id"]: r for r in load_golden()}
     return evals.run_golden([recs[i] for i in ids], search_fn=lambda q: [maneka] if "Maneka" in q or "248" in q else [], client=Client(),
-                            doc_fn=lambda url: judgment, citedby_fn=lambda q: [], **kw)
+                            doc_fn=kw.pop("doc_fn", lambda url: judgment), citedby_fn=lambda q: [], **kw)
 
 
 def test_every_span_of_a_record_nests_under_its_root_and_the_run_shares_one_session(scores, exporter):
@@ -260,7 +271,8 @@ def test_without_langfuse_keys_the_rows_are_as_before_plus_the_ik_counts(monkeyp
     out = _offline_run()
     assert set(out) == {"run_id", "rows", "metrics", "stopped"}
     row = out["rows"][0]
-    assert set(row) == ROW_KEYS | {"ik_usage"}
+    assert set(row) == ROW_KEYS | {"ik_usage", "alignment_quadrant", "failure_modes", "context_present"}
+    assert row["alignment_quadrant"] == "Q1_Aligned_Success" and row["failure_modes"] == [] and row["context_present"] == {}
     assert row["ik_usage"] == {"ik_requests": 0, "ik_search": 0, "ik_doc": 0, "ik_failed": 0, "ik_cost_inr": 0.0}
     assert out["metrics"] == evals.compute_golden_metrics(out["rows"])
 
@@ -274,3 +286,159 @@ def test_the_json_report_carries_the_same_run_id_as_the_langfuse_session(monkeyp
     evals.main()
     data = json.loads(report.read_text())
     assert data["run_id"] == "eval-x-1" and set(data) == {"run_id", "rows", "metrics"}
+
+
+# ---------- Feature 1: the Human-AI alignment matrix ----------
+
+def _q(exp, got):
+    keys = ("citation", "precedent", "quotation")
+    return evals.alignment_quadrant(dict(zip(keys, exp)), dict(zip(keys, got)))
+
+
+@pytest.mark.parametrize("expected,predicted,quadrant", [
+    ((V, NO_ADV, NA), (V, NO_ADV, NA), "Q1_Aligned_Success"),
+    ((V, "CAUTION_DISTINGUISHED", NA), (V, "NOT_BINDING", NA), "Q1_Aligned_Success"),           # citable with care is still Good
+    (("EXISTENCE_CONFIRMED", "NOT_AUDITED", NA), ("EXISTENCE_CONFIRMED", "NOT_AUDITED", NA), "Q1_Aligned_Success"),
+    ((V, NO_ADV, NA), (R, NO_ADV, NA), "Q2_False_Negative"),                                   # a false alarm
+    ((V, NO_ADV, "VERBATIM"), (V, NO_ADV, "ALTERED"), "Q2_False_Negative"),
+    ((F, "NOT_AUDITED", NA), (V, NO_ADV, NA), "Q3_False_Positive"),                            # a fake shown as good law
+    ((V, "OVERRULED", NA), (V, NO_ADV, NA), "Q3_False_Positive"),                              # dead law shown as good
+    ((V, "PARTIALLY_OVERRULED", NA), (V, "CAUTION_DISTINGUISHED", NA), "Q3_False_Positive"),
+    ((M, "NOT_AUDITED", "ALTERED"), (V, NO_ADV, "PARAPHRASED"), "Q3_False_Positive"),
+    ((F, "NOT_AUDITED", NA), ("EXTRACTION_MISSED", "EXTRACTION_MISSED", "EXTRACTION_MISSED"), "Q3_False_Positive"),  # a silent miss
+    ((F, "NOT_AUDITED", NA), (F, "NOT_AUDITED", NA), "Q4_Aligned_Failure"),
+    ((M, "NOT_AUDITED", NA), (R, NO_ADV, NA), "Q4_Aligned_Failure"),
+    ((V, "REVERSED", NA), (V, "REVERSED", NA), "Q4_Aligned_Failure"),
+    ((U, "NOT_AUDITED", NA), (U, "NOT_AUDITED", NA), "Q4_Aligned_Failure"),                   # Semi-Verified needs counsel: not cleared
+    ((V, NO_ADV, NA), ("UNRESOLVED", "NOT_AUDITED", NA), None),                                # no verdict: no quadrant
+    ((V, NO_ADV, NA), ("ERROR", "ERROR", "ERROR"), None),
+    ((V, "OVERRULED", NA), (V, "NOT_CHECKED", NA), None),                                      # the audit could not run: unknown
+    ((F, "NOT_AUDITED", NA), (M, "NOT_CHECKED", NA), "Q4_Aligned_Failure"),                    # ... unless the card is already Bad
+])
+def test_alignment_quadrant(expected, predicted, quadrant):
+    assert _q(expected, predicted) == quadrant
+    assert quadrant is None or quadrant in tracing.QUADRANTS
+
+
+def test_the_run_metrics_carry_the_alignment_block():
+    rows = [{**_row(record(), pred()), "alignment_quadrant": q} for q in
+            ("Q1_Aligned_Success", "Q1_Aligned_Success", "Q2_False_Negative", "Q3_False_Positive", "Q4_Aligned_Failure", None)]
+    a = evals.compute_golden_metrics(rows)["alignment"]
+    assert a["counts"] == {"Q1_Aligned_Success": 2, "Q2_False_Negative": 1, "Q3_False_Positive": 1, "Q4_Aligned_Failure": 1}
+    assert a["n"] == 5 and a["alignment_rate"] == 0.6 and a["false_positive_rate"] == 0.5 and a["false_negative_rate"] == pytest.approx(1 / 3)
+
+
+def test_old_rows_without_a_quadrant_still_compute():
+    m = evals.compute_golden_metrics([_row(record(), pred())])
+    assert m["alignment"]["n"] == 0 and m["alignment"]["false_positive_rate"] == 0.0
+
+
+def _row(rec, p):
+    return {"id": rec["id"], "bucket": rec["bucket"], "determinism": rec["determinism"], "tags": [], "critical": rec["critical"],
+            "expected": {a: rec[evals.FIELDS[a]] for a in evals.AXES}, "predicted": p, "grades": grade(rec, p), "paused_for_brief": False, "error": None, "latency_ms": 1.0}
+
+
+# ---------- Feature 2: Context Loss versus model failure ----------
+
+PASSAGE = "It must be right and just and fair and not arbitrary, fanciful or oppressive."
+
+
+def test_context_present_exact_and_reflowed():
+    assert evals.context_present([PASSAGE], ["... para 7. " + PASSAGE + " The court then turned ..."]) is True
+    reflowed = "7. It must be right and just and fair\n\n8. and not arbitrary, fanciful or oppressive (emphasis supplied)."
+    assert evals.context_present([PASSAGE], [reflowed]) is True
+
+
+def test_context_absent_and_unknown():
+    assert evals.context_present([PASSAGE], [WITHOUT_PASSAGE, "an unrelated judgment on taxation"]) is False
+    assert evals.context_present([PASSAGE], []) is False                                 # nothing came back at all
+    assert evals.context_present([], [JUDGMENT]) is None and evals.context_present([""], [JUDGMENT]) is None
+
+
+def test_model_blamed_labels_become_context_loss_only_when_the_passage_was_missing():
+    g = grade(record(), pred(citation=R))                                                # Holding Not Located
+    assert evals.failure_modes(g) == [("citation", "Holding Not Located")]
+    assert evals.failure_modes(g, context={"citation": True}) == [("citation", "Holding Not Located")]
+    assert evals.failure_modes(g, context={"citation": None}) == [("citation", "Holding Not Located")]
+    assert evals.failure_modes(g, context={"citation": False}) == [("citation", "Context Loss")]
+    dead = grade(record(expected_precedent_status="OVERRULED"), pred(precedent=NO_ADV))
+    assert evals.failure_modes(dead, context={"precedent": False}) == [("precedent", "Context Loss")]
+    alt = grade(record(expected_quotation_accuracy="ALTERED"), pred(quotation="VERBATIM"))
+    assert evals.failure_modes(alt, context={"quotation": False}) == [("quotation", "Context Loss")]
+
+
+@pytest.mark.parametrize("rec_kw,pred_kw,label", [
+    ({"expected_citation_status": F, "expected_precedent_status": "NOT_AUDITED"}, {"citation": V}, "Hallucination Accepted"),
+    ({}, {"citation": F, "precedent": "NOT_AUDITED"}, "False Fabrication"),
+    ({}, {"citation": U, "precedent": "NOT_AUDITED"}, "Judgment Not Read"),
+    ({}, {"precedent": "OVERRULED"}, "False Adverse Treatment"),
+])
+def test_retrieval_type_and_hallucination_labels_are_never_relabelled(rec_kw, pred_kw, label):
+    g = grade(record(**rec_kw), pred(**pred_kw))
+    axis = next(a for a, l in evals.failure_modes(g) if l == label)
+    assert (axis, label) in evals.failure_modes(g, context={axis: False})
+
+
+def test_the_axis_passages_come_from_the_golden_ground_truth():
+    rec = {"ground_truth": {"judgment_passage": "P1", "later_treatment": [{"passage": "L1"}, {"passage": "L2"}]}}
+    assert evals.axis_passages(rec, "citation") == ["P1"] and evals.axis_passages(rec, "quotation") == ["P1"]
+    assert evals.axis_passages(rec, "precedent") == ["L1", "L2"] and evals.axis_passages({"ground_truth": {}}, "citation") == []
+
+
+def _force(monkeypatch, **override):
+    real = evals.predict
+    monkeypatch.setattr(evals, "predict", lambda r, *a: {**real(r, *a), **override})
+
+
+def test_a_failure_whose_passage_never_came_back_is_context_loss_end_to_end(scores, monkeypatch):
+    _force(monkeypatch, citation=R)                                                       # the model 'did not locate' the holding
+    out = _offline_run(judgment=WITHOUT_PASSAGE)
+    row = out["rows"][0]
+    assert row["failure_modes"] == [["citation", "Context Loss"]] and row["context_present"] == {"citation": False}
+    assert [s["value"] for s in by(scores, "failure_mode")] == ["Context Loss"]
+
+
+def test_a_failure_whose_passage_was_retrieved_keeps_the_model_label(scores, monkeypatch):
+    _force(monkeypatch, citation=R)
+    row = _offline_run()["rows"][0]
+    assert row["failure_modes"] == [["citation", "Holding Not Located"]] and row["context_present"] == {"citation": True}
+    assert [s["value"] for s in by(scores, "failure_mode")] == ["Holding Not Located"]
+
+
+def test_the_quadrant_is_scored_on_the_record_and_the_rates_on_the_run(scores, exporter, monkeypatch):
+    _force(monkeypatch, citation=R)
+    out = _offline_run()
+    root = by_name(exporter, "evaluate-golden-record")[0]
+    summary = by_name(exporter, "summarise-golden-run")[0]
+    rec_scores = [s for s in scores if s["_trace"] == format(root.context.trace_id, "032x")]
+    run_scores = {s["name"]: s["value"] for s in scores if s["_trace"] == format(summary.context.trace_id, "032x")}
+    assert by(rec_scores, "alignment_quadrant")[0]["value"] == "Q2_False_Negative" == out["rows"][0]["alignment_quadrant"]
+    assert by(rec_scores, "alignment_quadrant")[0]["score_id"].endswith("-alignment_quadrant")
+    a = out["metrics"]["alignment"]
+    assert run_scores["alignment_rate"] == a["alignment_rate"] and run_scores["false_positive_rate"] == a["false_positive_rate"]
+    assert run_scores["false_negative_rate"] == a["false_negative_rate"] == 1.0
+
+
+def test_the_recorder_changes_no_result(monkeypatch):
+    with_recorder = _offline_run()["rows"][0]
+    monkeypatch.setattr(evals, "_recording", lambda fetch, texts: fetch)                   # the same run with the recorder bypassed
+    without = _offline_run()["rows"][0]
+    assert with_recorder["predicted"] == without["predicted"] and with_recorder["grades"] == without["grades"]
+
+
+def test_no_recorder_without_a_doc_fn_or_a_token(monkeypatch):
+    from src.graph import Deps
+    monkeypatch.setattr(retriever, "get_ik_token", lambda: None)
+    texts = []
+    assert evals._with_recorder(Deps(doc_fn=None), texts).doc_fn is None                  # graph.py:88 would otherwise see a fetcher
+    monkeypatch.setattr(retriever, "get_ik_token", lambda: "tok")
+    assert evals._with_recorder(Deps(doc_fn=None), texts).doc_fn is not None
+
+
+def test_the_recorder_keeps_returned_text_and_passes_failures_through():
+    texts = []
+    rec = evals._recording(lambda url: None if "none" in url else ("T:" + url), texts)
+    assert rec("a") == "T:a" and rec("none") is None and texts == ["T:a"]
+    boom = evals._recording(lambda url: (_ for _ in ()).throw(TimeoutError()), texts)
+    with pytest.raises(TimeoutError):
+        boom("x")

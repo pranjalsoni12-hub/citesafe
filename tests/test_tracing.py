@@ -23,7 +23,10 @@ def exporter(monkeypatch):
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
 
     def build(**kw):
-        return Langfuse(base_url="http://127.0.0.1:9", span_exporter=mem, flush_at=1, **kw)
+        lf = Langfuse(base_url="http://127.0.0.1:9", span_exporter=mem, flush_at=1, **kw)
+        # scores go through the ingestion API, not the span exporter: keep them in memory so no test opens a socket (even to loopback)
+        lf.score_current_trace = lambda **score: mem.__dict__.setdefault("scores", []).append(score)
+        return lf
     monkeypatch.setattr(tracing, "_build", build)
     tracing.reset()
     yield mem
@@ -345,3 +348,38 @@ def test_the_summary_is_a_no_op_without_keys(monkeypatch):
     monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
     tracing.reset()
     tracing.summary(mode="full", citations=1, good=1, misquoted=0, fabricated=0, unresolved=0, score=100)
+
+
+# ---------- score vocabularies (scores bypass the export mask, so the vocabulary is the only guard) ----------
+
+@pytest.mark.parametrize("quadrant", ["Q1_Aligned_Success", "Q2_False_Negative", "Q3_False_Positive", "Q4_Aligned_Failure"])
+def test_the_four_alignment_quadrants_are_accepted(quadrant):
+    assert tracing._score_value("alignment_quadrant", quadrant, "CATEGORICAL") == quadrant
+
+
+@pytest.mark.parametrize("value", ["Q5_Unknown", "q1_aligned_success", "Dead Law Missed", "Context Loss", SECRET, ""])
+def test_anything_else_is_not_an_alignment_quadrant(value):
+    assert tracing._score_value("alignment_quadrant", value, "CATEGORICAL") is None
+
+
+def test_context_loss_is_a_failure_mode_but_not_a_quadrant():
+    assert tracing._score_value("failure_mode", "Context Loss", "CATEGORICAL") == "Context Loss"
+    assert tracing._score_value("failure_mode", "Q3_False_Positive", "CATEGORICAL") is None
+
+
+def test_the_vocabularies_are_disjoint_and_short():
+    vocab = [tracing.FAILURE_MODES, tracing.QUADRANTS, tracing.RUN_STATUSES]
+    labels = [x for v in vocab for x in v]
+    assert len(labels) == len(set(labels)) and all(0 < len(x) <= 40 for x in labels)
+    assert tracing._CATEGORIES == {"failure_mode": tracing.FAILURE_MODES, "alignment_quadrant": tracing.QUADRANTS,
+                                   "run_status": tracing.RUN_STATUSES}
+
+
+def test_a_quadrant_score_reaches_the_current_trace(exporter, monkeypatch):
+    monkeypatch.delenv("LANGFUSE_SCORE_CONFIG_ALIGNMENT_QUADRANT", raising=False)   # a developer's .env may hold the real id
+    sent = []
+    monkeypatch.setattr(tracing._get(), "score_current_trace", lambda **kw: sent.append(kw))
+    with tracing.observation("evaluate-golden-record"):
+        tracing.score("alignment_quadrant", "Q3_False_Positive", data_type="CATEGORICAL", score_id="t-alignment_quadrant")
+        tracing.score("alignment_quadrant", SECRET, data_type="CATEGORICAL")
+    assert sent == [{"name": "alignment_quadrant", "value": "Q3_False_Positive", "data_type": "CATEGORICAL", "score_id": "t-alignment_quadrant"}]

@@ -296,9 +296,12 @@ FAILURE_MODES = (
     "Hallucination Accepted", "False Fabrication", "Distorted Holding Missed", "False Contrary Ruling", "Holding Not Located",
     "Judgment Not Read", "Extraction Missed", "Altered Quote Missed", "False Altered Quote", "Dead Law Missed", "False Adverse Treatment",
     "Audit Skipped (Citation Failed)", "Flag Mismatch", "Other: Citation", "Other: Quotation", "Other: Precedent",
-    "Not Measured: Unresolved", "Not Measured: Treatment Not Checked", "Not Measured: Pipeline Error")
+    "Not Measured: Unresolved", "Not Measured: Treatment Not Checked", "Not Measured: Pipeline Error",
+    "Context Loss")   # the passage that decides the point never came back from IndianKanoon: a retrieval failure, not the model's
+# the Human-AI alignment matrix: human ground truth (Good = cleared to cite) against the product's call
+QUADRANTS = ("Q1_Aligned_Success", "Q2_False_Negative", "Q3_False_Positive", "Q4_Aligned_Failure")
 RUN_STATUSES = ("Completed", "Stopped: IndianKanoon Quota")
-_CATEGORIES = {"failure_mode": FAILURE_MODES, "run_status": RUN_STATUSES}
+_CATEGORIES = {"failure_mode": FAILURE_MODES, "alignment_quadrant": QUADRANTS, "run_status": RUN_STATUSES}
 _SCORE_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
 
 

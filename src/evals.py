@@ -359,9 +359,16 @@ def unmeasured_axes(grades: dict) -> set:
     return {a for a in AXES if axes[a]["predicted"] in _UNMEASURED}
 
 
-def failure_modes(grades: dict) -> List[tuple]:
+# labels that blame the model: when the passage that decides the axis never came back from IndianKanoon they are Context Loss instead
+_MODEL_BLAMED = {"citation": ("Distorted Holding Missed", "False Contrary Ruling", "Holding Not Located", "Other: Citation"),
+                 "quotation": ("Altered Quote Missed", "False Altered Quote", "Other: Quotation"),
+                 "precedent": ("Dead Law Missed", "Other: Precedent")}
+
+
+def failure_modes(grades: dict, context: Optional[Dict[str, Optional[bool]]] = None) -> List[tuple]:
     """(axis, label) for each axis that failed, from a closed vocabulary. A record that was not measured at all, or whose citation was never
-    extracted, has ONE record-level label rather than one per axis. Pure."""
+    extracted, has ONE record-level label rather than one per axis. `context[axis] is False` (the reference passage was absent from every
+    text IndianKanoon returned) turns a model-blamed label into 'Context Loss'; retrieval-type labels and a fake accepted never change. Pure."""
     axes = grades["axes"]
     cit = axes["citation"]["predicted"]
     if cit in ("UNRESOLVED", ERROR):
@@ -373,10 +380,104 @@ def failure_modes(grades: dict) -> List[tuple]:
         o = axes[a]
         if o["outcome"] in ("exact", "acceptable"):
             continue
-        out.append((a, _UNMEASURED[o["predicted"]] if o["predicted"] in _UNMEASURED else _label(a, o["expected"], o["predicted"])))
+        label = _UNMEASURED[o["predicted"]] if o["predicted"] in _UNMEASURED else _label(a, o["expected"], o["predicted"])
+        if (context or {}).get(a) is False and label in _MODEL_BLAMED.get(a, ()):
+            label = "Context Loss"
+        out.append((a, label))
     if axes["flags"]["outcome"] not in ("exact", "acceptable"):
         out.append(("flags", "Flag Mismatch"))
     return out
+
+
+# ---------- Context Loss: was the deciding passage in what IndianKanoon returned? (deterministic, no model) ----------
+CONTEXT_COVERAGE = 0.8     # share of a passage's distinctive terms that must stand together in one window of a returned text
+MIN_CONTEXT_TERMS = 4      # fewer distinctive terms than this: only the passage itself (normalised / fuzzy) counts
+
+
+def axis_passages(rec: dict, axis: str) -> List[str]:
+    """The golden record's verbatim IndianKanoon passage that decides the axis: the judgment's own passage for citation and quotation, the
+    later judgment's treatment passages for precedent. Pure."""
+    gt = rec.get("ground_truth") or {}
+    if axis == "precedent":
+        return [t["passage"] for t in gt.get("later_treatment") or [] if (t.get("passage") or "").strip()]
+    return [gt["judgment_passage"]] if (gt.get("judgment_passage") or "").strip() else []
+
+
+def context_present(passages: List[str], texts: List[str]) -> Optional[bool]:
+    """True when a reference passage is in a returned text (normalised or fuzzy match, `verifier.quote_in_text`, or its distinctive terms
+    together in one window), False when none is, None when there is no reference passage (no claim either way). Pure."""
+    from src.verifier import best_window_coverage, distinctive_terms, quote_in_text
+    passages = [p for p in passages if (p or "").strip()]
+    if not passages:
+        return None
+    for p in passages:
+        terms = distinctive_terms(p)
+        for t in texts:
+            if quote_in_text(p, t) or (len(terms) >= MIN_CONTEXT_TERMS and best_window_coverage(terms, t) >= CONTEXT_COVERAGE):
+                return True
+    return False
+
+
+def context_checks(rec: dict, grades: dict, texts: List[str]) -> Dict[str, bool]:
+    """For each axis that failed with a model-blamed label (only those: a passing record scans nothing), whether its reference passage was
+    in what IndianKanoon returned. Axes with no reference passage are left out."""
+    out: Dict[str, bool] = {}
+    for axis, label in failure_modes(grades):
+        if label in _MODEL_BLAMED.get(axis, ()):
+            present = context_present(axis_passages(rec, axis), texts)
+            if present is not None:
+                out[axis] = present
+    return out
+
+
+def _recording(fetch: Callable, texts: List[str]) -> Callable:
+    """`fetch` (url -> judgment text) that also keeps each non-empty text it returned; failures and return values pass through unchanged."""
+    def doc_fn(url):
+        text = fetch(url)
+        if isinstance(text, str) and text:
+            texts.append(text)
+        return text
+    return doc_fn
+
+
+def _with_recorder(deps, texts: List[str]):
+    """The same dependencies with every judgment fetch recorded. Installed only where the pipeline would fetch anyway (an injected doc_fn,
+    or an IndianKanoon token: graph treats a doc_fn like a token), so the run is unchanged; search_fn is never wrapped (a set search_fn
+    switches off the web fallback and the live cited-by search)."""
+    from dataclasses import replace
+    from src import retriever
+    if deps.doc_fn is None and not retriever.get_ik_token():
+        return deps
+    return replace(deps, doc_fn=_recording(deps.doc_fn or retriever.fetch_doc_text, texts))
+
+
+# ---------- the Human-AI alignment matrix: human ground truth (Good = cleared to cite) against the product's call ----------
+_CLEARED = ("VERIFIED_GOOD_LAW", "EXISTENCE_CONFIRMED")
+_DEAD_OR_PART = _DEAD + ("PARTIALLY_OVERRULED",)
+
+
+def _cleared(citation: str, precedent: str, quotation: str) -> bool:
+    """Good: cited as written with no action for counsel. Caution / not binding / bench conflict are still citable with care."""
+    return citation in _CLEARED and precedent not in _DEAD_OR_PART and quotation not in _ALTERED
+
+
+def alignment_quadrant(expected: dict, predicted: dict) -> Optional[str]:
+    """Q1 aligned success / Q2 false negative (a false alarm) / Q3 false positive (a bad citation shown as good: critical) / Q4 aligned
+    failure. The truth is the record's primary expected value (also_acceptable is a grading tolerance). A citation never extracted is
+    predicted Good (no warning reached counsel). None when the product gave no verdict, or when only an audit that could not run decides."""
+    cit = predicted.get("citation")
+    if cit in ("UNRESOLVED", ERROR):
+        return None
+    if cit == MISSED:
+        got = True
+    elif predicted.get("precedent") == NOT_CHECKED:
+        if _cleared(cit, "NO_ADVERSE_TREATMENT_FOUND", predicted.get("quotation")):
+            return None
+        got = False
+    else:
+        got = _cleared(cit, predicted.get("precedent"), predicted.get("quotation"))
+    want = _cleared(expected["citation"], expected["precedent"], expected["quotation"])
+    return tracing.QUADRANTS[(0 if got else 1) if want else (2 if got else 3)]
 
 
 def measured_critical(row: dict) -> Optional[bool]:
@@ -465,7 +566,17 @@ def compute_golden_metrics(rows: List[dict]) -> dict:
                    "extraction_missed": sum(r["grades"]["axes"]["citation"]["predicted"] == MISSED for r in rows),
                    "paused_for_brief": sum(bool(r.get("paused_for_brief")) for r in rows)},
         "avg_latency_ms": _div(sum(r["latency_ms"] for r in rows), n),
+        "alignment": _alignment(rows),
     }
+
+
+def _alignment(rows: List[dict]) -> dict:
+    """Quadrant counts and rates over the rows that have a quadrant (older reports have none: counts of zero)."""
+    qs = [r["alignment_quadrant"] for r in rows if r.get("alignment_quadrant")]
+    c = {q: qs.count(q) for q in tracing.QUADRANTS}
+    q1, q2, q3, q4 = (c[q] for q in tracing.QUADRANTS)
+    return {"n": len(qs), "counts": c, "alignment_rate": _div(q1 + q4, len(qs)), "false_positive_rate": _div(q3, q3 + q4),
+            "false_negative_rate": _div(q2, q1 + q2)}
 
 
 def _pipeline(text: str, deps) -> tuple:
@@ -526,7 +637,8 @@ def run_golden_record(rec: dict, deps) -> dict:
     tracing.note(record=rec["id"], bucket=rec["bucket"], determinism=rec["determinism"], critical=bool(rec.get("critical")))
     ik_before = retriever.ik_usage()
     start = time.perf_counter()
-    d = replace(deps, db_path=Path(tempfile.mkdtemp(prefix="citesafe-eval-")) / "eval.db")
+    texts: List[str] = []   # every judgment text IndianKanoon returned for this record (kept in memory for the Context Loss check only)
+    d = _with_recorder(replace(deps, db_path=Path(tempfile.mkdtemp(prefix="citesafe-eval-")) / "eval.db"), texts)
     db.init_db(d.db_path)
     cards: List[dict] = []
     unresolved: List[dict] = []
@@ -538,11 +650,17 @@ def run_golden_record(rec: dict, deps) -> dict:
         error = type(e).__name__
         meta = {"error": error}
     p = predict(rec, cards, unresolved, meta)
+    grades = grade(rec, p)
     row = {"id": rec["id"], "bucket": rec["bucket"], "determinism": rec["determinism"], "tags": rec.get("tags") or [],
-           "critical": bool(rec.get("critical")), "expected": {a: rec[FIELDS[a]] for a in AXES}, "predicted": p, "grades": grade(rec, p),
+           "critical": bool(rec.get("critical")), "expected": {a: rec[FIELDS[a]] for a in AXES}, "predicted": p, "grades": grades,
            "paused_for_brief": bool(meta.get("paused_for_brief")), "error": error, "known_gap": rec.get("known_gap"),
            "latency_ms": (time.perf_counter() - start) * 1000.0}
-    row["ik_usage"] = retriever.ik_delta(ik_before, retriever.ik_usage())   # the same numbers in the JSON report and on the trace
+    # the same numbers and labels in the JSON report and on the trace
+    row["ik_usage"] = retriever.ik_delta(ik_before, retriever.ik_usage())
+    row["context_present"] = context_checks(rec, grades, texts)
+    row["failure_modes"] = [list(m) for m in failure_modes(grades, context=row["context_present"])]
+    row["alignment_quadrant"] = alignment_quadrant(row["expected"], p)
+    texts.clear()
     tracing.note(**row["ik_usage"])
     _score_record(row)
     return row
@@ -550,7 +668,8 @@ def run_golden_record(rec: dict, deps) -> dict:
 
 def _score_record(row: dict) -> None:
     """The record's rubric scores on its trace: accuracy per MEASURED axis (1 exact / 0.5 acceptable / 0, as `golden_metric`), the critical
-    failure on measured axes, one categorical failure mode per failed axis, the IndianKanoon cost. Telemetry never changes a grade."""
+    failure on measured axes, one categorical failure mode per failed axis (Context Loss included), the alignment quadrant, the IndianKanoon
+    cost. Telemetry never changes a grade."""
     try:
         axes, skip = row["grades"]["axes"], unmeasured_axes(row["grades"])
         tid = tracing.current_trace_id()
@@ -560,8 +679,12 @@ def _score_record(row: dict) -> None:
         critical = measured_critical(row)
         if critical is not None:
             tracing.score("critical_failure", int(critical), data_type="BOOLEAN", score_id=f"{tid}-critical_failure" if tid else None)
-        for axis, label in failure_modes(row["grades"]):
+        modes = row["failure_modes"] if row.get("failure_modes") is not None else failure_modes(row["grades"])
+        for axis, label in modes:
             tracing.score("failure_mode", label, data_type="CATEGORICAL", score_id=f"{tid}-fm-{axis}" if tid else None)
+        if row.get("alignment_quadrant"):
+            tracing.score("alignment_quadrant", row["alignment_quadrant"], data_type="CATEGORICAL",
+                          score_id=f"{tid}-alignment_quadrant" if tid else None)
         tracing.score("ik_cost_inr", row["ik_usage"]["ik_cost_inr"], score_id=f"{tid}-ik_cost_inr" if tid else None)
     except Exception:
         pass
@@ -575,7 +698,8 @@ def _score_run(metrics: dict, rows: List[dict], stopped: Optional[str]) -> None:
         tracing.note(n=len(rows))
         for name, value in (("all_axes_pass_rate", metrics["all_axes_pass_rate"]), ("critical_case_pass_rate", metrics["critical"]["pass_rate"]),
                             ("critical_false_negative_rate", metrics["critical_false_negative_rate"]),
-                            ("dead_law_miss_rate", metrics["dead_law_miss_rate"])):
+                            ("dead_law_miss_rate", metrics["dead_law_miss_rate"]),
+                            *((k, metrics["alignment"][k]) for k in ("alignment_rate", "false_positive_rate", "false_negative_rate"))):
             tracing.score(name, value)
         flags = [c for c in (measured_critical(r) for r in rows) if c is not None]
         tracing.score("critical_failure_rate", _div(sum(flags), len(flags)))
