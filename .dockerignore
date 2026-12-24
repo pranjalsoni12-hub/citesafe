@@ -1,0 +1,58 @@
+# Keep the build context small and free of secrets, client documents and local data.
+.git
+.gitignore
+.venv
+.venv-dspy
+venv
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.claude
+.agents
+.vscode
+.idea
+.DS_Store
+
+# Secrets
+.env
+.env.*
+.streamlit/secrets.toml
+*.key
+*.pem
+
+# Frontend (deployed separately on Vercel)
+citesafe-web
+node_modules
+
+# Tests, evals, offline tooling, Streamlit UI
+tests
+scripts
+views
+app.py
+requirements-dspy.txt
+data
+
+# Local databases
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Client documents, reports, screenshots
+*.pdf
+*.docx
+*.png
+*.jpg
+*.jpeg
+!assets/**
+*_report.json
+
+# Docs
+*.md
+Procfile
+skills-lock.json
